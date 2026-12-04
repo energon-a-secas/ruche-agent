@@ -30,4 +30,6 @@ User-agent: anthropic-ai
 Allow: /
 Disallow: /console.html
 
+# LLM-readable summary (llms.txt; robots.txt has no field for it): https://ruche.neorgon.org/llms.txt
+# Agent capabilities: https://ruche.neorgon.org/.well-known/agents.txt
 Sitemap: https://ruche.neorgon.org/sitemap.xml

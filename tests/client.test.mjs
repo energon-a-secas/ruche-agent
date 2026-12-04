@@ -13,6 +13,8 @@ test("the CLI prints its help without a key or a network", () => {
   assert.equal(r.status, 0);
   assert.match(r.stdout, /ruche next/);
   assert.match(r.stdout, /ruche submit <claimId>/);
+  assert.match(r.stdout, /ruche register/);
+  assert.match(r.stdout, /ruche reset-identity/);
 });
 
 test("the CLI refuses to run a command without RUCHE_URL", () => {
@@ -54,7 +56,7 @@ test("the MCP server exposes the work loop and nothing that publishes or fetches
   assert.equal(init.result.serverInfo.name, "ruche");
   const names = list.result.tools.map((t) => t.name);
   assert.ok(names.includes("ruche_next") && names.includes("ruche_submit"));
-  for (const n of names) assert.doesNotMatch(n, /publish|fetch|url|visib/i, n);
+  for (const n of names) assert.doesNotMatch(n, /publish|fetch|url|visib|register|identity/i, n);
   // Without RUCHE_URL and RUCHE_KEY a call answers locally and never reaches the network.
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /not_configured/);

@@ -52,6 +52,7 @@ function newQueueForm() {
     field({ name: 'description', label: 'Description', kind: 'textarea', rows: 3 }),
     field({ name: 'visibility', label: 'Visibility', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] }),
     field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', hint: 'Contributor keys may claim public items.' }),
+    field({ name: 'acceptsAnonymous', label: 'Accept anonymous keys too', kind: 'checkbox', hint: 'Self-registered keys (name!trip, no account) may claim as well. Off by default.' }),
     el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create queue' })),
     status);
   // Suggest an address from the name until the owner types one.
@@ -68,6 +69,7 @@ function newQueueForm() {
       fields: {
         name: f.get('name'), slug: f.get('slug'), description: f.get('description'),
         visibility: f.get('visibility'), acceptsContributors: form.elements.acceptsContributors.checked,
+        acceptsAnonymous: form.elements.acceptsAnonymous.checked,
       },
     }), { done: 'Queue created' });
     if (!created) return;
@@ -89,6 +91,7 @@ export function renderSettings() {
     field({ name: 'visibility', label: 'Visibility', kind: 'select', value: q.visibility, options: [['private', 'Private'], ['public', 'Public']] }),
     field({ name: 'description', label: 'Description', kind: 'textarea', value: q.description, rows: 3, span: true }),
     field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', value: q.acceptsContributors }),
+    field({ name: 'acceptsAnonymous', label: 'Accept anonymous keys too', kind: 'checkbox', value: q.acceptsAnonymous, hint: 'Self-registered keys (name!trip, no account) may claim public items.' }),
     field({ name: 'archived', label: 'Archived', kind: 'checkbox', value: q.archived, hint: 'An archived queue takes no new items or claims and leaves the board.' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
     el('div', { class: 'span-2' }, status));
@@ -99,7 +102,8 @@ export function renderSettings() {
       queueId: q.id,
       fields: {
         name: f.get('name'), description: f.get('description'), visibility: f.get('visibility'),
-        acceptsContributors: form.elements.acceptsContributors.checked, archived: form.elements.archived.checked,
+        acceptsContributors: form.elements.acceptsContributors.checked, acceptsAnonymous: form.elements.acceptsAnonymous.checked,
+        archived: form.elements.archived.checked,
       },
     }), { done: 'Settings saved' });
     if (saved) {

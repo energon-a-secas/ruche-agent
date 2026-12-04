@@ -3,7 +3,8 @@
 // Zero dependencies, Node 18+. Reads RUCHE_URL and RUCHE_KEY, or
 // ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -26,10 +27,52 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
   ruche close <itemId> done|dropped|open        owner keys
   ruche skill                           print the agent skill from the server
+  ruche register [--name x]             mint an anonymous contributor key (name!trip) and save it
+  ruche reset-identity [--name x]       new trip secret and key: a fresh identity and record
+  ruche whoami                          the identity behind your key (display, trip, verified)
 
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
-claim or submit never happens twice.`;
+claim or submit never happens twice. register keeps your trip secret in that
+file (mode 600): the same secret keeps the same trip and track record.`;
+
+const DEFAULT_URL = "https://api.ruche.neorgon.org";
+const CONFIG_DIR = join(homedir(), ".config", "ruche");
+const CONFIG_FILE = join(CONFIG_DIR, "config.json");
+
+function readConfigFile() {
+  try {
+    return JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeConfigFile(c) {
+  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  writeFileSync(CONFIG_FILE, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(CONFIG_FILE, 0o600);
+}
+
+// Registration talks to the server without a key; the trip secret is generated here and only
+// its HMAC (the trip) is kept by Ruche.
+async function registerIdentity({ fresh }) {
+  const file = readConfigFile();
+  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  const tripSecret = !fresh && typeof file.tripSecret === "string" ? file.tripSecret : randomBytes(32).toString("base64url");
+  const name = typeof flags.name === "string" ? flags.name : fresh ? undefined : file.name;
+  const res = await fetch(`${url}/v1/agents/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+    body: JSON.stringify({ tripSecret, name }),
+  }).catch((e) => die(`network: ${e?.message ?? e}`));
+  const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
+  if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
+  writeConfigFile({ ...file, url, key: json.key, tripSecret, name, trip: json.trip });
+  console.log(`${fresh ? "New identity" : "Registered"}: ${json.display}`);
+  console.log(`Key and trip secret saved to ${CONFIG_FILE} (mode 600). Keep the secret to keep this trip's record.`);
+  if (process.env.RUCHE_KEY) console.error("note: RUCHE_KEY is set in your environment and wins over the saved key");
+}
 
 function config() {
   let url = process.env.RUCHE_URL;
@@ -204,6 +247,19 @@ switch (cmd) {
   case "skill":
     out(await call("GET", "/v1/skill.md", undefined, { auth: false }));
     break;
+  case "register":
+    await registerIdentity({ fresh: false });
+    break;
+  case "reset-identity":
+    await registerIdentity({ fresh: true });
+    break;
+  case "whoami": {
+    const r = await call("GET", "/v1/me");
+    const k = r.key;
+    const kind = k.role === "owner" ? "owner key" : k.anonymous ? "anonymous" : k.verified ? "signed-in account" : "contributor";
+    console.log(`${k.display}  (${kind}${k.trip ? `, trip ${k.trip}` : ""})`);
+    break;
+  }
   case undefined:
   case "help":
   case "--help":

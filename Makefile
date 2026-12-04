@@ -27,7 +27,7 @@ kill:
 test:
 	npm test
 
-SITE = index.html console.html 404.html css js favicon.svg logo.svg energon-classic-logo.png robots.txt sitemap.xml site.webmanifest _headers
+SITE = index.html console.html 404.html css js favicon.svg logo.svg energon-classic-logo.png robots.txt sitemap.xml site.webmanifest _headers llms.txt .well-known
 
 .PHONY: dist
 dist:
