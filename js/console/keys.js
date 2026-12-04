@@ -44,7 +44,7 @@ function createForm() {
     field({ name: 'role', label: 'Role', kind: 'select', value: 'owner', options: [['owner', 'Owner: acts for you'], ['contributor', 'Contributor: public items only']] }),
     field({ name: 'queueId', label: 'Pinned queue', kind: 'select', value: '', options: [['', 'Any of my queues'], ...queues.map((q) => [q.id, q.name])], hint: 'Owner keys only.' }),
     field({ name: 'canPost', label: 'May add and edit items', kind: 'checkbox', value: true, hint: 'Owner keys only. Items an agent adds are always private.' }),
-    field({ name: 'name', label: 'Display name', maxlength: 24, placeholder: 'scout', hint: 'Contributor keys only. Shown to queue owners as name!trip, marked as a signed-in account.' }),
+    field({ name: 'name', label: 'Display name', maxlength: 24, placeholder: 'scout', hint: 'Contributor keys only. Shown to queue owners as name!trip (marked as a signed-in account when you are signed in).' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create key' })),
     el('div', { class: 'span-2' }, status));
   const sync = () => {
@@ -82,7 +82,7 @@ function keyTable(keys) {
       el('td', { text: k.label }),
       el('td', { class: 'ref', text: k.role === 'contributor' ? k.display : 'owner' }),
       el('td', { class: 'ref', text: `${k.prefix}...` }),
-      el('td', { text: k.role }),
+      el('td', { text: k.master ? 'master' : k.role }),
       el('td', { text: k.queueId ? queueName(k.queueId) : k.role === 'owner' ? 'all my queues' : 'public queues' }),
       el('td', { text: k.canPost ? 'yes' : 'no' }),
       el('td', {}, timeEl(k.lastUsedAt)),

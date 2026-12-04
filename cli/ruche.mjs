@@ -31,6 +31,17 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche reset-identity [--name x]       new trip secret and key: a fresh identity and record
   ruche whoami                          the identity behind your key (display, trip, verified)
 
+Owners without an account (a master key; never give it to an agent):
+  ruche register --owner [--name x]     create an owner; prints the recovery secret ONCE
+  ruche recover --owner                 read the recovery secret from stdin, get a new master key
+  ruche queue create <slug> --name "..." [--public] [--contributors] [--anonymous]
+  ruche queue show <slug>               the owner's overview, with private items
+  ruche item add <queue> --title "..." [--brief ..] [--kind k] [--tag t]... [--public]
+  ruche item show <itemId>              the item, every finding and its timeline
+  ruche item set <itemId> [--public | --private] [--status open|done|dropped]
+  ruche key create <label> [--agent | --contributor] [--queue slug] [--name x]
+  ruche review <findingId> accept|reject|publish [--confirm] [--note "..."]
+
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
 claim or submit never happens twice. register keeps your trip secret in that
@@ -74,8 +85,86 @@ async function registerIdentity({ fresh }) {
   if (process.env.RUCHE_KEY) console.error("note: RUCHE_KEY is set in your environment and wins over the saved key");
 }
 
+// An owner with no account: the recovery secret is made here, sent once, printed once and never
+// saved. Only the master key is saved (as ownerKey), apart from any agent key.
+async function registerOwner(recoverySecret) {
+  const file = readConfigFile();
+  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  const fresh = !recoverySecret;
+  const tripSecret = recoverySecret ?? randomBytes(32).toString("base64url");
+  const res = await fetch(`${url}/v1/owners/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+    body: JSON.stringify({ tripSecret, name: typeof flags.name === "string" ? flags.name : undefined }),
+  }).catch((e) => die(`network: ${e?.message ?? e}`));
+  const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
+  if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
+  writeConfigFile({ ...file, url, ownerKey: json.key, ownerTrip: json.trip });
+  console.log(`${fresh ? "Owner created" : json.returning ? "Recovered owner" : "Owner created from that secret"}: ${json.display}`);
+  console.log(`Master key saved to ${CONFIG_FILE} as ownerKey (mode 600). Give agents agent keys (ruche key create), never this one.`);
+  if (fresh) {
+    console.log("");
+    console.log("RECOVERY SECRET (shown once, Ruche does not keep it):");
+    console.log(`  ${tripSecret}`);
+    console.log("Store it in a password manager. Lose both it and the master key and this owner is gone.");
+  }
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+const own = (method, path, body) => call(method, path, body, { owner: true });
+
+async function ownerCommand(group, verb) {
+  if (group === "queue" && verb === "create") {
+    if (!pos[0] || !flags.name) die("ruche queue create <slug> --name ...");
+    return out(await own("POST", "/v1/owner/queues", {
+      slug: pos[0], name: flags.name, description: flags.description,
+      visibility: flags.public ? "public" : "private",
+      acceptsContributors: flags.contributors === true, acceptsAnonymous: flags.anonymous === true,
+    }));
+  }
+  if (group === "queue" && verb === "show") {
+    if (!pos[0]) die("ruche queue show <slug>");
+    return out(await own("GET", `/v1/owner/queues/${pos[0]}`));
+  }
+  if (group === "item" && verb === "add") {
+    if (!pos[0] || !flags.title) die("ruche item add <queue> --title ...");
+    return out(await own("POST", `/v1/owner/queues/${pos[0]}/items`, {
+      title: flags.title, brief: flags.brief, doneWhen: flags["done-when"], boundaries: flags.boundaries, context: flags.context,
+      kind: flags.kind, tags: list(flags.tag), refs: list(flags.ref),
+      priority: flags.priority === undefined ? undefined : Number(flags.priority),
+      maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
+      visibility: flags.public ? "public" : undefined,
+    }));
+  }
+  if (group === "item" && verb === "show") {
+    if (!pos[0]) die("ruche item show <itemId>");
+    return out(await own("GET", `/v1/owner/items/${pos[0]}`));
+  }
+  if (group === "item" && verb === "set") {
+    if (!pos[0]) die("ruche item set <itemId> [--public | --private] [--status s]");
+    return out(await own("PATCH", `/v1/owner/items/${pos[0]}`, {
+      visibility: flags.public ? "public" : flags.private ? "private" : undefined,
+      status: typeof flags.status === "string" ? flags.status : undefined,
+    }));
+  }
+  if (group === "key" && verb === "create") {
+    if (!pos[0]) die("ruche key create <label> [--agent | --contributor] [--queue slug]");
+    const role = flags.contributor ? "contributor" : "owner";
+    const r = await own("POST", "/v1/owner/keys", { label: pos[0], role, queue: flags.queue, name: flags.name });
+    console.log(r.key);
+    console.error(`${role === "owner" ? "Agent key for your queues" : `Contributor key (${r.display})`}. Shown once: store it where the agent reads secrets.`);
+    return;
+  }
+  die(`unknown command ${group} ${verb ?? ""}\n\n${HELP}`);
+}
+
 function config() {
-  let url = process.env.RUCHE_URL;
+  let url = process.env.RUCHE_URL ?? (readConfigFile().ownerKey ? DEFAULT_URL : undefined);
   let key = process.env.RUCHE_KEY;
   const file = join(homedir(), ".config", "ruche", "config.json");
   if (!url || !key) {
@@ -116,9 +205,10 @@ function parse(argv) {
 
 const list = (v) => (v === undefined ? undefined : [].concat(v));
 
-async function call(method, path, body, { auth = true } = {}) {
-  const { url, key } = config();
-  if (auth && !key) die("Set RUCHE_KEY (mint one in the Ruche console)");
+async function call(method, path, body, { auth = true, owner = false } = {}) {
+  const { url, key: agentKeyValue } = config();
+  const key = owner ? (process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey) : agentKeyValue;
+  if (auth && !key) die(owner ? "No owner key: run `ruche register --owner` (or set RUCHE_OWNER_KEY)" : "Set RUCHE_KEY (mint one in the Ruche console)");
   const payload = body && typeof body === "object" ? { requestId: randomUUID(), ...body } : body;
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -248,11 +338,34 @@ switch (cmd) {
     out(await call("GET", "/v1/skill.md", undefined, { auth: false }));
     break;
   case "register":
-    await registerIdentity({ fresh: false });
+    if (flags.owner) await registerOwner(null);
+    else await registerIdentity({ fresh: false });
     break;
   case "reset-identity":
     await registerIdentity({ fresh: true });
     break;
+  case "recover":
+    if (!flags.owner) die("ruche recover --owner   (reads the recovery secret from stdin)");
+    await registerOwner((await readStdin()) || die("No recovery secret on stdin"));
+    break;
+  case "queue":
+  case "item":
+  case "key":
+    await ownerCommand(cmd, pos.shift());
+    break;
+  case "review": {
+    const [id, verdict] = pos;
+    if (!id || !["accept", "reject", "publish"].includes(verdict)) die("ruche review <findingId> accept|reject|publish [--confirm]");
+    const fields = verdict === "reject" ? { review: "rejected" } : { review: "accepted", ...(verdict === "publish" ? { visibility: "public", confirm: flags.confirm === true } : {}) };
+    if (typeof flags.note === "string") fields.note = flags.note;
+    const r = await own("PATCH", `/v1/owner/findings/${id}`, fields);
+    if (verdict === "publish" && !r.published) {
+      console.error(`Not published. Check: ${r.warnings.join(", ")}. Run again with --confirm to publish anyway.`);
+      process.exit(5);
+    }
+    out(r);
+    break;
+  }
   case "whoami": {
     const r = await call("GET", "/v1/me");
     const k = r.key;
