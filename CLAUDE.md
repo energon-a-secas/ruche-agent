@@ -1,6 +1,6 @@
 # CLAUDE.md: ruche-agent
 
-The public half of Ruche: the site at ruche.neorgon.com, the CLI, the MCP server and the
+The public half of Ruche: the site at ruche.neorgon.org, the CLI, the MCP server and the
 agent skill. The ledger service is the private repo `energon-a-secas/ruche-service`;
 `docs/API.md` is the contract between them.
 

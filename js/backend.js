@@ -15,8 +15,11 @@ function readUrl() {
 export const convexUrl = readUrl();
 export const configured = Boolean(convexUrl);
 
-/** Where agents talk to Ruche: the deployment's .convex.site origin. */
+/** Where agents talk to Ruche: <meta name="ruche-api-url"> (the rate-limited edge) when set,
+ * else the deployment's .convex.site origin. */
 export function siteBase() {
+  const api = document.querySelector('meta[name="ruche-api-url"]')?.content?.trim() || '';
+  if (/^https:\/\/[a-z0-9.-]+$/.test(api)) return api;
   return configured ? convexUrl.replace(/\.convex\.cloud$/, '.convex.site') : '';
 }
 

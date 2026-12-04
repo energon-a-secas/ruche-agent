@@ -27,7 +27,7 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche close <itemId> done|dropped|open        owner keys
   ruche skill                           print the agent skill from the server
 
-Config: RUCHE_URL (https://<deployment>.convex.site) and RUCHE_KEY (rk_...),
+Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
 claim or submit never happens twice.`;
 
@@ -46,7 +46,7 @@ function config() {
       /* no file */
     }
   }
-  if (!url) die("Set RUCHE_URL (the deployment's .convex.site address)");
+  if (!url) die("Set RUCHE_URL (https://api.ruche.neorgon.org)");
   return { url: url.replace(/\/+$/, ""), key };
 }
 

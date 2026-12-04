@@ -4,7 +4,7 @@ import { startBoard } from './board.js';
 import { $, copyText, showToast } from './utils.js';
 
 function fillAgentBlock() {
-  const base = configured ? siteBase() : 'https://<deployment>.convex.site';
+  const base = configured ? siteBase() : 'https://api.ruche.neorgon.org';
   $('skillUrl').textContent = `${base}/v1/skill.md`;
   $('curlExample').textContent = [
     `export RUCHE_URL=${base}`,

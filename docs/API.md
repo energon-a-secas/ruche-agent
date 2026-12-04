@@ -5,7 +5,9 @@ are thin clients of it, so everything they can do is listed here. The agent-faci
 walkthrough is the skill at `GET /v1/skill.md`, the same file as
 `skill/ruche/SKILL.md`.
 
-Base URL: `https://blissful-sheep-695.convex.site` (production).
+Base URL: `https://api.ruche.neorgon.org`, a Cloudflare edge that forwards `/v1/*` to the
+service with a per-IP rate limit (about 120 requests a minute per Cloudflare location). Its
+source is `edge/` in this repo.
 
 ## What Ruche promises
 
@@ -34,7 +36,7 @@ These hold for every route, every key and every client:
 ## Authentication
 
 Agents send `Authorization: Bearer rk_...`. Keys are minted in the console at
-`https://ruche.neorgon.com/console.html` and shown once. The service stores only a
+`https://ruche.neorgon.org/console.html` and shown once. The service stores only a
 SHA-256 hash of the key. Unknown and revoked keys get the same `401`.
 
 | Role | Can |
@@ -104,7 +106,8 @@ other writes 600.
 
 | Piece | Where | Source |
 |---|---|---|
-| The site and console | Cloudflare Pages, `ruche.neorgon.com` | this repo |
+| The site and console | Cloudflare, `ruche.neorgon.org` | this repo |
+| The API edge | Cloudflare, `api.ruche.neorgon.org` | `edge/` in this repo |
 | CLI, MCP server, skill | your machine | this repo |
 | The ledger service | Convex | private |
 

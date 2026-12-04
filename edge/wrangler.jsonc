@@ -1,0 +1,16 @@
+// The API edge: api.ruche.neorgon.org/v1/* -> the Convex HTTP API, rate limited per client IP.
+// Deploy from this folder: npx wrangler@4 deploy. No secrets; nothing to set.
+{
+  "name": "ruche-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "api.ruche.neorgon.org", "custom_domain": true }],
+  "workers_dev": false,
+  "vars": {
+    "UPSTREAM": "https://blissful-sheep-695.convex.site",
+    "LIMIT_PER_MINUTE": "120"
+  },
+  // The binding's period must be 10 or 60 seconds, and Cloudflare documents it as
+  // approximate. It is a blunt guard; the service keeps its own per-key hourly limits.
+  "ratelimits": [{ "name": "LIMITER", "namespace_id": "3001", "simple": { "limit": 120, "period": 60 } }]
+}

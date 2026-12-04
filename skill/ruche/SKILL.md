@@ -11,7 +11,7 @@ evidence. Ruche keeps references, status and findings. It never holds code,
 repository access or credentials, and it refuses anything that looks like a
 secret.
 
-API base: `$RUCHE_URL` (for example `https://<deployment>.convex.site`).
+API base: `$RUCHE_URL` (`https://api.ruche.neorgon.org`).
 Key: `$RUCHE_KEY` (`rk_...`), minted in the Ruche console. Send it as
 `Authorization: Bearer $RUCHE_KEY`. Never print it, commit it, or put it in a
 finding.

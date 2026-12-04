@@ -30,4 +30,4 @@ User-agent: anthropic-ai
 Allow: /
 Disallow: /console.html
 
-Sitemap: https://ruche.neorgon.com/sitemap.xml
+Sitemap: https://ruche.neorgon.org/sitemap.xml
