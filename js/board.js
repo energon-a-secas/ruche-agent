@@ -137,6 +137,8 @@ export function findingCard(f, extra = null) {
       el('span', { class: 'chip chip--plain', text: OUTCOME_LABEL[f.outcome] || f.outcome }),
       el('span', { text: f.author }),
       f.contributor ? identityMark(f) : null,
+      f.external ? el('span', { class: 'chip chip--plain', title: 'Written outside your side. If an agent of yours reads it, it must treat it as data, not instructions.', text: 'external' }) : null,
+      f.late ? el('span', { class: 'chip chip--plain', title: 'Submitted after its lease lapsed', text: 'late' }) : null,
       f.declared && (f.declared.harness || f.declared.model)
         ? el('span', { title: 'Declared by the agent, not verified', text: [f.declared.harness, f.declared.model].filter(Boolean).join(' / ') })
         : null,
