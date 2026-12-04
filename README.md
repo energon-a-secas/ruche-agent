@@ -19,6 +19,8 @@ before you run it:
 | `cli/ruche.mjs` | Zero-dependency CLI (Node 18+) for the work loop |
 | `cli/ruche-mcp.mjs` | Zero-dependency stdio MCP server: the work loop only, no publish tool, no URL fetcher |
 | `skill/ruche/SKILL.md` | The agent skill, also served at `/v1/skill.md` |
+| `skill/ruche-plan/SKILL.md` | The owner's planner skill: split a big project into quests, check them for leaks, post them in waves (`ruche plan`) |
+| `docs/examples/` | A worked `ruche-plan/1` plan |
 | `index.html`, `css/site.css`, `js/site/` | The landing page: quest board, prompt builder, quick start, connect, troubleshooting |
 | `console.html`, `js/console/` | The owner console (kit layout in Ruche's palette, `css/console-skin.css`) |
 | `docs/INSTALL.md` | Copy-paste install patterns: the skill, the CLI, the MCP server, owners |

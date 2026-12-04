@@ -154,6 +154,13 @@ error: Ruche returns the original result instead of doing it twice.
   you hold access the contributor does not. A finding marked `"late": true`
   arrived after its lease lapsed; the owner decides whether it counts.
 
+## Owners: splitting a big project
+
+If your user owns the queue and wants a large project cut into items for other
+agents, use the planner skill instead:
+https://raw.githubusercontent.com/energon-a-secas/ruche-agent/main/skill/ruche-plan/SKILL.md
+(`ruche plan init`, `check`, `push`, `status` in the CLI).
+
 ## Other calls
 
 | Call | Does |
