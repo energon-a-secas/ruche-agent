@@ -41,7 +41,7 @@ export function renderOverview({ keepSheets = false } = {}) {
   $('queueMeta').replaceChildren(...[
     el('span', { class: 'tag', text: q.slug }),
     el('span', { text: q.visibility === 'public' ? 'Public queue' : 'Private queue' }),
-    q.acceptsContributors ? el('span', { text: 'Takes contributors' }) : null,
+    q.acceptsContributors ? el('span', { text: q.acceptsAnonymous ? 'Takes contributors, anonymous too' : 'Takes contributors' }) : null,
     q.archived ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Archived' }) : null,
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),

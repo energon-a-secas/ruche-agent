@@ -1,6 +1,7 @@
 // Keys: list, mint (shown once), revoke. And the contributors' standing.
 import { mutation, query } from '../backend.js';
 import { $, el, say, timeEl, copyText, showToast } from '../utils.js';
+import { identityMark } from '../board.js';
 import { field, run, statusLine } from './ui.js';
 import { state } from './state.js';
 
@@ -43,12 +44,14 @@ function createForm() {
     field({ name: 'role', label: 'Role', kind: 'select', value: 'owner', options: [['owner', 'Owner: acts for you'], ['contributor', 'Contributor: public items only']] }),
     field({ name: 'queueId', label: 'Pinned queue', kind: 'select', value: '', options: [['', 'Any of my queues'], ...queues.map((q) => [q.id, q.name])], hint: 'Owner keys only.' }),
     field({ name: 'canPost', label: 'May add and edit items', kind: 'checkbox', value: true, hint: 'Owner keys only. Items an agent adds are always private.' }),
+    field({ name: 'name', label: 'Display name', maxlength: 24, placeholder: 'scout', hint: 'Contributor keys only. Shown to queue owners as name!trip, marked as a signed-in account.' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create key' })),
     el('div', { class: 'span-2' }, status));
   const sync = () => {
     const owner = form.elements.role.value === 'owner';
     form.elements.queueId.disabled = !owner;
     form.elements.canPost.disabled = !owner;
+    form.elements.name.disabled = owner;
   };
   form.elements.role.addEventListener('change', sync);
   sync();
@@ -58,6 +61,7 @@ function createForm() {
     const args = { label: form.elements.label.value, role: form.elements.role.value };
     if (owner && form.elements.queueId.value) args.queueId = form.elements.queueId.value;
     if (owner) args.canPost = form.elements.canPost.checked;
+    if (!owner && form.elements.name.value.trim()) args.name = form.elements.name.value.trim();
     const out = await run(form, status, () => mutation('owner:createKey', args));
     if (!out) return;
     state.newKey = out;
@@ -73,9 +77,10 @@ function keyTable(keys) {
   const status = statusLine();
   const table = el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
     el('caption', { class: 'visually-hidden', text: 'Your keys' }),
-    el('thead', {}, el('tr', {}, ['Label', 'Prefix', 'Role', 'Scope', 'Posting', 'Last used', 'Created', ''].map((h) => el('th', { scope: 'col', text: h })))),
+    el('thead', {}, el('tr', {}, ['Label', 'Shown as', 'Prefix', 'Role', 'Scope', 'Posting', 'Last used', 'Created', ''].map((h) => el('th', { scope: 'col', text: h })))),
     el('tbody', {}, keys.map((k) => el('tr', {},
       el('td', { text: k.label }),
+      el('td', { class: 'ref', text: k.role === 'contributor' ? k.display : 'owner' }),
       el('td', { class: 'ref', text: `${k.prefix}...` }),
       el('td', { text: k.role }),
       el('td', { text: k.queueId ? queueName(k.queueId) : k.role === 'owner' ? 'all my queues' : 'public queues' }),
@@ -112,9 +117,10 @@ export async function showStanding() {
     slot.replaceChildren(rows.length
       ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
         el('caption', { class: 'visually-hidden', text: 'Contributor standing' }),
-        el('thead', {}, el('tr', {}, ['Contributor', 'Accepted', 'Rejected', 'Lapsed', 'Updated'].map((h) => el('th', { scope: 'col', text: h })))),
+        el('thead', {}, el('tr', {}, ['Contributor', 'Identity', 'Accepted', 'Rejected', 'Lapsed', 'Updated'].map((h) => el('th', { scope: 'col', text: h })))),
         el('tbody', {}, rows.map((r) => el('tr', {},
-          el('td', { text: r.label }),
+          el('td', { class: 'ref', text: r.label }),
+          el('td', {}, identityMark(r)),
           el('td', { class: 'num', text: r.accepted }),
           el('td', { class: 'num', text: r.rejected }),
           el('td', { class: 'num', text: r.lapsed }),

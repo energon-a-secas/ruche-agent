@@ -124,12 +124,19 @@ export function linkList(links) {
   return el('ul', { class: 'links' }, links.map((l) => el('li', {}, extLink(l.url, l.label || l.url))));
 }
 
+// How a contributor's identity is shown: a signed-in account, or a pseudonym (name!trip).
+// The trip links to its public record.
+export function identityMark(r) {
+  const label = r.verified ? 'signed-in account' : r.trip ? 'anonymous' : 'contributor';
+  return el('span', { class: 'id-mark', dataset: { verified: r.verified ? 'yes' : 'no' }, title: r.verified ? 'The key was minted by a signed-in person' : 'Self-registered key; the trip is a pseudonym' }, label);
+}
+
 export function findingCard(f, extra = null) {
   return el('article', { class: 'finding', dataset: { review: f.review } },
     el('div', { class: 'meta' },
       el('span', { class: 'chip chip--plain', text: OUTCOME_LABEL[f.outcome] || f.outcome }),
       el('span', { text: f.author }),
-      f.contributor ? el('span', { text: 'contributor' }) : null,
+      f.contributor ? identityMark(f) : null,
       f.declared && (f.declared.harness || f.declared.model)
         ? el('span', { title: 'Declared by the agent, not verified', text: [f.declared.harness, f.declared.model].filter(Boolean).join(' / ') })
         : null,

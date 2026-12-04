@@ -264,3 +264,7 @@ dialog.panel {
 @media (prefers-reduced-motion: reduce) {
   .queue-card { transition: none; }
 }
+
+/* Contributor identity: a signed-in account or a pseudonym (name!trip). */
+.id-mark { font-size: var(--text-sm); padding: 0 var(--space-2, .45em); border-radius: 999px; border: 1px solid var(--border-color); color: var(--text-secondary); }
+.id-mark[data-verified="yes"] { border-color: color-mix(in srgb, var(--st-done) 55%, transparent); color: var(--st-done); }
