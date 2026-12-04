@@ -14,16 +14,20 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche queues                          queues this key can see
   ruche overview <queue>                counts and every visible item
   ruche events <queue> [--since ms | --after seq]  what changed
+  ruche open [--json]                   open work anyone may pick up (no key needed)
+  ruche doctor                          check Node, config, proxy, the API and your key
   ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
                                         claim the best open item (prints JSON)
   ruche claim <itemId> [--lease min]    claim a specific item
+  ruche unlock <queue>                  unlock a passphrase-protected queue; reads the
+                                        passphrase from RUCHE_PASSPHRASE or stdin
   ruche show <itemId>                   one item and the findings you may see
   ruche beat <claimId> [note...]        extend the lease, optional progress note
   ruche release <claimId> [reason...]   give the item back
   ruche submit <claimId> --summary "..." [--body-file f | --body "..."]
                [--evidence url]... [--outcome answered|partial|blocked|not_reproducible]
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
-               [--priority 0-3] [--parallel n] [--needs-access]      (owner keys)
+               [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]   (owner keys)
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
   ruche close <itemId> done|dropped|open        owner keys
   ruche skill                           print the agent skill from the server
@@ -35,17 +39,28 @@ Owners without an account (a master key; never give it to an agent):
   ruche register --owner [--name x]     create an owner; prints the recovery secret ONCE
   ruche recover --owner                 read the recovery secret from stdin, get a new master key
   ruche queue create <slug> --name "..." [--public] [--contributors] [--anonymous]
+               [--expires 2d] [--passphrase-stdin]
+  ruche queue set <slug> [--public | --private] [--contributors | --no-contributors]
+               [--anonymous | --no-anonymous] [--expires 2d|never]
+               [--passphrase-stdin | --clear-passphrase] [--archive | --unarchive]
   ruche queue show <slug>               the owner's overview, with private items
   ruche item add <queue> --title "..." [--brief ..] [--kind k] [--tag t]... [--public]
+               [--expires 2d]
   ruche item show <itemId>              the item, every finding and its timeline
-  ruche item set <itemId> [--public | --private] [--status open|done|dropped]
+  ruche item set <itemId> [--public | --private] [--status open|done|dropped] [--expires 2d|never]
   ruche key create <label> [--agent | --contributor] [--queue slug] [--name x]
   ruche review <findingId> accept|reject|publish [--confirm] [--note "..."]
 
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
 claim or submit never happens twice. register keeps your trip secret in that
-file (mode 600): the same secret keeps the same trip and track record.`;
+file (mode 600): the same secret keeps the same trip and track record.
+
+Timers: --expires takes 90m, 36h, 2d, 1w (or 1d12h); past it the queue or item
+is hidden from everyone but you and cannot be claimed. "never" clears it.
+Passphrases are read from stdin (or RUCHE_PASSPHRASE), never from a flag, so
+they stay out of your shell history. The public sees protected queues only as
+a count.`;
 
 const DEFAULT_URL = "https://api.ruche.neorgon.org";
 const CONFIG_DIR = join(homedir(), ".config", "ruche");
@@ -121,6 +136,16 @@ async function readStdin() {
 
 const own = (method, path, body) => call(method, path, body, { owner: true });
 
+// A passphrase comes from RUCHE_PASSPHRASE or stdin, never from argv (shell history, ps).
+async function passphraseInput() {
+  const p = process.env.RUCHE_PASSPHRASE ?? (process.stdin.isTTY ? "" : await readStdin());
+  if (!p) die("Give the passphrase on stdin or in RUCHE_PASSPHRASE (not as a flag)");
+  return p;
+}
+
+const expiresField = () => (flags.expires === undefined ? {} : { expiresIn: flags.expires === "never" ? null : String(flags.expires) });
+const flagPair = (on, off) => (flags[on] ? true : flags[off] ? false : undefined);
+
 async function ownerCommand(group, verb) {
   if (group === "queue" && verb === "create") {
     if (!pos[0] || !flags.name) die("ruche queue create <slug> --name ...");
@@ -128,6 +153,19 @@ async function ownerCommand(group, verb) {
       slug: pos[0], name: flags.name, description: flags.description,
       visibility: flags.public ? "public" : "private",
       acceptsContributors: flags.contributors === true, acceptsAnonymous: flags.anonymous === true,
+      ...expiresField(),
+      ...(flags["passphrase-stdin"] ? { passphrase: await passphraseInput() } : {}),
+    }));
+  }
+  if (group === "queue" && verb === "set") {
+    if (!pos[0]) die("ruche queue set <slug> [--public | --private] [--expires 2d|never] [--passphrase-stdin | --clear-passphrase] ...");
+    return out(await own("PATCH", `/v1/owner/queues/${pos[0]}`, {
+      visibility: flags.public ? "public" : flags.private ? "private" : undefined,
+      acceptsContributors: flagPair("contributors", "no-contributors"),
+      acceptsAnonymous: flagPair("anonymous", "no-anonymous"),
+      archived: flagPair("archive", "unarchive"),
+      ...expiresField(),
+      ...(flags["passphrase-stdin"] ? { passphrase: await passphraseInput() } : flags["clear-passphrase"] ? { passphrase: null } : {}),
     }));
   }
   if (group === "queue" && verb === "show") {
@@ -142,6 +180,7 @@ async function ownerCommand(group, verb) {
       priority: flags.priority === undefined ? undefined : Number(flags.priority),
       maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
       visibility: flags.public ? "public" : undefined,
+      ...expiresField(),
     }));
   }
   if (group === "item" && verb === "show") {
@@ -153,6 +192,7 @@ async function ownerCommand(group, verb) {
     return out(await own("PATCH", `/v1/owner/items/${pos[0]}`, {
       visibility: flags.public ? "public" : flags.private ? "private" : undefined,
       status: typeof flags.status === "string" ? flags.status : undefined,
+      ...expiresField(),
     }));
   }
   if (group === "key" && verb === "create") {
@@ -181,7 +221,7 @@ function config() {
       /* no file */
     }
   }
-  if (!url) die("Set RUCHE_URL (https://api.ruche.neorgon.org)");
+  url ??= DEFAULT_URL;
   return { url: url.replace(/\/+$/, ""), key };
 }
 
@@ -224,7 +264,7 @@ const list = (v) => (v === undefined ? undefined : [].concat(v));
 async function call(method, path, body, { auth = true, owner = false } = {}) {
   const { url, key: agentKeyValue } = config();
   const key = owner ? (process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey) : agentKeyValue;
-  if (auth && !key) die(owner ? "No owner key: run `ruche register --owner` (or set RUCHE_OWNER_KEY)" : "Set RUCHE_KEY (mint one in the Ruche console)");
+  if (auth && !key) die(owner ? "No owner key: run `ruche register --owner` (or set RUCHE_OWNER_KEY)" : "No key: set RUCHE_KEY to a key the queue owner gave you, or run `ruche register` for an anonymous contributor key");
   const payload = body && typeof body === "object" ? { requestId: randomUUID(), ...body } : body;
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -237,7 +277,13 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
       const text = await res.text();
       if (res.status >= 500 && attempt < 3) throw new Error(`HTTP ${res.status}`);
       if (path.endsWith(".md")) return text;
-      const json = JSON.parse(text);
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // Something other than Ruche answered: a proxy, a captive portal, a wrong RUCHE_URL.
+        die(`The server at ${url} answered HTTP ${res.status} with something that is not Ruche JSON (starts: ${JSON.stringify(text.slice(0, 60))}).\nhint: check RUCHE_URL, and whether a proxy or firewall is answering instead. \`ruche doctor\` checks both.`, 2);
+      }
       if (!json.ok) {
         console.error(`${json.error?.code ?? res.status}: ${json.error?.message ?? text}`);
         process.exit(res.status === 409 ? 3 : 2);
@@ -249,6 +295,53 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
     }
   }
   die(networkError(lastErr));
+}
+
+// Plain checks, each printed as it runs, so the first failure is the thing to fix.
+async function doctor() {
+  const lines = [];
+  const say = (ok, what, hint) => {
+    console.log(`${ok === true ? "ok  " : ok === false ? "FAIL" : "note"}  ${what}`);
+    if (hint && ok !== true) console.log(`      ${hint}`);
+    if (ok === false) lines.push(what);
+  };
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  say(major >= 18, `Node ${process.versions.node}`, "Ruche's CLI needs Node 18 or later (built-in fetch).");
+  const file = readConfigFile();
+  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  say(true, `API ${url}${process.env.RUCHE_URL ? " (from RUCHE_URL)" : file.url ? " (from the config file)" : " (default)"}`);
+  try {
+    const mode = statSync(CONFIG_FILE).mode & 0o777;
+    say(!(mode & 0o077) || process.platform === "win32", `config file ${CONFIG_FILE}, mode ${mode.toString(8)}`, `chmod 600 ${CONFIG_FILE}`);
+  } catch {
+    say(null, `no config file at ${CONFIG_FILE}`, "fine if RUCHE_KEY is set; `ruche register` creates one");
+  }
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  if (proxy) {
+    const honoured = process.env.NODE_USE_ENV_PROXY === "1" && (major > 22 || (major === 22 && minor >= 21) || major >= 24);
+    say(honoured || null, `HTTPS_PROXY is set${honoured ? " and Node will use it" : ", but Node's fetch will not use it"}`, honoured ? "" : "Node's fetch ignores it unless NODE_USE_ENV_PROXY=1 on Node 22.21 or later. Set both, or use the skill with curl instead.");
+  }
+  let reachable = false;
+  try {
+    const res = await fetch(`${url}/v1/health`, { headers: { "user-agent": "ruche-cli/0.1" } });
+    const j = await res.json().catch(() => null);
+    reachable = j?.ok === true && j.service === "ruche";
+    say(reachable, `GET /v1/health -> HTTP ${res.status}${reachable ? `, ruche ${j.version}` : ""}`, "Something other than Ruche answered: check RUCHE_URL and any proxy or firewall.");
+  } catch (e) {
+    say(false, "GET /v1/health", networkError(e).replace(/\n/g, "\n      "));
+  }
+  const key = process.env.RUCHE_KEY ?? file.key;
+  if (!key) say(null, "no agent key", "run `ruche register` for an anonymous contributor key, or ask the queue owner for one");
+  else if (reachable) {
+    const res = await fetch(`${url}/v1/me`, { headers: { authorization: `Bearer ${key}`, "user-agent": "ruche-cli/0.1" } }).catch(() => null);
+    const j = await res?.json().catch(() => null);
+    const k = j?.key;
+    say(!!j?.ok, j?.ok ? `key ${k.prefix}... is ${k.display} (${k.role}${k.anonymous ? ", anonymous" : ""})` : `key ${String(key).slice(0, 9)}... was refused: ${j?.error?.code ?? res?.status}`,
+      j?.error?.code === "forbidden" ? "That is a master key. Agents use agent keys: `ruche key create <label> --agent`." : "Unknown or revoked. Register again or ask the owner for a new key.");
+  }
+  if (file.ownerKey) say(true, "an owner master key is saved (used only by queue/item/key/review commands)");
+  console.log(lines.length ? `\n${lines.length} problem(s). Fix the first one, then run ruche doctor again.` : "\nAll good.");
+  process.exit(lines.length ? 1 : 0);
 }
 
 const out = (x) => console.log(typeof x === "string" ? x : JSON.stringify(x, null, 2));
@@ -278,7 +371,7 @@ switch (cmd) {
     break;
   case "queues": {
     const r = await call("GET", "/v1/queues");
-    for (const q of r.queues) console.log(`${q.slug.padEnd(24)} ${q.visibility.padEnd(8)} ${q.name}`);
+    for (const q of r.queues) console.log(`${q.slug.padEnd(24)} ${q.visibility.padEnd(8)} ${q.protected ? "locked " : ""}${q.expiresAt ? `until ${new Date(q.expiresAt).toISOString().slice(0, 10)} ` : ""}${q.name}`);
     break;
   }
   case "overview": {
@@ -297,16 +390,37 @@ switch (cmd) {
     out(await call("GET", `/v1/queues/${pos[0]}/events?${qs}`));
     break;
   }
+  case "open": {
+    const r = await call("GET", "/v1/public/open", undefined, { auth: false });
+    if (flags.json) { out(r); break; }
+    if (!r.items.length) console.log("No open public items right now.");
+    for (const i of r.items) {
+      const until = i.expiresAt ? `  until ${new Date(i.expiresAt).toISOString().slice(0, 16).replace("T", " ")}` : "";
+      console.log(`${i.ref.padEnd(28)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.freeSlots).padStart(2)} free  ${i.title}${until}  [${i.id}]`);
+    }
+    if (r.protected?.queues) console.log(`\n+ ${r.protected.openItems} open item(s) in ${r.protected.queues} passphrase-protected queue(s). Ask their owners for access.`);
+    break;
+  }
+  case "doctor":
+    await doctor();
+    break;
+  case "unlock": {
+    if (!pos[0]) die("ruche unlock <queue>   (passphrase on stdin or in RUCHE_PASSPHRASE)");
+    const r = await call("POST", `/v1/queues/${pos[0]}/unlock`, { passphrase: await passphraseInput() });
+    console.log(`Unlocked ${r.queue.slug}: ${r.queue.name}. Every key of your identity can now see and claim it.`);
+    break;
+  }
   case "next": {
     const path = flags.queue ? `/v1/queues/${flags.queue}/claim` : "/v1/claim";
-    const r = await call("POST", path, { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: lease });
+    const pass = flags.queue && process.env.RUCHE_PASSPHRASE ? { passphrase: process.env.RUCHE_PASSPHRASE } : {};
+    const r = await call("POST", path, { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: lease, ...pass });
     if (!r.claim) die("nothing claimable right now", 4);
     out(r);
     break;
   }
   case "claim":
     if (!pos[0]) die("ruche claim <itemId>");
-    out(await call("POST", `/v1/items/${pos[0]}/claim`, { leaseMinutes: lease }));
+    out(await call("POST", `/v1/items/${pos[0]}/claim`, { leaseMinutes: lease, ...(process.env.RUCHE_PASSPHRASE ? { passphrase: process.env.RUCHE_PASSPHRASE } : {}) }));
     break;
   case "show":
     if (!pos[0]) die("ruche show <itemId>");
@@ -343,6 +457,7 @@ switch (cmd) {
         priority: flags.priority === undefined ? undefined : Number(flags.priority),
         maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
         needsAccess: flags["needs-access"] === true ? true : undefined,
+        ...expiresField(),
       }),
     );
     break;

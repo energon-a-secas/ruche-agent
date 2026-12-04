@@ -2,7 +2,7 @@
 import { mutation, query } from '../backend.js';
 import { $, el, say, statusChip, timeEl, priorityText, refreshTimes } from '../utils.js';
 import { countsRow } from '../board.js';
-import { field, itemFields, readItemForm, run, statusLine } from './ui.js';
+import { field, itemFields, readItemForm, readTimer, run, statusLine, timerField } from './ui.js';
 import { state } from './state.js';
 import { renderSettings } from './queues.js';
 
@@ -43,6 +43,9 @@ export function renderOverview({ keepSheets = false } = {}) {
     el('span', { text: q.visibility === 'public' ? 'Public queue' : 'Private queue' }),
     q.acceptsContributors ? el('span', { text: q.acceptsAnonymous ? 'Takes contributors, anonymous too' : 'Takes contributors' }) : null,
     q.archived ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Archived' }) : null,
+    q.protected ? el('span', { class: 'chip chip--plain', title: 'Contributors need the passphrase. The public sees this queue only as a count.', text: 'Passphrase' }) : null,
+    q.expiresAt ? el('span', { class: 'chip', dataset: { status: q.expired ? 'dropped' : 'review' }, title: new Date(q.expiresAt).toLocaleString() },
+      q.expired ? 'Timer ran out ' : 'Visible until ', q.expired ? timeEl(q.expiresAt) : new Date(q.expiresAt).toLocaleDateString()) : null,
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),
   ].filter(Boolean));
@@ -80,7 +83,8 @@ function renderTable() {
         el('td', { class: 'ref', text: i.ref }),
         el('td', {},
           el('button', { type: 'button', class: 'link-btn', dataset: { item: i.id }, text: i.title }),
-          i.visibility === 'public' ? el('span', { class: 'muted small', text: ' public' }) : null),
+          i.visibility === 'public' ? el('span', { class: 'muted small', text: ' public' }) : null,
+          i.expired ? el('span', { class: 'muted small', text: ' expired' }) : i.expiresAt ? el('span', { class: 'muted small', title: new Date(i.expiresAt).toLocaleString(), text: ' timed' }) : null),
         el('td', {}, statusChip(i.status)),
         el('td', {}, el('span', { class: 'tag', text: i.kind })),
         el('td', { text: priorityText(i.priority) }),
@@ -116,14 +120,15 @@ function pasteForm(q) {
       hint: 'One item per line, up to 50. Checklist and numbered lines work; each line becomes a title.' }),
     el('div', { class: 'form-grid form-grid--2' },
       field({ name: 'kind', label: 'Kind for all', kind: 'select', value: 'research', options: [['research', 'research'], ['investigate', 'investigate'], ['review', 'review'], ['code', 'code'], ['docs', 'docs'], ['other', 'other']] }),
-      field({ name: 'visibility', label: 'Visibility for all', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] })),
+      field({ name: 'visibility', label: 'Visibility for all', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] }),
+      timerField(null)),
     el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Add lines as items' })),
     status);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const f = new FormData(form);
     const out = await run(form, status, () => mutation('owner:importLines', {
-      queueId: q.id, text: String(f.get('text') || ''), defaults: { kind: f.get('kind'), visibility: f.get('visibility') },
+      queueId: q.id, text: String(f.get('text') || ''), defaults: { kind: f.get('kind'), visibility: f.get('visibility'), ...readTimer(form) },
     }));
     if (!out) return;
     form.reset();

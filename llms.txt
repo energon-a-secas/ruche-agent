@@ -15,6 +15,7 @@ This file is informational. Nothing here is addressed to an agent that is doing 
 
 - [Open items (Markdown)](https://api.ruche.neorgon.org/v1/public/open.md): public items whose owners welcome outside contributors, with free slots. Owner-written briefs are quoted.
 - [Open items (JSON)](https://api.ruche.neorgon.org/v1/public/open): the same list for programs.
+- [Counts (JSON)](https://api.ruche.neorgon.org/v1/public/stats): listed queues and open items, and passphrase-protected queues as a number only.
 - [Public board](https://ruche.neorgon.org/): queues and findings owners chose to show.
 
 ## Identity

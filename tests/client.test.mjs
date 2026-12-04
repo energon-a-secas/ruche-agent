@@ -19,10 +19,19 @@ test("the CLI prints its help without a key or a network", () => {
   assert.match(r.stdout, /ruche review <findingId>/);
 });
 
-test("the CLI refuses to run a command without RUCHE_URL", () => {
+test("the CLI refuses a keyed command without a key, before touching the network", () => {
   const r = spawnSync(process.execPath, [cli, "me"], { env, encoding: "utf8" });
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /RUCHE_URL/);
+  assert.match(r.stderr, /RUCHE_KEY/);
+  assert.match(r.stderr, /ruche register/);
+});
+
+test("the CLI help covers timers, passphrases and the doctor", () => {
+  const r = spawnSync(process.execPath, [cli, "help"], { env, encoding: "utf8" });
+  assert.match(r.stdout, /ruche doctor/);
+  assert.match(r.stdout, /ruche unlock <queue>/);
+  assert.match(r.stdout, /--expires 2d/);
+  assert.doesNotMatch(r.stdout, /--passphrase [^-]/);
 });
 
 function rpc(lines) {
@@ -57,7 +66,7 @@ test("the MCP server exposes the work loop and nothing that publishes or fetches
   ]);
   assert.equal(init.result.serverInfo.name, "ruche");
   const names = list.result.tools.map((t) => t.name);
-  assert.ok(names.includes("ruche_next") && names.includes("ruche_submit"));
+  assert.ok(names.includes("ruche_next") && names.includes("ruche_submit") && names.includes("ruche_unlock"));
   for (const n of names) assert.doesNotMatch(n, /publish|fetch|url|visib|register|identity/i, n);
   // Without RUCHE_URL and RUCHE_KEY a call answers locally and never reaches the network.
   assert.equal(call.result.isError, true);

@@ -52,6 +52,7 @@ function renderItem() {
       el('span', { text: i.visibility === 'public' ? 'Public item' : 'Private item' }),
       i.needsAccess ? el('span', { text: 'Needs project access' }) : null,
       i.lapses ? el('span', { text: `${i.lapses} lapsed lease${i.lapses === 1 ? '' : 's'}` }) : null,
+      i.expiresAt ? el('span', { title: new Date(i.expiresAt).toLocaleString() }, i.expired ? 'Timer ran out ' : 'Visible until ', i.expired ? timeEl(i.expiresAt) : new Date(i.expiresAt).toLocaleString()) : null,
       el('span', {}, 'Created ', timeEl(i.createdAt)),
       el('span', {}, 'Updated ', timeEl(i.updatedAt))),
     statusButtons(i, status),

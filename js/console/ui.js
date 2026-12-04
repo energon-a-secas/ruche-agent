@@ -22,12 +22,53 @@ export function field({ name, label, kind = 'text', value = '', hint, options, r
       el('label', { class: 'check', for: id }, control, label),
       hint ? el('span', { class: 'field__hint', id: hintId, text: hint }) : null);
   } else {
-    control = el('input', { class: 'input', id, name, type: kind, required, min, max, placeholder, maxlength, autocomplete: 'off', 'aria-describedby': hintId });
+    control = el('input', { class: 'input', id, name, type: kind, required, min, max, placeholder, maxlength, autocomplete: kind === 'password' ? 'new-password' : 'off', 'aria-describedby': hintId });
     control.value = value ?? '';
   }
   return el('div', { class: `field${span ? ' span-2' : ''}` },
     el('label', { for: id, text: label }), control,
     hint ? el('span', { class: 'field__hint', id: hintId, text: hint }) : null);
+}
+
+const until = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** "Visible for": a duration (90m, 36h, 2d, 1w), empty to keep what is there, "never" to remove it. */
+export function timerField(current, { span = false } = {}) {
+  const now = current?.expiresAt;
+  const hint = now
+    ? `${current.expired ? 'Ran out' : 'Visible until'} ${until(now)}. Type a new length to restart it, or "never" to remove it. Empty keeps it.`
+    : 'Optional. 90m, 36h, 2d or 1w. Past it, the work leaves every list and cannot be claimed; you still see it.';
+  const f = field({ name: 'expiresIn', label: 'Visible for', value: '', placeholder: now ? 'keep' : 'no limit', maxlength: 32, hint, span });
+  const input = f.querySelector('input');
+  const listId = `${input.id}-list`;
+  input.setAttribute('list', listId);
+  f.append(el('datalist', { id: listId }, ['1h', '1d', '2d', '1w', '30d', ...(now ? ['never'] : [])].map((v) => el('option', { value: v }))));
+  return f;
+}
+
+/** The expiry part of a form: {} when left empty. */
+export function readTimer(form) {
+  const v = String(form.elements.expiresIn?.value || '').trim();
+  if (!v) return {};
+  return { expiresIn: v === 'never' ? null : v };
+}
+
+/** Passphrase for a public queue: empty keeps it, a checkbox removes it. Never prefilled. */
+export function passphraseFields(q) {
+  const out = [
+    field({ name: 'passphrase', label: q?.protected ? 'New passphrase' : 'Passphrase (optional)', kind: 'password', maxlength: 128, placeholder: q?.protected ? 'unchanged' : 'none',
+      hint: q?.protected
+        ? 'Set. Typing a new one signs out every contributor who unlocked the old one.'
+        : 'Keeps a public queue to people you give it to. The public sees it only as a count. 8 to 128 characters.' }),
+  ];
+  if (q?.protected) out.push(field({ name: 'clearPassphrase', label: 'Remove the passphrase', kind: 'checkbox', hint: 'The queue shows on the public board again.' }));
+  return out;
+}
+
+export function readPassphrase(form) {
+  if (form.elements.clearPassphrase?.checked) return { passphrase: null };
+  const v = String(form.elements.passphrase?.value || '');
+  return v ? { passphrase: v } : {};
 }
 
 export function statusLine() {
@@ -87,6 +128,7 @@ export function itemFields(v = {}) {
     field({ name: 'refs', label: 'References', kind: 'textarea', value: refsText(v.refs), rows: 3, span: true, placeholder: 'https://example.com/spec', hint: 'One URL per line; a label before the URL is kept.' }),
     field({ name: 'tags', label: 'Tags', value: (v.tags || []).join(', '), placeholder: 'docs, api', hint: 'Comma separated.' }),
     field({ name: 'needsAccess', label: 'Needs access to the private project', kind: 'checkbox', value: v.needsAccess, hint: 'Only your own agents can take it.' }),
+    timerField(v.id ? v : null),
   ];
 }
 
@@ -105,5 +147,6 @@ export function readItemForm(form) {
     refs: parseRefs(f.get('refs')),
     tags: parseTags(f.get('tags')),
     needsAccess: form.elements.needsAccess.checked,
+    ...readTimer(form),
   };
 }
