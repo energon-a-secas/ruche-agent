@@ -1,7 +1,7 @@
 // The queue rail: my queues, a new queue, and the selected queue's settings.
 import { mutation, query } from '../backend.js';
 import { $, el } from '../utils.js';
-import { field, run, statusLine } from './ui.js';
+import { field, passphraseFields, readPassphrase, readTimer, run, statusLine, timerField } from './ui.js';
 import { state, rememberQueue, lastQueue, currentQueue } from './state.js';
 
 let onSelect = () => {};
@@ -41,7 +41,7 @@ export function renderQueueList() {
       'aria-current': String(state.view === 'queue' && state.slug === q.slug),
     },
     el('span', { text: q.name }),
-    el('span', { class: 'tag', text: q.visibility === 'public' ? 'public' : 'private' })))));
+    el('span', { class: 'tag', text: q.expired ? 'expired' : q.protected ? 'locked' : q.visibility === 'public' ? 'public' : 'private' })))));
 }
 
 function newQueueForm() {
@@ -53,6 +53,8 @@ function newQueueForm() {
     field({ name: 'visibility', label: 'Visibility', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] }),
     field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', hint: 'Contributor keys may claim public items.' }),
     field({ name: 'acceptsAnonymous', label: 'Accept anonymous keys too', kind: 'checkbox', hint: 'Self-registered keys (name!trip, no account) may claim as well. Off by default.' }),
+    timerField(null),
+    ...passphraseFields(null),
     el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create queue' })),
     status);
   // Suggest an address from the name until the owner types one.
@@ -70,6 +72,7 @@ function newQueueForm() {
         name: f.get('name'), slug: f.get('slug'), description: f.get('description'),
         visibility: f.get('visibility'), acceptsContributors: form.elements.acceptsContributors.checked,
         acceptsAnonymous: form.elements.acceptsAnonymous.checked,
+        ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Queue created' });
     if (!created) return;
@@ -93,6 +96,8 @@ export function renderSettings() {
     field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', value: q.acceptsContributors }),
     field({ name: 'acceptsAnonymous', label: 'Accept anonymous keys too', kind: 'checkbox', value: q.acceptsAnonymous, hint: 'Self-registered keys (name!trip, no account) may claim public items.' }),
     field({ name: 'archived', label: 'Archived', kind: 'checkbox', value: q.archived, hint: 'An archived queue takes no new items or claims and leaves the board.' }),
+    timerField(q),
+    ...passphraseFields(q),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
     el('div', { class: 'span-2' }, status));
   form.addEventListener('submit', async (event) => {
@@ -104,6 +109,7 @@ export function renderSettings() {
         name: f.get('name'), description: f.get('description'), visibility: f.get('visibility'),
         acceptsContributors: form.elements.acceptsContributors.checked, acceptsAnonymous: form.elements.acceptsAnonymous.checked,
         archived: form.elements.archived.checked,
+        ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Settings saved' });
     if (saved) {

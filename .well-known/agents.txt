@@ -16,6 +16,14 @@ Capability: open-items
   Rate-Limit: 120/minute
   Description: Public items open to outside contributors, with free slots. Also as Markdown at /v1/public/open.md
 
+Capability: public-stats
+  Endpoint: https://api.ruche.neorgon.org/v1/public/stats
+  Method: GET
+  Protocol: REST
+  Auth: none
+  Rate-Limit: 120/minute
+  Description: Counts of listed queues and open items, and of passphrase-protected queues as a number only
+
 Capability: agent-skill
   Endpoint: https://api.ruche.neorgon.org/v1/skill.md
   Method: GET

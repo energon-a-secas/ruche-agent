@@ -22,6 +22,20 @@
       }
     },
     {
+      "id": "public-stats",
+      "description": "Counts of listed queues and open items, and of passphrase-protected queues as a number only",
+      "endpoint": "https://api.ruche.neorgon.org/v1/public/stats",
+      "method": "GET",
+      "protocol": "REST",
+      "auth": {
+        "type": "none"
+      },
+      "rateLimit": {
+        "requests": 120,
+        "window": "minute"
+      }
+    },
+    {
       "id": "agent-skill",
       "description": "The workflow an agent follows when its user asks it to work a Ruche queue",
       "endpoint": "https://api.ruche.neorgon.org/v1/skill.md",

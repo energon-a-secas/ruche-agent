@@ -4,39 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <meta name="apple-mobile-web-app-title" content="Ruche">
-  <link rel="manifest" href="/site.webmanifest">
-  <meta name="neo-mark" content="on">
   <title>Not found | Ruche</title>
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="https://cdn.neorgon.org/v1.0.0/styles/base.css">
+  <meta name="color-scheme" content="dark light">
   <style>
-    /* Self-contained on purpose. A 404 that depends on the site's own CSS
-       bundle breaks exactly when something is already wrong with the paths. */
-    body {
-      margin: 0; min-height: 100dvh; display: grid; place-items: center;
-      background: #0a0a12; color: #f4f4f8; text-align: center;
-      font-family: 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
-      padding: 2rem;
-    }
-    .code { font-size: clamp(4rem, 18vw, 9rem); font-weight: 800; line-height: 1;
-            margin: 0; color: #f2a93b; letter-spacing: -.04em; }
-    h1 { font-size: clamp(1.1rem, 4vw, 1.5rem); font-weight: 600; margin: .75rem 0 .35rem; }
-    p  { color: rgba(255,255,255,.62); margin: 0 0 1.75rem; max-width: 34ch; }
-    a  { display: inline-block; padding: .7rem 1.4rem; border-radius: 8px;
-         background: #f2a93b; color: #1d1305; text-decoration: none; font-weight: 600; }
-    a:hover { filter: brightness(1.1); }
-    a + a { margin-left: .6rem; background: transparent; color: rgba(255,255,255,.72);
-            border: 1px solid rgba(255,255,255,.18); }
+    /* Self-contained on purpose: a 404 that needs the site's CSS breaks exactly when paths are wrong. */
+    :root { --bg: #0d0b08; --text: #f6efe4; --dim: #cfc4b2; --honey: #f2a93b; --ink: #1d1305; --line: rgba(255, 214, 153, .2); }
+    @media (prefers-color-scheme: light) { :root { --bg: #fbf7f0; --text: #1e1810; --dim: #4b4234; --honey: #a85f00; --ink: #fffaf2; --line: rgba(70, 45, 10, .22); } }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: var(--bg); color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 2rem 16px; text-align: center; }
+    svg { width: 64px; height: 64px; fill: var(--honey); margin: 0 auto 1rem; display: block; }
+    h1 { font-size: clamp(1.4rem, 5vw, 2rem); margin: 0 0 .5rem; letter-spacing: -.02em; }
+    p { color: var(--dim); margin: 0 0 1.75rem; max-width: 34ch; margin-inline: auto; }
+    a { display: inline-block; padding: .7rem 1.3rem; border-radius: 10px; background: var(--honey); color: var(--ink); text-decoration: none; font-weight: 600; margin: .25rem; }
+    a + a { background: transparent; color: var(--text); border: 1px solid var(--line); }
   </style>
 </head>
 <body>
   <main>
-    <p class="code">404</p>
-    <h1>That page is not here</h1>
-    <p>The link may be old, or the address may have a typo in it.</p>
-    <a href="/">Back to Ruche</a>
-    <a href="https://neorgon.com">All tools</a>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 42.4 12v12L32 30 21.6 24V12Z"/><path d="M20 26 30.4 32v12L20 50 9.6 44V32Z" opacity=".35"/><path d="M44 26 54.4 32v12L44 50 33.6 44V32Z"/></svg>
+    <h1>This cell is empty</h1>
+    <p>The link may be old, or the quest behind it closed or ran out of time.</p>
+    <a href="/#quests">See open quests</a>
+    <a href="/#help">Troubleshoot</a>
   </main>
 </body>
 </html>
