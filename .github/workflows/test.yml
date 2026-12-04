@@ -9,6 +9,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The CLI and MCP server claim Node 18 or later; test the oldest and the current ones.
+    strategy:
+      matrix:
+        node: [18, 22, 24]
     steps:
       # actions/checkout cannot fetch from a SHA-256 repository ("couldn't find remote ref"),
       # so check out by hand: a SHA-256 repo, the event's ref, the job token for auth.
@@ -26,7 +30,7 @@ jobs:
           git log -1 --format='checked out %H %s'
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - run: npm test
       - name: No em dash characters
         run: |
