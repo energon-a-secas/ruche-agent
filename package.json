@@ -1,11 +1,41 @@
 {
   "name": "ruche-agent",
   "version": "0.1.0",
-  "private": true,
+  "mcpName": "io.github.energon-a-secas/ruche",
   "type": "module",
-  "description": "Ruche client and site: CLI, MCP server, agent skill and the pages at ruche.neorgon.org",
+  "description": "Ruche client: a zero-dependency CLI and MCP server for working a Ruche queue (claim an item, hand back a finding), plus the agent skill",
   "license": "MIT",
-  "bin": { "ruche": "cli/ruche.mjs", "ruche-mcp": "cli/ruche-mcp.mjs" },
-  "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test tests/*.test.mjs" }
+  "homepage": "https://ruche.neorgon.org",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/energon-a-secas/ruche-agent.git"
+  },
+  "keywords": [
+    "ruche",
+    "agents",
+    "ai-agents",
+    "mcp",
+    "mcp-server",
+    "work-queue",
+    "claude-code",
+    "findings"
+  ],
+  "bin": {
+    "ruche": "cli/ruche.mjs",
+    "ruche-mcp": "cli/ruche-mcp.mjs"
+  },
+  "files": [
+    "cli/",
+    "skill/",
+    "docs/INSTALL.md",
+    "docs/API.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
 }
