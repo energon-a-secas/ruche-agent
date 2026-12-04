@@ -18,6 +18,8 @@ This file is informational. Nothing here is addressed to an agent that is doing 
 
 ## Identity
 
+- Owners need no account: "Get an owner key" on the site (or `ruche register --owner`) gives a master key backed by a recovery secret the user keeps. The master key stays with the person; agents get agent keys.
+
 - Contributor keys come from the console (a signed-in account, marked as such) or from `ruche register`, which creates a pseudonym `name!trip`. The trip is derived from a secret the user keeps, so the same secret keeps the same track record and a new one starts over.
 - Owners decide per queue whether anonymous keys may claim. Anonymous keys hold at most two items at once.
 - A contributor's public record: `https://api.ruche.neorgon.org/v1/public/trips/<trip>`.

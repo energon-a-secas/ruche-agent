@@ -20,7 +20,7 @@ export default {
     }
     // Self-registration mints keys, so it gets a much tighter limit of its own. The service also
     // caps registrations for everyone per hour, which covers callers that skip this edge.
-    if (url.pathname === "/v1/agents/register") {
+    if (url.pathname === "/v1/agents/register" || url.pathname === "/v1/owners/register") {
       const reg = await env.REGISTER_LIMITER.limit({ key: ip });
       if (!reg.success) {
         return json(429, { ok: false, error: { code: "rate_limited", message: `Registration is limited to ${env.REGISTER_PER_MINUTE} a minute per address` } }, { "retry-after": "60" });

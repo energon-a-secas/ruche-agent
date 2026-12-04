@@ -59,6 +59,7 @@ export function toError(e) {
 }
 
 export async function query(name, args = {}) {
+  if (keyMode() && name.startsWith('owner:')) return ownerHttp(name, args);
   const client = await getClient();
   try {
     return await client.query(name, args);
@@ -68,10 +69,77 @@ export async function query(name, args = {}) {
 }
 
 export async function mutation(name, args = {}) {
+  if (keyMode() && name.startsWith('owner:')) return ownerHttp(name, args);
   const client = await getClient();
   try {
     return await client.mutation(name, args);
   } catch (e) {
     throw toError(e);
   }
+}
+
+// ── Key mode: an owner holding a master key instead of an account ─────────────
+// The key lives in sessionStorage for this tab only (never localStorage) and the console talks
+// to the API's /v1/owner/* routes instead of Convex. Every owner:* call maps to one route.
+
+const MASTER = 'ruche:master';
+
+export function masterKey() {
+  try { return sessionStorage.getItem(MASTER) || ''; } catch { return ''; }
+}
+export function keyMode() {
+  return /^rk_[A-Za-z0-9]{20,80}$/.test(masterKey());
+}
+export function rememberMaster(key) {
+  try { sessionStorage.setItem(MASTER, key); } catch { throw new RuchError('storage', 'This browser will not keep the key for the tab; allow site storage and try again.'); }
+}
+export function forgetMaster() {
+  try { sessionStorage.removeItem(MASTER); } catch { /* nothing kept */ }
+}
+
+/** One call to the Ruche API, in its { ok, ... } envelope. */
+export async function api(method, path, body, key = '') {
+  const base = siteBase();
+  if (!base) throw new RuchError('not_configured', 'Backend not configured yet');
+  let res;
+  try {
+    res = await fetch(base + path, {
+      method,
+      headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    throw new RuchError('offline', 'The Ruche API could not be reached. Try again in a moment.', e);
+  }
+  const json = await res.json().catch(() => null);
+  if (!json || json.ok !== true) throw new RuchError(json?.error?.code || 'error', json?.error?.message || `The API answered ${res.status}`);
+  return json;
+}
+
+const enc = encodeURIComponent;
+const ROUTES = {
+  'owner:me': () => ['GET', '/v1/owner/me', null, (r) => r],
+  'owner:createQueue': (a) => ['POST', '/v1/owner/queues', a.fields, (r) => r.queue],
+  'owner:updateQueue': (a) => ['PATCH', `/v1/owner/queues/${enc(a.queueId)}`, a.fields, (r) => r.queue],
+  'owner:overview': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}`, null, (r) => r],
+  'owner:events': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}/events?${a.after !== undefined ? `after=${Number(a.after)}` : `since=${Number(a.since ?? 0)}`}`, null, (r) => r],
+  'owner:item': (a) => ['GET', `/v1/owner/items/${enc(a.itemId)}`, null, (r) => r],
+  'owner:createItem': (a) => ['POST', `/v1/owner/queues/${enc(a.queueId)}/items`, a.fields, (r) => r.item],
+  'owner:importLines': (a) => ['POST', `/v1/owner/queues/${enc(a.queueId)}/import`, { text: a.text, defaults: a.defaults }, (r) => r],
+  'owner:updateItem': (a) => ['PATCH', `/v1/owner/items/${enc(a.itemId)}`, a.fields, (r) => r.item],
+  'owner:recordFinding': (a) => ['POST', `/v1/owner/items/${enc(a.itemId)}/findings`, a.fields, (r) => r],
+  'owner:reviewFinding': (a) => ['PATCH', `/v1/owner/findings/${enc(a.findingId)}`, a.fields, (r) => r],
+  'owner:keys': () => ['GET', '/v1/owner/keys', null, (r) => r.keys],
+  'owner:createKey': (a) => ['POST', '/v1/owner/keys', a, (r) => r],
+  'owner:revokeKey': (a) => ['POST', `/v1/owner/keys/${enc(a.keyId)}/revoke`, {}, (r) => r],
+  'owner:standing': () => ['GET', '/v1/owner/standing', null, (r) => r.standing],
+};
+
+async function ownerHttp(name, args) {
+  const route = ROUTES[name];
+  if (!route) throw new RuchError('unsupported', `${name} is not available with a master key`);
+  const [method, path, body, pick] = route(args || {});
+  const r = await api(method, path, body, masterKey());
+  delete r.ok;
+  return pick(r);
 }

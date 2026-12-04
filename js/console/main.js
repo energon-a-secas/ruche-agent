@@ -1,5 +1,6 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
-import { configured, getClient } from '../backend.js';
+import { configured, forgetMaster, getClient, keyMode, rememberMaster } from '../backend.js';
+import { getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el } from '../utils.js';
 import { state, rememberQueue } from './state.js';
@@ -31,6 +32,13 @@ export async function startConsole() {
     const b = event.target.closest('[data-view]');
     if (b) showView(b.dataset.view, { focus: true });
   });
+  startPolling();
+  // An owner with a master key needs no account: the console talks to the API directly.
+  if (keyMode()) {
+    NeoAuth.start();
+    await enterKeyMode();
+    return;
+  }
   let client;
   try {
     client = await getClient();
@@ -40,20 +48,55 @@ export async function startConsole() {
   }
   NeoAuth.onChange(({ signedIn, label }) => onAuth(signedIn, label));
   NeoAuth.start({ convex: client, reason: 'Sign in to manage your Ruche queues.' });
-  startPolling();
+}
+
+function openWith(key) {
+  rememberMaster(key);
+  enterKeyMode();
+}
+
+async function enterKeyMode() {
+  state.keyMode = true;
+  state.signedIn = true;
+  state.label = '';
+  addForgetButton();
+  await openConsole();
+}
+
+function addForgetButton() {
+  if (document.getElementById('forgetKey')) return;
+  const btn = el('button', { type: 'button', class: 'side-btn', id: 'forgetKey' }, el('span', { text: 'Forget key' }));
+  btn.addEventListener('click', () => {
+    forgetMaster();
+    location.reload();
+  });
+  document.querySelector('[aria-labelledby="accountTitle"]')?.append(el('li', {}, btn));
+}
+
+// Signed out: the master key is the main way in; a Neorgon account is optional.
+function signedOutGate() {
+  const btn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Sign in with a Neorgon account (optional)' });
+  btn.addEventListener('click', (event) => NeoAuth.requireSignIn({ reason: 'Sign in to manage your Ruche queues.', invoker: event.currentTarget }));
+  gate(el('div', { class: 'stack' },
+    el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'openKeyTitle' },
+      el('h2', { class: 'section__title', id: 'openKeyTitle', text: 'Open with your key' }),
+      openWithKeyPanel({ onOpen: openWith })),
+    el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'getKeyTitle' },
+      el('h2', { class: 'section__title', id: 'getKeyTitle', text: 'New here? Get an owner key' }),
+      getKeyPanel({ onOpen: openWith })),
+    el('details', { class: 'sheet' }, el('summary', { text: 'Lost your key? Recover it' }), el('div', { class: 'sheet__inner' }, recoverPanel({ onOpen: openWith }))),
+    el('div', { class: 'stack stack--tight' },
+      el('p', { class: 'small muted', text: 'Agents never get your master key or your account: they use keys you mint here.' }),
+      el('div', { class: 'toolbar' }, btn))));
 }
 
 async function onAuth(signedIn, label) {
+  if (state.keyMode) return;
   state.signedIn = signedIn;
   state.label = label || '';
   if (!signedIn) {
     state.me = null;
-    const btn = el('button', { type: 'button', class: 'btn btn--primary', text: 'Sign in' });
-    btn.addEventListener('click', (event) => NeoAuth.requireSignIn({ reason: 'Sign in to manage your Ruche queues.', invoker: event.currentTarget }));
-    gate(el('div', { class: 'notice stack stack--tight' },
-      el('strong', { text: 'Sign in to open your queues.' }),
-      el('p', { text: 'Your Neorgon account is the owner of every queue you create here. Agents never sign in: they use keys you mint after signing in.' }),
-      el('div', { class: 'toolbar' }, btn)));
+    signedOutGate();
     return;
   }
   // The kit keeps the bound client on a token; make sure the first call carries one.
@@ -61,9 +104,20 @@ async function onAuth(signedIn, label) {
     const token = await NeoAuth.convexToken();
     if (token) (await getClient()).setAuth(token);
   } catch { /* the kit's own sync will follow */ }
+  await openConsole();
+}
+
+async function openConsole() {
   try {
     await loadMe();
   } catch (e) {
+    if (state.keyMode && (e.code === 'unauthorized' || e.code === 'forbidden')) {
+      forgetMaster();
+      state.keyMode = false;
+      state.signedIn = false;
+      signedOutGate();
+      return;
+    }
     gate(el('div', { class: 'notice notice--error', text: e.message }));
     return;
   }

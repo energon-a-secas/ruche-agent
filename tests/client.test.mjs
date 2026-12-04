@@ -15,6 +15,8 @@ test("the CLI prints its help without a key or a network", () => {
   assert.match(r.stdout, /ruche submit <claimId>/);
   assert.match(r.stdout, /ruche register/);
   assert.match(r.stdout, /ruche reset-identity/);
+  assert.match(r.stdout, /ruche register --owner/);
+  assert.match(r.stdout, /ruche review <findingId>/);
 });
 
 test("the CLI refuses to run a command without RUCHE_URL", () => {

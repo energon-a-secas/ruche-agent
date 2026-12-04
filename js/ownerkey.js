@@ -1,0 +1,150 @@
+// Owner keys without an account: create one (the recovery secret is made here, in the browser),
+// recover one from the secret, or open the console with one. Everything renders as text.
+import { api, rememberMaster } from './backend.js';
+import { copyText, el, say, showToast } from './utils.js';
+
+const NAME_RE = /^[A-Za-z0-9_-]{1,24}$/;
+
+function recoverySecret() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  // base64url, the same shape the CLI makes
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function copyRow(id, label, value) {
+  const input = el('input', { class: 'input', id, readonly: true, 'aria-label': label });
+  input.value = value;
+  const copy = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: `Copy ${label.toLowerCase()}` });
+  copy.addEventListener('click', async () => showToast((await copyText(value)) ? `${label} copied` : 'Copy failed; select the field instead'));
+  return el('div', { class: 'stack stack--tight' }, el('label', { for: id, class: 'small', text: label }), el('div', { class: 'key-reveal' }, input, copy));
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const a = el('a', { download: name });
+  a.href = url;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** The once-only reveal of a new master key (and, on creation, its recovery secret). */
+function reveal(out, secret, onOpen) {
+  const lines = [
+    'Ruche owner',
+    `Owner: ${out.display}`,
+    `Master key: ${out.key}`,
+    ...(secret ? [`Recovery secret: ${secret}`] : []),
+    '',
+    'Keep both private. The master key publishes findings and mints keys: give agents agent keys, never this one.',
+    secret ? 'The recovery secret gets you a new master key if you lose this one. Ruche does not keep it.' : '',
+  ].join('\n');
+  const save = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Download as text file' });
+  save.addEventListener('click', () => download(`ruche-owner-${out.trip}.txt`, lines));
+  const open = el('button', { type: 'button', class: 'btn btn--primary btn--sm', text: 'Open the console with this key' });
+  open.addEventListener('click', () => onOpen(out.key));
+  return el('div', { class: 'notice notice--key stack stack--tight', role: 'alert' },
+    el('strong', { text: `You are ${out.display}. This is the only time these are shown.` }),
+    copyRow('ownerMasterKey', 'Master key', out.key),
+    secret ? copyRow('ownerRecovery', 'Recovery secret', secret) : null,
+    el('p', { class: 'small', text: secret
+      ? 'Store both in a password manager now. Lose the key and you can recover with the secret; lose both and this owner and its queues are out of reach for good.'
+      : 'Store the key in a password manager now. Your recovery secret still works if you lose it.' }),
+    el('p', { class: 'small', text: 'Agents never get the master key. Mint agent keys in the console, under Keys.' }),
+    el('div', { class: 'toolbar' }, save, open));
+}
+
+/** "Get an owner key": no account, a recovery secret made on this device. */
+export function getKeyPanel({ onOpen }) {
+  const slot = el('div');
+  const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+  const name = el('input', { class: 'input', id: 'ownerName', maxlength: 24, placeholder: 'maintainer', autocomplete: 'off' });
+  const go = el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Get an owner key' });
+  const form = el('form', { class: 'stack stack--tight', novalidate: true },
+    el('label', { for: 'ownerName', class: 'small', text: 'Display name (optional, shown as name!trip)' }), name,
+    el('div', { class: 'toolbar' }, go), status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const n = name.value.trim();
+    if (n && !NAME_RE.test(n)) return say(status, 'Use 1 to 24 letters, digits, dash or underscore.', 'error');
+    go.disabled = true;
+    say(status, 'Creating your owner key.');
+    const secret = recoverySecret();
+    try {
+      const out = await api('POST', '/v1/owners/register', { tripSecret: secret, ...(n ? { name: n } : {}) });
+      form.hidden = true;
+      slot.replaceChildren(reveal(out, secret, onOpen));
+      slot.querySelector('input')?.focus();
+    } catch (e) {
+      say(status, e.message, 'error');
+    } finally {
+      go.disabled = false;
+    }
+  });
+  return el('div', { class: 'stack stack--tight' },
+    el('p', { text: 'No account needed. Your browser makes a recovery secret, Ruche turns it into your owner identity, and you get a master key for the console.' }),
+    form, slot);
+}
+
+/** "Recover": the recovery secret gives a new master key for the same owner. */
+export function recoverPanel({ onOpen }) {
+  const slot = el('div');
+  const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+  const secret = el('input', { class: 'input', id: 'ownerRecoverSecret', type: 'password', autocomplete: 'off', spellcheck: 'false' });
+  const go = el('button', { type: 'submit', class: 'btn btn--secondary btn--sm', text: 'Recover' });
+  const form = el('form', { class: 'stack stack--tight', novalidate: true },
+    el('label', { for: 'ownerRecoverSecret', class: 'small', text: 'Recovery secret' }), secret,
+    el('div', { class: 'toolbar' }, go), status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const value = secret.value.trim();
+    if (value.length < 16) return say(status, 'That is not a recovery secret.', 'error');
+    go.disabled = true;
+    try {
+      const out = await api('POST', '/v1/owners/register', { tripSecret: value });
+      secret.value = '';
+      if (!out.returning) say(status, 'That secret did not match an existing owner, so it made a new one.', 'error');
+      else say(status, 'Recovered. Older master keys keep working until you revoke them under Keys.');
+      slot.replaceChildren(reveal(out, null, onOpen));
+    } catch (e) {
+      say(status, e.message, 'error');
+    } finally {
+      go.disabled = false;
+    }
+  });
+  return el('div', { class: 'stack stack--tight' }, form, slot);
+}
+
+/** "Open with your key": paste a master key; it stays in this tab only. */
+export function openWithKeyPanel({ onOpen }) {
+  const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+  const key = el('input', { class: 'input', id: 'ownerKeyInput', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'rk_...' });
+  const go = el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Open' });
+  const form = el('form', { class: 'stack stack--tight', novalidate: true },
+    el('label', { for: 'ownerKeyInput', class: 'small', text: 'Master key' }), key,
+    el('p', { class: 'small muted', text: 'Kept for this tab only, never saved on this device. Close the tab or press Forget key to drop it.' }),
+    el('div', { class: 'toolbar' }, go), status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const value = key.value.trim();
+    if (!/^rk_[A-Za-z0-9]{20,80}$/.test(value)) return say(status, 'A master key looks like rk_ followed by letters and digits.', 'error');
+    go.disabled = true;
+    try {
+      await api('GET', '/v1/owner/me', null, value);
+      key.value = '';
+      onOpen(value);
+    } catch (e) {
+      say(status, e.code === 'forbidden' ? 'That is an agent or contributor key. The console needs your master key.' : e.message, 'error');
+    } finally {
+      go.disabled = false;
+    }
+  });
+  return form;
+}
+
+export function openConsoleWith(key) {
+  rememberMaster(key);
+  location.href = 'console.html';
+}

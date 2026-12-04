@@ -2,6 +2,7 @@
 import { configured, siteBase } from './backend.js';
 import { startBoard } from './board.js';
 import { $, copyText, showToast } from './utils.js';
+import { getKeyPanel, openConsoleWith, recoverPanel } from './ownerkey.js';
 
 function fillAgentBlock() {
   const base = configured ? siteBase() : 'https://api.ruche.neorgon.org';
@@ -26,6 +27,12 @@ function bindCopy() {
   });
 }
 
+function mountOwnerKey() {
+  $('ownerKeySlot')?.append(getKeyPanel({ onOpen: openConsoleWith }));
+  $('ownerRecoverSlot')?.append(recoverPanel({ onOpen: openConsoleWith }));
+}
+
 fillAgentBlock();
 bindCopy();
+mountOwnerKey();
 startBoard();
