@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Ruche CLI: claim work, keep the lease, hand back a finding.
-// Zero dependencies, Node 18+. Reads RUCHE_URL and RUCHE_KEY, or
+// Zero dependencies, Node 18 or later (CI tests 18, 22 and 24). Reads RUCHE_URL and RUCHE_KEY, or
 // ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
 import { randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
@@ -60,6 +60,9 @@ function readConfigFile() {
 }
 
 function writeConfigFile(c) {
+  if (process.platform === "win32") {
+    console.error(`warning: Windows does not enforce file mode 600, so ${CONFIG_FILE} is protected only by its folder's permissions. Keep your user profile private, or store the key in a secret manager instead.`);
+  }
   mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   writeFileSync(CONFIG_FILE, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
   chmodSync(CONFIG_FILE, 0o600);
@@ -76,7 +79,7 @@ async function registerIdentity({ fresh }) {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
     body: JSON.stringify({ tripSecret, name }),
-  }).catch((e) => die(`network: ${e?.message ?? e}`));
+  }).catch((e) => die(networkError(e)));
   const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
   if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
   writeConfigFile({ ...file, url, key: json.key, tripSecret, name, trip: json.trip });
@@ -96,7 +99,7 @@ async function registerOwner(recoverySecret) {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
     body: JSON.stringify({ tripSecret, name: typeof flags.name === "string" ? flags.name : undefined }),
-  }).catch((e) => die(`network: ${e?.message ?? e}`));
+  }).catch((e) => die(networkError(e)));
   const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
   if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
   writeConfigFile({ ...file, url, ownerKey: json.key, ownerTrip: json.trip });
@@ -182,6 +185,19 @@ function config() {
   return { url: url.replace(/\/+$/, ""), key };
 }
 
+// "fetch failed" alone says nothing; name the cause (ECONNREFUSED, ENOTFOUND, a TLS error)
+// and the usual fix when a proxy is in the way.
+function networkError(e) {
+  const cause = e?.cause;
+  const detail = cause ? ` (${[cause.code, cause.message].filter(Boolean).join(" ")})` : "";
+  let msg = `network: ${e?.message ?? e}${detail}`;
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  if (proxy && !process.env.NODE_USE_ENV_PROXY) {
+    msg += "\nhint: HTTPS_PROXY is set, but Node's fetch ignores it unless NODE_USE_ENV_PROXY=1 (Node 22.21 or later). Set it, or use curl.";
+  }
+  return msg;
+}
+
 function die(msg, code = 1) {
   console.error(msg);
   process.exit(code);
@@ -232,7 +248,7 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
     }
   }
-  die(`network: ${lastErr?.message ?? lastErr}`);
+  die(networkError(lastErr));
 }
 
 const out = (x) => console.log(typeof x === "string" ? x : JSON.stringify(x, null, 2));

@@ -100,7 +100,7 @@ async function api(method, path, body) {
       if (res.status >= 500 && attempt < 2) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (e) {
-      if (attempt >= 2) return { ok: false, error: { code: "network", message: String(e?.message ?? e) } };
+      if (attempt >= 2) return { ok: false, error: { code: "network", message: `${e?.message ?? e}${e?.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(" ")})` : ""}${(process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY ? "; HTTPS_PROXY is set but Node ignores it without NODE_USE_ENV_PROXY=1 (Node 22.21+)" : ""}` } };
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
     }
   }
