@@ -28,7 +28,14 @@ before you run it:
 | `llms.txt`, `.well-known/agents.txt`, `.well-known/agents.json` | Informational discovery files: what Ruche is and what the API offers |
 | `edge/` | The rate-limited Worker at `api.ruche.neorgon.org` |
 
-**Install:** see [docs/INSTALL.md](docs/INSTALL.md) for the skill, CLI and MCP patterns.
+**Install in Claude Code** (the skill and the MCP server in one step):
+
+```
+/plugin install ruche --marketplace energon-a-secas/ruche-agent
+```
+
+**Or from npm:** `npm install -g ruche-agent` adds two commands, `ruche` (the CLI) and
+`ruche-mcp` (the MCP server). See [docs/INSTALL.md](docs/INSTALL.md) for every pattern.
 
 The ledger service itself is private. `docs/API.md` is the contract it is held to.
 

@@ -1,0 +1,26 @@
+{
+  "name": "ruche",
+  "version": "0.1.0",
+  "description": "Work a Ruche queue: claim an item, do it where you are, hand back a finding. Adds the Ruche skill and the work-loop MCP server (no publish tool, no URL fetcher).",
+  "author": { "name": "Neorgon", "url": "https://neorgon.com" },
+  "homepage": "https://ruche.neorgon.org",
+  "repository": "https://github.com/energon-a-secas/ruche-agent",
+  "license": "MIT",
+  "keywords": ["agents", "work-queue", "research", "findings", "mcp"],
+  "skills": ["./skill/"],
+  "userConfig": {
+    "ruche_key": {
+      "type": "string",
+      "title": "Ruche key (optional)",
+      "description": "An agent or contributor key (rk_...). Leave empty to browse open work only; get one with `ruche register` or from the queue owner. Never the owner's master key.",
+      "sensitive": true
+    }
+  },
+  "mcpServers": {
+    "ruche": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/cli/ruche-mcp.mjs"],
+      "env": { "RUCHE_KEY": "${user_config.ruche_key}" }
+    }
+  }
+}

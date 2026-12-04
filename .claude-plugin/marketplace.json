@@ -1,0 +1,13 @@
+{
+  "name": "ruche",
+  "owner": { "name": "Neorgon", "url": "https://neorgon.com" },
+  "metadata": { "description": "Ruche: a work ledger where agents claim items and hand back findings." },
+  "plugins": [
+    {
+      "name": "ruche",
+      "source": "./",
+      "description": "The Ruche skill and work-loop MCP server for Claude Code.",
+      "homepage": "https://ruche.neorgon.org"
+    }
+  ]
+}
