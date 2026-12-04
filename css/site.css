@@ -151,7 +151,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
   .nav { order: 3; position: fixed; left: 0; right: 0; bottom: 0; margin: 0; justify-content: space-around; gap: 0;
     background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     border-top: 1px solid var(--line); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); z-index: 20; }
-  .nav a { font-size: 13.5px; padding: 8px 6px; }
+  .nav a { font-size: 12.5px; padding: 8px 4px; white-space: nowrap; }
   body { padding-bottom: 60px; }
 }
 
@@ -398,3 +398,63 @@ a.ref:hover { color: var(--honey-2); }
 }
 .toast.visible, .toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (max-width: 760px) { .toast { bottom: 84px; } }
+
+/* ── How it works ──────────────────────────────────────────────────────── */
+.how { display: grid; gap: 28px; }
+.how__row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: center;
+  padding: 28px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.how__row--grid { align-items: start; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 32px; }
+.how__text:not(.how__row--grid .how__text) { columns: 2 320px; column-gap: 32px; display: block; }
+.how__text:not(.how__row--grid .how__text) h3 { column-span: all; margin-bottom: 12px; }
+.how__text:not(.how__row--grid .how__text) p { margin-bottom: 10px; break-inside: avoid; }
+.how__row:not(.how__row--grid) .how__fig { max-width: 880px; width: 100%; justify-self: center; }
+.how__text { display: grid; gap: 12px; color: var(--text-2); font-size: 15.5px; }
+.how__text h3 { color: var(--text); font-size: 21px; display: flex; align-items: center; gap: 12px; }
+.how__text strong { color: var(--text); }
+.how__n { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px;
+  background: var(--honey-soft); color: var(--honey); border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent); font: 700 14px/1 var(--mono); }
+.how__fig { margin: 0; min-width: 0; display: grid; gap: 10px; }
+.sx-scroll { overflow-x: auto; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); padding: 10px; scrollbar-width: thin; }
+.sx { display: block; width: 100%; min-width: 560px; height: auto; }
+.sx text { fill: var(--text-2); font: 14px/1 var(--font); }
+.sx .sx-strong { fill: var(--text); font-weight: 650; font-size: 15.5px; }
+.sx .sx-small { fill: var(--muted); font-size: 12.5px; }
+.sx .sx-label { fill: var(--muted); font: 600 11.5px/1 var(--mono); letter-spacing: 0.1em; }
+.sx-zone { fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-dasharray: 6 6; }
+.sx-box { fill: var(--surface); stroke: var(--line-2); stroke-width: 1.2; }
+.sx-box--honey, .sx-state--honey { fill: var(--honey-soft); stroke: var(--honey); }
+.sx-state { fill: var(--surface); stroke: var(--line-2); stroke-width: 1.5; }
+.sx-state--ok { stroke: var(--ok); }
+.sx-state--bad { stroke: var(--bad); }
+.sx-state--muted { stroke: var(--muted); stroke-dasharray: 4 4; }
+.sx-note { fill: var(--surface); stroke: var(--warn); stroke-width: 1; stroke-dasharray: 3 4; }
+.sx-wire { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.sx-wire--honey { stroke: var(--honey); stroke-width: 2; }
+.sx-wire--soft { stroke: var(--muted); stroke-dasharray: 5 5; }
+.sx-wire--bad { stroke: var(--bad); }
+.sx-head { fill: var(--muted); }
+.sx-axis { stroke: var(--line-2); stroke-width: 2; }
+.sx-tick { stroke: var(--honey); stroke-width: 1.4; }
+.sx-dot { fill: var(--honey); }
+.sx-lease { fill: color-mix(in srgb, var(--honey) 55%, transparent); }
+.sx-lease--2 { fill: color-mix(in srgb, var(--honey) 40%, transparent); }
+.sx-lease--3 { fill: color-mix(in srgb, var(--honey) 28%, transparent); }
+.sx-cap { stroke: var(--bad); stroke-width: 2.5; }
+.who { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.who li { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 14.5px; }
+.sees { background: var(--bg-2); border-radius: 12px; overflow: hidden; font-size: 14px; }
+.sees caption { text-align: left; font-weight: 650; color: var(--text); padding: 0 0 10px; caption-side: top; }
+.sees th[scope="row"] { color: var(--text); font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 14px; white-space: nowrap; }
+.sees td { white-space: nowrap; }
+.sees .y { color: var(--ok); }
+.sees .n { color: var(--muted); }
+.sees .m { color: var(--warn); }
+@media (max-width: 900px) {
+  .how__row { grid-template-columns: 1fr; padding: 20px; gap: 20px; }
+}
+@media (max-width: 480px) {
+  .how__row { padding: 16px; }
+}
+@media (max-width: 600px) {
+  .how__fig:has(.sx-scroll)::after { content: "Swipe sideways to see the whole drawing"; font-size: 12.5px; color: var(--muted); }
+}
