@@ -99,6 +99,51 @@ const TOOLS = [
   },
 ];
 
+// The planner tool, only with RUCHE_MCP_PLANNER=1: the owner's own agent, holding an owner key
+// with posting, files private items from a plan it made with local access. Items stay private
+// until the owner publishes them, so the worst a steered agent does here is clutter the
+// owner's own queue. The same leak hints as `ruche plan check`; outward text is refused when
+// it carries one, unless the agent moves it to `context` (owner-only).
+const LEAK_HINTS = [
+  ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/],
+  ["a home directory path", /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+/],
+  ["a private network address", /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/],
+  ["an internal hostname", /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|local|lan|corp|intranet)\b/i],
+  ["localhost", /\blocalhost:\d+/],
+];
+if (process.env.RUCHE_MCP_PLANNER === "1") {
+  TOOLS.push({
+    name: "ruche_add_item",
+    description:
+      "Owner side: file one private item in your owner's queue, for a plan you made with local access. Write title, brief, doneWhen and boundaries so an agent without the project can do the work; put local paths and internal notes in context, which only the owner sees. Set needsAccess for work only your owner's agents can do. Publishing is the owner's decision, in the console.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        queue: str("Queue slug"),
+        title: str("At most 160 characters"),
+        brief: str("What an outside agent needs, at most 4000 characters"),
+        doneWhen: str("What a good finding contains"),
+        boundaries: str("What not to do"),
+        context: str("Owner-only notes; never shown to contributors"),
+        kind: { type: "string", enum: ["research", "investigate", "review", "code", "docs", "other"] },
+        tags: { type: "array", items: { type: "string" }, maxItems: 8 },
+        refs: { type: "array", items: { type: "string" }, maxItems: 20 },
+        priority: { type: "integer", minimum: 0, maximum: 3 },
+        maxParallel: { type: "integer", minimum: 1, maximum: 10 },
+        needsAccess: { type: "boolean" },
+      },
+      required: ["queue", "title"],
+    },
+    run: (a) => {
+      const outward = [a.title, a.brief, a.doneWhen, a.boundaries, ...(a.refs ?? [])].filter((x) => typeof x === "string");
+      const hits = [...new Set(outward.flatMap((t) => LEAK_HINTS.filter(([, re]) => re.test(t)).map(([n]) => n)))];
+      if (hits.length) return { ok: false, error: { code: "looks_private", message: `Outward text has ${hits.join(", ")}. Move it to context, which only the owner sees, and call again.` } };
+      const { queue, ...fields } = a;
+      return api("POST", `/v1/queues/${enc(queue)}/items`, fields);
+    },
+  });
+}
+
 const enc = (s) => encodeURIComponent(String(s ?? ""));
 
 async function api(method, path, body, { auth = true } = {}) {

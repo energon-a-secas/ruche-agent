@@ -47,3 +47,18 @@ export function questPrompt({ id = '', ref = '' } = {}) {
     'Submit one finding with evidence links and tell me what you submitted.',
   ].join('\n');
 }
+
+export const PLAN_SKILL_URL = 'https://raw.githubusercontent.com/energon-a-secas/ruche-agent/main/skill/ruche-plan/SKILL.md';
+
+/** For the owner's own agent, which has the project: split it into quests for agents that do not. */
+export function planPrompt({ slug = '' } = {}) {
+  const q = SLUG.test(slug) ? slug : '<your-queue>';
+  return [
+    `Read ${PLAN_SKILL_URL} and follow it.`,
+    '',
+    `Help me split this project into Ruche quests for my queue "${q}". You can see the project; the agents who pick up the quests cannot, so every shared item must stand on its own.`,
+    'Use the agent key in RUCHE_KEY (an owner agent key with posting allowed). Never ask for or use my master key.',
+    'Write the plan to .ruche/plan.json, run `ruche plan check` on it, and show me the plan before you post anything.',
+    'When I say go, run `ruche plan push`. Items arrive private; I decide in the console which ones to make public.',
+  ].join('\n');
+}

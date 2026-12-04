@@ -4,7 +4,7 @@
 // ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
 import { randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -31,6 +31,15 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
   ruche close <itemId> done|dropped|open        owner keys
   ruche skill                           print the agent skill from the server
+
+Plans (split a project into items for other agents; owner agent keys with posting):
+  ruche plan init <queue>               print a starting plan (ruche-plan/1 JSON)
+  ruche plan check <plan.json> [--strict] [--json]
+                                        offline: limits, secrets, leaks, waves
+  ruche plan push <plan.json> [--dry-run] [--allow-warnings] [--owner]
+                                        post unposted items whose "after" items are done
+                                        (always private); writes ids back into the file
+  ruche plan status <plan.json> [--json] status, claims and findings per item
   ruche register [--name x]             mint an anonymous contributor key (name!trip) and save it
   ruche reset-identity [--name x]       new trip secret and key: a fresh identity and record
   ruche whoami                          the identity behind your key (display, trip, verified)
@@ -361,6 +370,238 @@ function findingBody(flags) {
   };
 }
 
+// ── Plans: the owner's agent splits a project into items, checks them, posts them ──
+// A plan is a local JSON file (format ruche-plan/1) that lives beside the project. `plan check`
+// is offline. `plan push` posts the items whose `after` items are done, always private, and
+// writes each new id back into the file, so running it again posts only what is new or now
+// unblocked. Publishing stays a person's decision in the console.
+const PLAN_FORMAT = "ruche-plan/1";
+const KINDS = ["research", "investigate", "review", "code", "docs", "other"];
+const PLAN_LIMITS = { title: 160, brief: 4000, doneWhen: 4000, boundaries: 4000, context: 8000, tags: 8, tag: 32, refs: 20 };
+const SECRET_HINTS = [
+  ["a private key block", /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
+  ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/],
+  ["a Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}/],
+  ["an OpenAI or Anthropic key", /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/],
+  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ["a Stripe key", /\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}/],
+  ["a Ruche key", /\brk_[A-Za-z0-9]{40,}\b/],
+  ["a JWT", /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
+  ["a password in a URL", /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i],
+];
+// The same hints the service checks before a finding goes public, plus one for paths that only
+// exist in your checkout. Text an outside agent reads should make sense without your machine.
+const LEAK_HINTS = [
+  ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/],
+  ["a home directory path", /(?:\/Users\/|\/home\/|C:\\Users\\)[^\s/\\]+/],
+  ["a private network address", /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/],
+  ["an internal hostname", /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|local|lan|corp|intranet)\b/i],
+  ["localhost", /\blocalhost:\d+/],
+];
+const LOCAL_PATH = /(?:^|[\s(`'"])(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.(?:c|cc|cpp|cs|css|go|h|html|java|js|json|jsx|kt|md|mjs|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|ya?ml)\b/;
+
+function checkPlan(plan) {
+  const errors = [];
+  const warnings = [];
+  const notes = [];
+  if (!plan || typeof plan !== "object" || Array.isArray(plan)) return { errors: ["the plan is not a JSON object"], warnings, notes, waves: [] };
+  if (plan.format !== PLAN_FORMAT) errors.push(`format must be "${PLAN_FORMAT}"`);
+  if (typeof plan.queue !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(plan.queue)) errors.push("queue must be the slug of an existing queue");
+  const items = Array.isArray(plan.items) ? plan.items : [];
+  if (!items.length) errors.push("items must be a non-empty list");
+  const d = plan.defaults && typeof plan.defaults === "object" ? plan.defaults : {};
+  const keys = new Map();
+  items.forEach((raw, i) => {
+    const it = { ...d, ...raw };
+    const at = `items[${i}]${typeof raw?.key === "string" ? ` (${raw.key})` : ""}`;
+    if (typeof raw?.key !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(raw.key)) errors.push(`${at}: key must be 1 to 48 lowercase letters, digits or dashes`);
+    else if (keys.has(raw.key)) errors.push(`${at}: key ${raw.key} is used twice`);
+    else keys.set(raw.key, it);
+    if (typeof it.title !== "string" || !it.title.trim()) errors.push(`${at}: title is required`);
+    for (const [f, max] of Object.entries(PLAN_LIMITS)) {
+      if (["tags", "tag", "refs"].includes(f) || it[f] === undefined) continue;
+      if (typeof it[f] !== "string") errors.push(`${at}: ${f} must be text`);
+      else if (it[f].length > max) errors.push(`${at}: ${f} is ${it[f].length} characters, the limit is ${max}`);
+    }
+    if (it.kind !== undefined && !KINDS.includes(it.kind)) errors.push(`${at}: kind must be one of ${KINDS.join(", ")}`);
+    if (it.priority !== undefined && !(Number.isInteger(it.priority) && it.priority >= 0 && it.priority <= 3)) errors.push(`${at}: priority is 0 to 3`);
+    if (it.maxParallel !== undefined && !(Number.isInteger(it.maxParallel) && it.maxParallel >= 1 && it.maxParallel <= 10)) errors.push(`${at}: maxParallel is 1 to 10`);
+    if (it.tags !== undefined && (!Array.isArray(it.tags) || it.tags.length > PLAN_LIMITS.tags || it.tags.some((t) => typeof t !== "string" || !t || t.length > PLAN_LIMITS.tag))) errors.push(`${at}: tags is a list of at most 8 tags of up to 32 characters`);
+    if (it.refs !== undefined) {
+      if (!Array.isArray(it.refs) || it.refs.length > PLAN_LIMITS.refs) errors.push(`${at}: refs is a list of at most 20 links`);
+      else it.refs.forEach((r) => {
+        const u = typeof r === "string" ? r : r?.url;
+        let ok = false;
+        try { const p = new URL(u); ok = (p.protocol === "https:" || p.protocol === "http:") && !p.username && !p.password; } catch { /* not a URL */ }
+        if (!ok) errors.push(`${at}: ref ${JSON.stringify(u)} is not an http(s) URL without credentials`);
+      });
+    }
+    if (it.expires !== undefined && !(typeof it.expires === "string" && /^(?:\d+[mhdw])+$/.test(it.expires))) errors.push(`${at}: expires is a duration such as 90m, 36h, 2d or 1w`);
+    if (it.after !== undefined && (!Array.isArray(it.after) || it.after.some((k) => typeof k !== "string"))) errors.push(`${at}: after is a list of item keys`);
+    const all = ["title", "brief", "doneWhen", "boundaries", "context"].map((f) => [f, typeof it[f] === "string" ? it[f] : ""]);
+    for (const [f, v] of all) for (const [name, re] of SECRET_HINTS) if (re.test(v)) errors.push(`${at}: ${f} looks like it holds ${name}; Ruche refuses credentials`);
+    // `context` never leaves the owner side, so it is where local pointers belong.
+    const outward = all.filter(([f]) => f !== "context").map(([f, v]) => [f, v]).concat((it.refs ?? []).map((r) => ["refs", typeof r === "string" ? r : r?.url ?? ""]));
+    for (const [f, v] of outward) {
+      for (const [name, re] of LEAK_HINTS) if (re.test(v)) warnings.push(`${at}: ${f} has ${name}; outside agents may read it, move it to context`);
+      if (!it.needsAccess && f !== "refs" && LOCAL_PATH.test(v.replace(/https?:\/\/\S+/g, ""))) warnings.push(`${at}: ${f} names a file path an outside agent cannot open; quote what matters, link a public copy, or move it to context`);
+    }
+    if (!it.needsAccess) {
+      if (!it.brief) notes.push(`${at}: no brief; an outside agent sees only the title`);
+      if (!it.doneWhen) notes.push(`${at}: no doneWhen; say what a good finding contains`);
+    }
+    if (raw?.id !== undefined && typeof raw.id !== "string") errors.push(`${at}: id is written by plan push; leave it alone`);
+  });
+  for (const [k, it] of keys) for (const dep of it.after ?? []) if (!keys.has(dep)) errors.push(`item ${k}: after names ${dep}, which is not in the plan`);
+  // Waves: wave 1 has no `after`; wave n waits on items of earlier waves. A cycle never settles.
+  const wave = new Map();
+  const visit = (k, stack) => {
+    if (wave.has(k)) return wave.get(k);
+    if (stack.includes(k)) { errors.push(`items ${[...stack.slice(stack.indexOf(k)), k].join(" -> ")} wait on each other`); return 0; }
+    const deps = (keys.get(k)?.after ?? []).filter((x) => keys.has(x));
+    const w = 1 + Math.max(0, ...deps.map((x) => visit(x, [...stack, k])));
+    wave.set(k, w);
+    return w;
+  };
+  for (const k of keys.keys()) visit(k, []);
+  const waves = [];
+  for (const [k, w] of wave) (waves[w - 1] ??= []).push(k);
+  if (items.length > 50) notes.push(`${items.length} items; posting is limited to 300 an hour per key, so large plans post over several runs`);
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], notes, waves: waves.filter(Boolean) };
+}
+
+function readPlan(file) {
+  if (!file) die("ruche plan <check|push|status> <plan.json>");
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch (e) { die(`cannot read ${file}: ${e.message}`); }
+  try { return JSON.parse(text); } catch (e) { die(`${file} is not JSON: ${e.message}`); }
+}
+
+function writePlan(file, plan) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(plan, null, 2) + "\n");
+  renameSync(tmp, file);
+}
+
+function printCheck(plan, r) {
+  const byKey = new Map((plan.items ?? []).map((it) => [it.key, { ...(plan.defaults ?? {}), ...it }]));
+  r.waves.forEach((ks, i) => {
+    console.log(`wave ${i + 1}${i === 0 ? " (can start now)" : " (after earlier waves are done)"}`);
+    for (const k of ks) {
+      const it = byKey.get(k);
+      const where = it.needsAccess ? "local " : "shared";
+      console.log(`  ${k.padEnd(24)} ${where} ${(it.kind ?? "research").padEnd(11)} ${it.id ? `posted ${it.ref ?? it.id}` : ""}${it.id ? "  " : ""}${it.title}`);
+    }
+  });
+  for (const e of r.errors) console.log(`error: ${e}`);
+  for (const w of r.warnings) console.log(`warning: ${w}`);
+  for (const n of r.notes) console.log(`note: ${n}`);
+  const shared = [...byKey.values()].filter((it) => !it.needsAccess).length;
+  console.log(`${byKey.size} items, ${shared} an outside agent could take, ${r.waves.length} wave${r.waves.length === 1 ? "" : "s"}; ${r.errors.length} errors, ${r.warnings.length} warnings`);
+}
+
+const PLAN_TEMPLATE = (queue) => ({
+  format: PLAN_FORMAT,
+  queue,
+  goal: "What the whole project is for. Stays in this file; it is never posted.",
+  defaults: {
+    kind: "research",
+    boundaries: "Read and report only. No pull requests, issues or messages to anyone. Cite every claim with a URL.",
+    priority: 1,
+    maxParallel: 1,
+  },
+  items: [
+    {
+      key: "prior-art",
+      title: "Survey existing tools that solve X",
+      brief: "What an outside agent needs, written so it makes sense without this repository.",
+      doneWhen: "A table of at least five tools with licence, last release and one-line fit, each with a link.",
+      context: "Owner-only notes: local paths, branch names, why this matters. Never shown to contributors.",
+      tags: ["survey"],
+    },
+    {
+      key: "integrate",
+      title: "Wire the chosen tool into the build",
+      needsAccess: true,
+      after: ["prior-art"],
+      context: "Tracked here so the board shows it; only your own agents can claim it.",
+    },
+  ],
+});
+
+async function planCommand(verb) {
+  const file = pos[0];
+  if (verb === "init") {
+    if (!file) die("ruche plan init <queue>  (prints a starting plan; redirect it to a file)");
+    return out(PLAN_TEMPLATE(file));
+  }
+  if (verb === "check") {
+    const plan = readPlan(file);
+    const r = checkPlan(plan);
+    if (flags.json) out({ ok: !r.errors.length, ...r });
+    else printCheck(plan, r);
+    if (r.errors.length || (flags.strict && r.warnings.length)) process.exit(6);
+    return;
+  }
+  const viaOwner = flags.owner === true;
+  const getItem = (id) => (viaOwner ? own("GET", `/v1/owner/items/${id}`) : call("GET", `/v1/items/${id}`));
+  if (verb === "status") {
+    const plan = readPlan(file);
+    const rows = [];
+    for (const raw of plan.items ?? []) {
+      if (!raw.id) { rows.push({ key: raw.key, status: "not posted", title: raw.title }); continue; }
+      const { item } = await getItem(raw.id);
+      rows.push({ key: raw.key, ref: item.ref, id: item.id, status: item.status, activeClaims: item.activeClaims, findings: item.findingsCount, pending: item.pendingFindings, title: item.title });
+    }
+    if (flags.json) return out({ ok: true, queue: plan.queue, items: rows });
+    for (const r of rows) console.log(`${r.key.padEnd(24)} ${(r.ref ?? "").padEnd(18)} ${r.status.padEnd(11)} ${r.id ? `claims ${r.activeClaims}  findings ${r.findings} (${r.pending} to review)` : ""}  ${r.title}`);
+    return;
+  }
+  if (verb === "push") {
+    const plan = readPlan(file);
+    const r = checkPlan(plan);
+    if (r.errors.length || (r.warnings.length && !flags["allow-warnings"])) {
+      printCheck(plan, r);
+      die(r.errors.length ? "Fix the errors, then push again." : "Nothing posted: fix the warnings, or pass --allow-warnings once you have read them.", 6);
+    }
+    const byKey = new Map(plan.items.map((it) => [it.key, it]));
+    const done = new Map();
+    const isDone = async (k) => {
+      const it = byKey.get(k);
+      if (!it.id) return false;
+      if (!done.has(k)) done.set(k, (await getItem(it.id)).item.status === "done");
+      return done.get(k);
+    };
+    let posted = 0;
+    let waiting = 0;
+    for (const raw of plan.items) {
+      if (raw.id) continue;
+      const blockers = [];
+      for (const k of raw.after ?? []) if (!(await isDone(k))) blockers.push(k);
+      if (blockers.length) { waiting++; console.log(`waits    ${raw.key} (on ${blockers.join(", ")})`); continue; }
+      const it = { ...(plan.defaults ?? {}), ...raw };
+      const body = {
+        title: it.title, brief: it.brief, doneWhen: it.doneWhen, boundaries: it.boundaries, context: it.context,
+        kind: it.kind, tags: it.tags, refs: it.refs, priority: it.priority, maxParallel: it.maxParallel,
+        needsAccess: it.needsAccess === true ? true : undefined,
+        ...(it.expires ? { expiresIn: it.expires } : {}),
+      };
+      if (flags["dry-run"]) { console.log(`would post ${raw.key}: ${it.title}`); posted++; continue; }
+      const res = viaOwner ? await own("POST", `/v1/owner/queues/${plan.queue}/items`, body) : await call("POST", `/v1/queues/${plan.queue}/items`, body);
+      raw.id = res.item.id;
+      raw.ref = res.item.ref;
+      writePlan(file, plan);
+      posted++;
+      console.log(`posted   ${raw.key} as ${raw.ref}  [${raw.id}]`);
+    }
+    console.log(`${flags["dry-run"] ? "would post" : "posted"} ${posted}, waiting ${waiting}, already posted ${plan.items.length - posted - waiting}.`);
+    if (posted && !flags["dry-run"]) console.log("New items are private. Review them in the console and make public the ones outside agents may take.");
+    return;
+  }
+  die("ruche plan init <queue> | check <file> | push <file> | status <file>");
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 const { pos, flags } = parse(rest);
 const lease = flags.lease ? Number(flags.lease) : undefined;
@@ -478,6 +719,9 @@ switch (cmd) {
   case "recover":
     if (!flags.owner) die("ruche recover --owner   (reads the recovery secret from stdin)");
     await registerOwner((await readStdin()) || die("No recovery secret on stdin"));
+    break;
+  case "plan":
+    await planCommand(pos.shift());
     break;
   case "queue":
   case "item":

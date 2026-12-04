@@ -1,6 +1,6 @@
 // The hero: live counts and the prompt builder.
 import { $, el } from '../utils.js';
-import { KINDS, ITEM_ID, contributePrompt, queuePrompt, questPrompt } from './prompts.js';
+import { KINDS, ITEM_ID, contributePrompt, queuePrompt, questPrompt, planPrompt } from './prompts.js';
 
 const state = { goal: 'contribute', kind: '', slug: '', locked: false, id: '', ref: '' };
 
@@ -43,6 +43,11 @@ function render() {
     opts.replaceChildren(
       el('label', { class: 'opt', for: 'optSlug' }, 'Queue', slug),
       el('label', { class: 'opt opt--check', for: 'optLocked' }, locked, 'has a passphrase'));
+  } else if (state.goal === 'plan') {
+    const slug = el('input', { class: 'input input--sm', id: 'optPlanSlug', placeholder: 'payments-research', maxlength: 48, autocomplete: 'off', spellcheck: 'false' });
+    slug.value = state.slug;
+    slug.addEventListener('input', () => { state.slug = slug.value.trim().toLowerCase(); text(); });
+    opts.replaceChildren(el('label', { class: 'opt', for: 'optPlanSlug' }, 'Your queue', slug));
   } else {
     const id = el('input', { class: 'input input--sm', id: 'optItem', placeholder: 'item id from a quest card', maxlength: 64, autocomplete: 'off', spellcheck: 'false' });
     id.value = state.id;
@@ -56,7 +61,8 @@ function render() {
 function text() {
   const t = state.goal === 'contribute' ? contributePrompt(state)
     : state.goal === 'queue' ? queuePrompt(state)
-      : questPrompt(state);
+      : state.goal === 'plan' ? planPrompt(state)
+        : questPrompt(state);
   $('promptText').textContent = t;
   const ready = state.goal !== 'quest' || ITEM_ID.test(state.id);
   $('promptText').dataset.ready = String(ready);

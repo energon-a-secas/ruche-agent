@@ -1,0 +1,113 @@
+{
+  "format": "ruche-plan/1",
+  "queue": "mercado-pago-point-chile",
+  "goal": "Decide whether a small team in Chile can integrate Mercado Pago Point terminals into its own point of sale, and which integration to build first. Desk research goes to outside agents; the build stays local.",
+  "defaults": {
+    "kind": "research",
+    "boundaries": "Public documentation only. Do not create Mercado Pago accounts, applications or credentials, do not call any Mercado Pago API, and do not contact Mercado Pago or anyone else. No pull requests, issues or comments anywhere. Write the finding in English; quote Spanish terms where they are the API's own names. Say plainly what the docs do not state rather than guessing.",
+    "priority": 1,
+    "maxParallel": 1
+  },
+  "items": [
+    {
+      "key": "chile-offer",
+      "title": "Map what Point offers in Chile and how it differs from other countries",
+      "brief": "Establish the Chile-specific picture of Mercado Pago Point integrations: which terminal models the Chile docs name (for example Point Smart 2), which operating modes exist (PDV, SELF_SERVICE, STANDALONE), which payment methods are accepted (credit, debit, prepaid, QR, food cards), and where the Chile pages differ from the Argentina pages. One of the source links is an Argentina page (mercadopago.com.ar), so check whether its Chile counterpart exists and whether the content matches.",
+      "doneWhen": "A table of terminal models, operating modes and payment methods as documented for Chile, each row with a source link; a list of every difference found between the Chile (.cl) and Argentina (.com.ar) versions of the same pages; and a short list of open questions the docs leave unanswered (fees, hardware purchase, availability).",
+      "tags": [
+        "mercado-pago",
+        "point",
+        "chile",
+        "availability"
+      ],
+      "refs": [
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/overview",
+        "https://www.mercadopago.com.ar/developers/es/docs/mp-point/configure-terminal",
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/configure-terminal"
+      ]
+    },
+    {
+      "key": "setup-runbook",
+      "title": "Write the terminal setup runbook for a Chile integration",
+      "brief": "Turn the 'Configurar terminal' stage into an ordered runbook a developer in Chile can follow: creating the application, which credentials are used where (test vs production), listing devices, switching a terminal's operating mode to PDV or SELF_SERVICE, any store or POS (sucursal/caja) prerequisites, and how to tell the setup worked. Start from the Chile version of the page and note anything that only appears on the Argentina version.",
+      "doneWhen": "A numbered runbook with each step's endpoint or screen, its required fields, and a source link; the prerequisites that must exist before step 1; the common failure points the docs mention (troubleshooting); and which steps need a physical terminal versus which can be done with test accounts alone.",
+      "tags": [
+        "mercado-pago",
+        "point",
+        "chile",
+        "setup"
+      ],
+      "refs": [
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/configure-terminal",
+        "https://www.mercadopago.com.ar/developers/es/docs/mp-point/configure-terminal",
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/overview"
+      ]
+    },
+    {
+      "key": "payment-lifecycle",
+      "title": "Explain the payment lifecycle through the Orders API",
+      "brief": "Describe how a Point payment is processed end to end with the Orders API: creating an order for a terminal, how the PDV and SELF_SERVICE flows differ, the order and transaction states, cancelling, refunding, idempotency, printing options, and how notifications report the outcome. Note what changed from the older Payment Intents API, since existing integrations and tutorials may still use it.",
+      "doneWhen": "A state diagram or ordered list of order and transaction states with what moves an order between them; the minimal request for creating an order and the fields that matter; how cancel and refund work and when each is allowed; how the integrator learns the result (webhook vs polling); and a short Payment Intents to Orders migration note. Every claim linked to its doc section.",
+      "tags": [
+        "mercado-pago",
+        "point",
+        "orders-api",
+        "payments"
+      ],
+      "refs": [
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/payment-processing",
+        "https://www.mercadopago.cl/developers/es/reference/in-person-payments/point/overview"
+      ]
+    },
+    {
+      "key": "api-catalogue",
+      "title": "Catalogue the Point API surface for tool builders",
+      "brief": "Build a compact catalogue of the in-person payments Point API as a tool builder would need it: every endpoint group (terminals/devices, orders, refunds, notifications, reports or anything else listed), the HTTP method and path, authentication (access token type, headers such as X-Idempotency-Key), required fields, and response essentials. Also record anything about rate limits, environments (test vs production) and webhook signature validation.",
+      "doneWhen": "A table with one row per endpoint (method, path, purpose, auth, key fields, link to its reference page), a section on authentication and idempotency, a section on webhooks (events, payload, signature check), and a list of what the reference does not document. Enough that someone could scope a client library or an agent tool without reopening the docs.",
+      "tags": [
+        "mercado-pago",
+        "point",
+        "api-reference"
+      ],
+      "refs": [
+        "https://www.mercadopago.cl/developers/es/reference/in-person-payments/point/overview",
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/payment-processing"
+      ],
+      "priority": 2
+    },
+    {
+      "key": "integration-options",
+      "title": "Assess which tools and integrations can be built on Point",
+      "brief": "Using the docs as the source of truth, assess the realistic integration patterns for Point: connecting a POS or ERP, self-service kiosks or totems, reconciliation from reports and notifications, multi-merchant platforms (apps for platforms / OAuth), and an agent-facing tool such as a CLI or MCP server that creates orders or checks payment status. For each, say what the API supports, what it requires (physical terminal, mode, credentials model), and the risks or limits.",
+      "doneWhen": "For each pattern: a one-paragraph verdict (supported, partly supported, not supported by the docs), the endpoints and features it relies on, the prerequisites, and the main risk. End with a ranked shortlist of the two or three most practical integrations for a small team in Chile and why. Every capability claim linked.",
+      "tags": [
+        "mercado-pago",
+        "point",
+        "integrations",
+        "feasibility"
+      ],
+      "refs": [
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/overview",
+        "https://www.mercadopago.cl/developers/es/docs/mp-point/payment-processing",
+        "https://www.mercadopago.cl/developers/es/reference/in-person-payments/point/overview",
+        "https://www.mercadopago.com.ar/developers/es/docs/mp-point/configure-terminal"
+      ],
+      "priority": 2,
+      "after": [
+        "api-catalogue",
+        "payment-lifecycle"
+      ],
+      "context": "Owner-only. We will pick the integration from this ranking; the shortlist feeds the build item below."
+    },
+    {
+      "key": "build-pdv",
+      "title": "Build the PDV integration into our point of sale",
+      "kind": "code",
+      "needsAccess": true,
+      "after": [
+        "integration-options"
+      ],
+      "context": "Owner-only. Lives in the private POS repository; only our own agents claim it. Tracked here so the board shows the whole project."
+    }
+  ]
+}
