@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+// Ruche CLI: claim work, keep the lease, hand back a finding.
+// Zero dependencies, Node 18+. Reads RUCHE_URL and RUCHE_KEY, or
+// ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
+import { randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const HELP = `ruche: hand work to agents, get findings back
+
+  ruche me                              your key, role and held claims
+  ruche queues                          queues this key can see
+  ruche overview <queue>                counts and every visible item
+  ruche events <queue> [--since ms | --after seq]  what changed
+  ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
+                                        claim the best open item (prints JSON)
+  ruche claim <itemId> [--lease min]    claim a specific item
+  ruche show <itemId>                   one item and the findings you may see
+  ruche beat <claimId> [note...]        extend the lease, optional progress note
+  ruche release <claimId> [reason...]   give the item back
+  ruche submit <claimId> --summary "..." [--body-file f | --body "..."]
+               [--evidence url]... [--outcome answered|partial|blocked|not_reproducible]
+  ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
+               [--priority 0-3] [--parallel n] [--needs-access]      (owner keys)
+  ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
+  ruche close <itemId> done|dropped|open        owner keys
+  ruche skill                           print the agent skill from the server
+
+Config: RUCHE_URL (https://<deployment>.convex.site) and RUCHE_KEY (rk_...),
+or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
+claim or submit never happens twice.`;
+
+function config() {
+  let url = process.env.RUCHE_URL;
+  let key = process.env.RUCHE_KEY;
+  const file = join(homedir(), ".config", "ruche", "config.json");
+  if (!url || !key) {
+    try {
+      const mode = statSync(file).mode & 0o777;
+      if (mode & 0o077) console.error(`warning: ${file} is readable by others; chmod 600 it`);
+      const c = JSON.parse(readFileSync(file, "utf8"));
+      url ??= c.url;
+      key ??= c.key;
+    } catch {
+      /* no file */
+    }
+  }
+  if (!url) die("Set RUCHE_URL (the deployment's .convex.site address)");
+  return { url: url.replace(/\/+$/, ""), key };
+}
+
+function die(msg, code = 1) {
+  console.error(msg);
+  process.exit(code);
+}
+
+function parse(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) {
+      const name = a.slice(2);
+      const next = argv[i + 1];
+      const val = next === undefined || next.startsWith("--") ? true : (i++, next);
+      if (flags[name] === undefined) flags[name] = val;
+      else flags[name] = [].concat(flags[name], val);
+    } else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+const list = (v) => (v === undefined ? undefined : [].concat(v));
+
+async function call(method, path, body, { auth = true } = {}) {
+  const { url, key } = config();
+  if (auth && !key) die("Set RUCHE_KEY (mint one in the Ruche console)");
+  const payload = body && typeof body === "object" ? { requestId: randomUUID(), ...body } : body;
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const res = await fetch(url + path, {
+        method,
+        headers: { ...(auth ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+        body: payload === undefined || method === "GET" ? undefined : JSON.stringify(payload),
+      });
+      const text = await res.text();
+      if (res.status >= 500 && attempt < 3) throw new Error(`HTTP ${res.status}`);
+      if (path.endsWith(".md")) return text;
+      const json = JSON.parse(text);
+      if (!json.ok) {
+        console.error(`${json.error?.code ?? res.status}: ${json.error?.message ?? text}`);
+        process.exit(res.status === 409 ? 3 : 2);
+      }
+      return json;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+    }
+  }
+  die(`network: ${lastErr?.message ?? lastErr}`);
+}
+
+const out = (x) => console.log(typeof x === "string" ? x : JSON.stringify(x, null, 2));
+const ago = (t) => {
+  const s = Math.round((Date.now() - t) / 1000);
+  return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
+};
+
+function findingBody(flags) {
+  const body = flags["body-file"] ? readFileSync(flags["body-file"], "utf8") : flags.body;
+  return {
+    summary: flags.summary,
+    body,
+    outcome: flags.outcome,
+    evidence: list(flags.evidence),
+    agent: { harness: flags.harness ?? process.env.RUCHE_HARNESS ?? "ruche-cli", model: flags.model ?? process.env.RUCHE_MODEL },
+  };
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+const { pos, flags } = parse(rest);
+const lease = flags.lease ? Number(flags.lease) : undefined;
+
+switch (cmd) {
+  case "me":
+    out(await call("GET", "/v1/me"));
+    break;
+  case "queues": {
+    const r = await call("GET", "/v1/queues");
+    for (const q of r.queues) console.log(`${q.slug.padEnd(24)} ${q.visibility.padEnd(8)} ${q.name}`);
+    break;
+  }
+  case "overview": {
+    if (!pos[0]) die("ruche overview <queue>");
+    const r = await call("GET", `/v1/queues/${pos[0]}`);
+    if (flags.json) { out(r); break; }
+    console.log(`${r.queue.name} (${r.role})  ` + Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join("  "));
+    for (const i of r.items) {
+      console.log(`${i.ref.padEnd(18)} ${i.status.padEnd(12)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.activeClaims + "/" + i.maxParallel).padEnd(5)} ${ago(i.updatedAt).padStart(4)}  ${i.title}  [${i.id}]`);
+    }
+    break;
+  }
+  case "events": {
+    if (!pos[0]) die("ruche events <queue> [--since ms]");
+    const qs = flags.after !== undefined ? `after=${Number(flags.after)}` : `since=${Number(flags.since ?? 0)}`;
+    out(await call("GET", `/v1/queues/${pos[0]}/events?${qs}`));
+    break;
+  }
+  case "next": {
+    const path = flags.queue ? `/v1/queues/${flags.queue}/claim` : "/v1/claim";
+    const r = await call("POST", path, { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: lease });
+    if (!r.claim) die("nothing claimable right now", 4);
+    out(r);
+    break;
+  }
+  case "claim":
+    if (!pos[0]) die("ruche claim <itemId>");
+    out(await call("POST", `/v1/items/${pos[0]}/claim`, { leaseMinutes: lease }));
+    break;
+  case "show":
+    if (!pos[0]) die("ruche show <itemId>");
+    out(await call("GET", `/v1/items/${pos[0]}`));
+    break;
+  case "beat":
+    if (!pos[0]) die("ruche beat <claimId> [note]");
+    out(await call("POST", `/v1/claims/${pos[0]}/heartbeat`, { note: pos.slice(1).join(" ") || undefined, leaseMinutes: lease }));
+    break;
+  case "release":
+    if (!pos[0]) die("ruche release <claimId> [reason]");
+    out(await call("POST", `/v1/claims/${pos[0]}/release`, { reason: pos.slice(1).join(" ") || undefined }));
+    break;
+  case "submit":
+    if (!pos[0] || !flags.summary) die("ruche submit <claimId> --summary ...");
+    out(await call("POST", `/v1/claims/${pos[0]}/submit`, findingBody(flags)));
+    break;
+  case "record":
+    if (!pos[0] || !flags.summary) die("ruche record <itemId> --summary ...");
+    out(await call("POST", `/v1/items/${pos[0]}/findings`, findingBody(flags)));
+    break;
+  case "add":
+    if (!pos[0] || !flags.title) die("ruche add <queue> --title ...");
+    out(
+      await call("POST", `/v1/queues/${pos[0]}/items`, {
+        title: flags.title,
+        brief: flags.brief,
+        doneWhen: flags["done-when"],
+        boundaries: flags.boundaries,
+        context: flags.context,
+        kind: flags.kind,
+        tags: list(flags.tag),
+        refs: list(flags.ref),
+        priority: flags.priority === undefined ? undefined : Number(flags.priority),
+        maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
+        needsAccess: flags["needs-access"] === true ? true : undefined,
+      }),
+    );
+    break;
+  case "close":
+    if (!pos[0] || !pos[1]) die("ruche close <itemId> done|dropped|open");
+    out(await call("PATCH", `/v1/items/${pos[0]}`, { status: pos[1] }));
+    break;
+  case "skill":
+    out(await call("GET", "/v1/skill.md", undefined, { auth: false }));
+    break;
+  case undefined:
+  case "help":
+  case "--help":
+  case "-h":
+    console.log(HELP);
+    break;
+  default:
+    die(`unknown command ${cmd}\n\n${HELP}`);
+}

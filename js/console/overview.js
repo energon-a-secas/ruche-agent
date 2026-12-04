@@ -1,0 +1,139 @@
+// The selected queue: counts as filters, the item table, Add item and Paste backlog.
+import { mutation, query } from '../backend.js';
+import { $, el, say, statusChip, timeEl, priorityText, refreshTimes } from '../utils.js';
+import { countsRow } from '../board.js';
+import { field, itemFields, readItemForm, run, statusLine } from './ui.js';
+import { state } from './state.js';
+import { renderSettings } from './queues.js';
+
+let openItem = () => {};
+
+export function initOverview({ open }) {
+  openItem = open;
+  $('itemsSlot').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-item]');
+    if (btn) openItem(btn.dataset.item, btn);
+  });
+  $('refreshBtn').addEventListener('click', () => refreshOverview({ announce: true }));
+}
+
+export async function loadOverview(slug) {
+  state.overview = await query('owner:overview', { slug });
+  return state.overview;
+}
+
+export async function refreshOverview({ announce = false } = {}) {
+  if (!state.slug || state.view !== 'queue') return;
+  try {
+    await loadOverview(state.slug);
+    renderOverview({ keepSheets: true });
+    if (announce) say($('queueStatus'), 'Up to date.');
+  } catch (e) {
+    say($('queueStatus'), e.message, 'error');
+  }
+}
+
+export function renderOverview({ keepSheets = false } = {}) {
+  const o = state.overview;
+  if (!o) return;
+  const q = o.queue;
+  $('queueName').textContent = q.name;
+  $('queueMeta').replaceChildren(...[
+    el('span', { class: 'tag', text: q.slug }),
+    el('span', { text: q.visibility === 'public' ? 'Public queue' : 'Private queue' }),
+    q.acceptsContributors ? el('span', { text: 'Takes contributors' }) : null,
+    q.archived ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Archived' }) : null,
+    el('span', { text: `${o.total} items` }),
+    el('span', {}, 'Last change ', timeEl(o.updatedAt)),
+  ].filter(Boolean));
+  $('countsSlot').replaceChildren(countsRow(o.counts, {
+    active: state.filter,
+    onPick: (s) => { state.filter = s; renderOverview({ keepSheets: true }); },
+  }));
+  if (!keepSheets) {
+    $('addItemSlot').replaceChildren(addItemForm(q));
+    $('pasteSlot').replaceChildren(pasteForm(q));
+    renderSettings();
+  }
+  renderTable();
+}
+
+function renderTable() {
+  const o = state.overview;
+  const rows = o.items
+    .filter((i) => !state.filter || i.status === state.filter)
+    .sort((a, b) => b.priority - a.priority || b.updatedAt - a.updatedAt);
+  if (!o.items.length) {
+    $('itemsSlot').replaceChildren(el('div', { class: 'notice', text: 'No items yet. Add one, or paste a backlog.' }));
+    return;
+  }
+  if (!rows.length) {
+    $('itemsSlot').replaceChildren(el('div', { class: 'notice', text: 'No items with that status. Pick the chip again to clear the filter.' }));
+    return;
+  }
+  const head = ['Ref', 'Title', 'Status', 'Kind', 'Priority', 'Claims', 'Findings', 'Updated'];
+  $('itemsSlot').replaceChildren(el('div', { class: 'table-wrap' },
+    el('table', { class: 'data-table' },
+      el('caption', { class: 'visually-hidden', text: state.filter ? `Items, filtered to ${state.filter}` : 'Items' }),
+      el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col', text: h })))),
+      el('tbody', {}, rows.map((i) => el('tr', {},
+        el('td', { class: 'ref', text: i.ref }),
+        el('td', {},
+          el('button', { type: 'button', class: 'link-btn', dataset: { item: i.id }, text: i.title }),
+          i.visibility === 'public' ? el('span', { class: 'muted small', text: ' public' }) : null),
+        el('td', {}, statusChip(i.status)),
+        el('td', {}, el('span', { class: 'tag', text: i.kind })),
+        el('td', { text: priorityText(i.priority) }),
+        el('td', { class: 'num', text: `${i.activeClaims}/${i.maxParallel}` }),
+        el('td', { class: 'num' }, String(i.findings),
+          i.pendingFindings ? [' ', el('span', { class: 'badge', title: `${i.pendingFindings} waiting for review`, text: i.pendingFindings }),
+            el('span', { class: 'visually-hidden', text: ' pending review' })] : null),
+        el('td', {}, timeEl(i.updatedAt))))))));
+}
+
+function addItemForm(q) {
+  const status = statusLine();
+  const form = el('form', { class: 'form-grid form-grid--2', novalidate: true },
+    ...itemFields({}),
+    el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Add item' })),
+    el('div', { class: 'span-2' }, status));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const made = await run(form, status, () => mutation('owner:createItem', { queueId: q.id, fields: readItemForm(form) }), { done: 'Item added' });
+    if (!made) return;
+    form.reset();
+    await refreshOverview();
+    say(status, `Added ${made.ref}.`);
+  });
+  return form;
+}
+
+function pasteForm(q) {
+  const status = statusLine();
+  const form = el('form', { class: 'stack stack--tight', novalidate: true },
+    field({ name: 'text', label: 'Backlog', kind: 'textarea', rows: 8, required: true,
+      placeholder: '- [ ] Check the install guide against the current CLI\n- [ ] Find which issues mention the timeout',
+      hint: 'One item per line, up to 50. Checklist and numbered lines work; each line becomes a title.' }),
+    el('div', { class: 'form-grid form-grid--2' },
+      field({ name: 'kind', label: 'Kind for all', kind: 'select', value: 'research', options: [['research', 'research'], ['investigate', 'investigate'], ['review', 'review'], ['code', 'code'], ['docs', 'docs'], ['other', 'other']] }),
+      field({ name: 'visibility', label: 'Visibility for all', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] })),
+    el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Add lines as items' })),
+    status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const f = new FormData(form);
+    const out = await run(form, status, () => mutation('owner:importLines', {
+      queueId: q.id, text: String(f.get('text') || ''), defaults: { kind: f.get('kind'), visibility: f.get('visibility') },
+    }));
+    if (!out) return;
+    form.reset();
+    await refreshOverview();
+    say(status, `Added ${out.created} item${out.created === 1 ? '' : 's'}.`);
+  });
+  return form;
+}
+
+export function tickTimes() {
+  refreshTimes($('console'));
+  refreshTimes($('itemPanel'));
+}

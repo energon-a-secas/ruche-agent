@@ -1,0 +1,11 @@
+{
+  "name": "ruche-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ruche client and site: CLI, MCP server, agent skill and the pages at ruche.neorgon.com",
+  "license": "MIT",
+  "bin": { "ruche": "cli/ruche.mjs", "ruche-mcp": "cli/ruche-mcp.mjs" },
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test tests/*.test.mjs" }
+}

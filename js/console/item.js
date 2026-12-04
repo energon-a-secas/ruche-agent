@@ -1,0 +1,150 @@
+// The item panel: every field, edit, status, claims with lease countdowns,
+// findings, and the item's timeline.
+import { mutation, query } from '../backend.js';
+import { $, el, statusChip, timeEl, priorityText, relTime } from '../utils.js';
+import { fieldList, linkList } from '../board.js';
+import { openDialog, bindDialog } from '../dialogs.js';
+import { itemFields, readItemForm, run, statusLine } from './ui.js';
+import { findingsSection, recordForm } from './findings.js';
+import { state } from './state.js';
+import { refreshOverview } from './overview.js';
+
+const panel = () => $('itemPanel');
+
+export function initItemPanel() {
+  bindDialog(panel(), $('itemsSlot'));
+  panel().addEventListener('close', () => { state.itemId = null; state.item = null; });
+}
+
+export async function openItem(id, opener) {
+  state.itemId = id;
+  $('itemPanelTitle').textContent = 'Loading item';
+  $('itemPanelBody').replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
+  openDialog(panel(), opener);
+  await reloadItem();
+}
+
+/** Fetch the open item again and redraw, keeping an open edit form untouched. */
+export async function reloadItem({ quiet = false } = {}) {
+  if (!state.itemId) return;
+  try {
+    state.item = await query('owner:item', { itemId: state.itemId });
+    if (quiet && panel().querySelector('[data-editing]')) return;
+    renderItem();
+  } catch (e) {
+    if (!quiet) $('itemPanelBody').replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
+  }
+}
+
+async function afterChange() {
+  await reloadItem();
+  await refreshOverview();
+}
+
+function renderItem() {
+  const d = state.item;
+  const i = d.item;
+  $('itemPanelTitle').textContent = `${i.ref}: ${i.title}`;
+  const status = statusLine();
+  $('itemPanelBody').replaceChildren(
+    el('div', { class: 'meta' }, statusChip(i.status), el('span', { class: 'tag', text: i.kind }),
+      el('span', { text: priorityText(i.priority) }),
+      el('span', { text: i.visibility === 'public' ? 'Public item' : 'Private item' }),
+      i.needsAccess ? el('span', { text: 'Needs project access' }) : null,
+      i.lapses ? el('span', { text: `${i.lapses} lapsed lease${i.lapses === 1 ? '' : 's'}` }) : null,
+      el('span', {}, 'Created ', timeEl(i.createdAt)),
+      el('span', {}, 'Updated ', timeEl(i.updatedAt))),
+    statusButtons(i, status),
+    status,
+    el('section', { class: 'panel__section', 'aria-label': 'Details' },
+      fieldList([
+        ['Brief', i.brief], ['Done when', i.doneWhen], ['Boundaries', i.boundaries],
+        ['Private context', i.context], ['References', linkList(i.refs)],
+        ['Tags', i.tags?.length ? el('span', { class: 'meta' }, i.tags.map((t) => el('span', { class: 'tag', text: t }))) : null],
+        ['Slots', `${i.activeClaims} of ${i.maxParallel} taken`],
+      ]),
+      editDisclosure(i)),
+    claimsSection(d.claims || []),
+    findingsSection(d.findings, { onChange: afterChange }),
+    el('section', { class: 'panel__section', 'aria-labelledby': 'recordTitle' },
+      el('h3', { id: 'recordTitle', text: 'Record a finding' }),
+      recordForm(i, { onDone: afterChange })),
+    timeline(d.events || []),
+  );
+}
+
+function statusButtons(i, status) {
+  const set = (to) => async (event) => {
+    await run(event.currentTarget, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { status: to } }), { done: `Marked ${to}` });
+    await afterChange();
+  };
+  const btn = (to, text, cls) => {
+    const b = el('button', { type: 'button', class: `btn btn--sm ${cls}`, text, disabled: i.status === to });
+    b.addEventListener('click', set(to));
+    return b;
+  };
+  return el('div', { class: 'toolbar', role: 'group', 'aria-label': 'Set status' },
+    btn('open', i.status === 'open' ? 'Open' : 'Reopen', 'btn--secondary'),
+    btn('done', 'Mark done', 'btn--primary'),
+    btn('dropped', 'Drop', 'btn--secondary'));
+}
+
+function editDisclosure(i) {
+  const status = statusLine();
+  const form = el('form', { class: 'form-grid form-grid--2', novalidate: true },
+    ...itemFields(i),
+    el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save changes' })),
+    el('div', { class: 'span-2' }, status));
+  const details = el('details', { class: 'sheet' }, el('summary', { text: 'Edit item' }), el('div', { class: 'sheet__inner' }, form));
+  details.addEventListener('toggle', () => {
+    if (details.open) details.dataset.editing = '1';
+    else delete details.dataset.editing;
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saved = await run(form, status, () => mutation('owner:updateItem', { itemId: i.id, fields: readItemForm(form) }), { done: 'Item saved' });
+    if (saved) await afterChange();
+  });
+  return details;
+}
+
+function claimsSection(claims) {
+  return el('section', { class: 'panel__section', 'aria-labelledby': 'claimsTitle' },
+    el('h3', { id: 'claimsTitle', text: `Active claims (${claims.length})` }),
+    claims.length
+      ? el('ul', { class: 'claims' }, claims.map((c) => el('li', {},
+        el('strong', { text: c.agent }),
+        el('span', {}, 'claimed ', timeEl(c.createdAt)),
+        el('span', { class: 'lease', dataset: { until: c.leaseUntil }, title: new Date(c.leaseUntil).toLocaleString(), text: leaseText(c.leaseUntil) }))))
+      : el('p', { class: 'muted small', text: 'No agent holds this item right now.' }));
+}
+
+export function leaseText(until, now = Date.now()) {
+  const s = Math.round((until - now) / 1000);
+  if (s <= 0) return 'lease lapsed, waiting for the reaper';
+  const m = Math.floor(s / 60);
+  return `lease ends in ${m ? `${m} min ` : ''}${s % 60} s`;
+}
+
+/** Called every second while the panel is open. */
+export function tickLeases() {
+  if (!panel()?.open) return;
+  const now = Date.now();
+  panel().querySelectorAll('.lease[data-until]').forEach((n) => {
+    const until = Number(n.dataset.until);
+    n.textContent = leaseText(until, now);
+    n.dataset.urgent = String(until - now < 120000);
+  });
+}
+
+function timeline(events) {
+  return el('section', { class: 'panel__section', 'aria-labelledby': 'timelineTitle' },
+    el('h3', { id: 'timelineTitle', text: 'Timeline' }),
+    events.length
+      ? el('ol', { class: 'timeline' }, events.map((e) => el('li', {},
+        el('time', { datetime: new Date(e.at).toISOString(), title: new Date(e.at).toLocaleString(), dataset: { at: e.at }, text: relTime(e.at) }),
+        el('span', {}, el('span', { class: 'ev-type', text: e.type }), ' by ', e.actor,
+          e.detail ? el('span', { class: 'ev-detail muted', text: `: ${e.detail}` }) : null))))
+      : el('p', { class: 'muted small', text: 'Nothing has happened yet.' }));
+}
+

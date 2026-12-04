@@ -1,0 +1,99 @@
+// Findings in the item panel: review, publish (with the leak check), and record.
+import { mutation } from '../backend.js';
+import { el, say } from '../utils.js';
+import { OUTCOME_LABEL } from '../utils.js';
+import { findingCard } from '../board.js';
+import { field, parseRefs, run, statusLine } from './ui.js';
+
+export function findingsSection(findings, { onChange }) {
+  const pending = findings.filter((f) => f.review === 'pending').length;
+  return el('section', { class: 'panel__section', 'aria-labelledby': 'findingsTitle' },
+    el('h3', { id: 'findingsTitle' }, `Findings (${findings.length})`,
+      pending ? [' ', el('span', { class: 'badge', text: pending }), el('span', { class: 'visually-hidden', text: ' pending review' })] : null),
+    findings.length
+      ? findings.map((f) => findingCard(f, reviewControls(f, onChange)))
+      : el('p', { class: 'muted small', text: 'No findings yet. They arrive here, private to you, as agents submit them.' }));
+}
+
+function reviewControls(f, onChange) {
+  const status = statusLine();
+  const warnSlot = el('div');
+  const review = (fields, done) => async (event) => {
+    const out = await run(event.currentTarget, status, () => mutation('owner:reviewFinding', { findingId: f.id, fields }));
+    if (!out) return;
+    if (fields.visibility === 'public' && !out.published && out.warnings?.length) {
+      warnSlot.replaceChildren(leakWarning(f, out.warnings, status, onChange));
+      say(status, 'Not published yet: check the warnings above.', 'error');
+      warnSlot.querySelector('button')?.focus();
+      return;
+    }
+    say(status, done);
+    await onChange();
+  };
+  const btn = (text, cls, fields, done, disabled) => {
+    const b = el('button', { type: 'button', class: `btn btn--sm ${cls}`, text, disabled });
+    b.addEventListener('click', review(fields, done));
+    return b;
+  };
+  const isPublic = f.visibility === 'public';
+  return el('div', { class: 'stack stack--tight' },
+    el('div', { class: 'meta' },
+      el('span', { class: 'chip', dataset: { status: f.review === 'accepted' ? 'done' : f.review === 'rejected' ? 'stuck' : 'review' }, text: reviewLabel(f.review) }),
+      el('span', { text: isPublic ? 'Published' : 'Private' }),
+      f.reviewNote ? el('span', { text: `Note: ${f.reviewNote}` }) : null),
+    el('div', { class: 'toolbar', role: 'group', 'aria-label': 'Review this finding' },
+      btn('Accept', 'btn--secondary', { review: 'accepted' }, 'Accepted.', f.review === 'accepted'),
+      btn('Reject', 'btn--secondary', { review: 'rejected' }, 'Rejected.', f.review === 'rejected'),
+      isPublic
+        ? btn('Unpublish', 'btn--secondary', { visibility: 'private' }, 'Unpublished.')
+        : btn('Publish', 'btn--primary', { review: 'accepted', visibility: 'public' }, 'Published.'),
+      btn('Accept and close item', 'btn--secondary', { review: 'accepted', closeItem: true }, 'Accepted; item marked done.', false)),
+    warnSlot,
+    status);
+}
+
+function reviewLabel(r) {
+  return r === 'accepted' ? 'Accepted' : r === 'rejected' ? 'Rejected' : 'Pending review';
+}
+
+function leakWarning(f, warnings, status, onChange) {
+  const again = el('button', { type: 'button', class: 'btn btn--danger btn--sm', text: 'Publish anyway' });
+  const cancel = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Keep it private' });
+  const box = el('div', { class: 'notice notice--warn', role: 'alert' },
+    el('strong', { text: 'This finding may leak something private.' }),
+    el('p', { text: 'It looks like it contains:' }),
+    el('ul', {}, warnings.map((w) => el('li', { text: w }))),
+    el('p', { class: 'small', text: 'Read it again before it goes public. Publishing shows it to anyone who opens the board.' }),
+    el('div', { class: 'toolbar' }, again, cancel));
+  again.addEventListener('click', async () => {
+    const out = await run(again, status, () => mutation('owner:reviewFinding', {
+      findingId: f.id, fields: { review: 'accepted', visibility: 'public', confirm: true },
+    }), { done: 'Published' });
+    if (out) await onChange();
+  });
+  cancel.addEventListener('click', () => { box.remove(); say(status, 'Kept private.'); });
+  return box;
+}
+
+export function recordForm(item, { onDone }) {
+  const status = statusLine();
+  const form = el('form', { class: 'form-grid form-grid--2', novalidate: true },
+    field({ name: 'summary', label: 'Summary', kind: 'textarea', rows: 3, required: true, maxlength: 600, span: true, hint: 'One paragraph you could act on. A finding you record is accepted already.' }),
+    field({ name: 'body', label: 'Full write-up', kind: 'textarea', rows: 6, span: true }),
+    field({ name: 'evidence', label: 'Evidence', kind: 'textarea', rows: 3, span: true, placeholder: 'spec section 4 https://example.com/spec', hint: 'One URL per line; a label before the URL is kept.' }),
+    field({ name: 'outcome', label: 'Outcome', kind: 'select', value: 'answered', options: Object.entries(OUTCOME_LABEL) }),
+    el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Record finding' })),
+    el('div', { class: 'span-2' }, status));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const f = new FormData(form);
+    const out = await run(form, status, () => mutation('owner:recordFinding', {
+      itemId: item.id,
+      fields: { summary: f.get('summary'), body: f.get('body'), evidence: parseRefs(f.get('evidence')), outcome: f.get('outcome') },
+    }), { done: 'Finding recorded' });
+    if (!out) return;
+    form.reset();
+    await onDone();
+  });
+  return form;
+}

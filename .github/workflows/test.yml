@@ -1,0 +1,27 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: No em dash characters
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          bad = [str(p) for p in pathlib.Path('.').rglob('*')
+                 if p.is_file() and not any(x in p.parts for x in ('node_modules', '.git', 'dist'))
+                 and not p.name.startswith('neorgon-')
+                 and chr(0x2014) in p.read_text(errors='ignore')]
+          print('\n'.join(bad)); sys.exit(1 if bad else 0)
+          PY

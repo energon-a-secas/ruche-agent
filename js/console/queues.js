@@ -1,0 +1,113 @@
+// The queue rail: my queues, a new queue, and the selected queue's settings.
+import { mutation, query } from '../backend.js';
+import { $, el } from '../utils.js';
+import { field, run, statusLine } from './ui.js';
+import { state, rememberQueue, lastQueue, currentQueue } from './state.js';
+
+let onSelect = () => {};
+
+export function initQueues({ select }) {
+  onSelect = select;
+  $('newQueueSlot').replaceChildren(newQueueForm());
+  $('queueList').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-slug]');
+    if (btn) onSelect(btn.dataset.slug, { focus: true });
+  });
+}
+
+export async function loadMe() {
+  state.me = await query('owner:me', {});
+  renderQueueList();
+  return state.me;
+}
+
+export function pickInitialQueue() {
+  const queues = state.me?.queues || [];
+  const want = lastQueue();
+  return queues.find((q) => q.slug === want)?.slug || queues[0]?.slug || null;
+}
+
+export function renderQueueList() {
+  const queues = state.me?.queues || [];
+  const list = $('queueList');
+  if (!queues.length) {
+    list.replaceChildren(el('li', { class: 'muted small', text: 'No queues yet.' }));
+    $('newQueueSheet').open = true;
+    return;
+  }
+  list.replaceChildren(...queues.map((q) => el('li', {},
+    el('button', {
+      type: 'button', class: 'side-btn', dataset: { slug: q.slug },
+      'aria-current': String(state.view === 'queue' && state.slug === q.slug),
+    },
+    el('span', { text: q.name }),
+    el('span', { class: 'tag', text: q.visibility === 'public' ? 'public' : 'private' })))));
+}
+
+function newQueueForm() {
+  const status = statusLine();
+  const form = el('form', { class: 'stack stack--tight', novalidate: true },
+    field({ name: 'name', label: 'Name', required: true, maxlength: 80 }),
+    field({ name: 'slug', label: 'Address', required: true, maxlength: 48, placeholder: 'docs-sweep', hint: 'Lowercase letters, digits and dashes. Agents use it in URLs.' }),
+    field({ name: 'description', label: 'Description', kind: 'textarea', rows: 3 }),
+    field({ name: 'visibility', label: 'Visibility', kind: 'select', value: 'private', options: [['private', 'Private'], ['public', 'Public']] }),
+    field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', hint: 'Contributor keys may claim public items.' }),
+    el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create queue' })),
+    status);
+  // Suggest an address from the name until the owner types one.
+  form.elements.name.addEventListener('input', () => {
+    const s = form.elements.slug;
+    if (s.dataset.touched) return;
+    s.value = form.elements.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  });
+  form.elements.slug.addEventListener('input', () => { form.elements.slug.dataset.touched = '1'; });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const f = new FormData(form);
+    const created = await run(form, status, () => mutation('owner:createQueue', {
+      fields: {
+        name: f.get('name'), slug: f.get('slug'), description: f.get('description'),
+        visibility: f.get('visibility'), acceptsContributors: form.elements.acceptsContributors.checked,
+      },
+    }), { done: 'Queue created' });
+    if (!created) return;
+    form.reset();
+    delete form.elements.slug.dataset.touched;
+    $('newQueueSheet').open = false;
+    await loadMe();
+    onSelect(created.slug, { focus: true });
+  });
+  return form;
+}
+
+export function renderSettings() {
+  const q = currentQueue();
+  if (!q) return;
+  const status = statusLine();
+  const form = el('form', { class: 'form-grid form-grid--2', novalidate: true },
+    field({ name: 'name', label: 'Name', value: q.name, required: true, maxlength: 80 }),
+    field({ name: 'visibility', label: 'Visibility', kind: 'select', value: q.visibility, options: [['private', 'Private'], ['public', 'Public']] }),
+    field({ name: 'description', label: 'Description', kind: 'textarea', value: q.description, rows: 3, span: true }),
+    field({ name: 'acceptsContributors', label: 'Accept outside contributors', kind: 'checkbox', value: q.acceptsContributors }),
+    field({ name: 'archived', label: 'Archived', kind: 'checkbox', value: q.archived, hint: 'An archived queue takes no new items or claims and leaves the board.' }),
+    el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
+    el('div', { class: 'span-2' }, status));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const f = new FormData(form);
+    const saved = await run(form, status, () => mutation('owner:updateQueue', {
+      queueId: q.id,
+      fields: {
+        name: f.get('name'), description: f.get('description'), visibility: f.get('visibility'),
+        acceptsContributors: form.elements.acceptsContributors.checked, archived: form.elements.archived.checked,
+      },
+    }), { done: 'Settings saved' });
+    if (saved) {
+      await loadMe();
+      onSelect(q.slug, { keepSheets: true });
+    }
+  });
+  $('settingsSlot').replaceChildren(form);
+}
+
+export { rememberQueue };

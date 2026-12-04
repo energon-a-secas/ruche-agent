@@ -1,0 +1,11 @@
+// Cloudflare Workers static assets (the current Cloudflare Pages). Serves dist/ only:
+// run `make dist` first, then `npx wrangler@4 deploy`. No Worker script, no bindings.
+{
+  "name": "ruche",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "ruche.neorgon.org", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  }
+}

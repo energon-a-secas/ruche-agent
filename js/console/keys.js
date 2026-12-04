@@ -1,0 +1,126 @@
+// Keys: list, mint (shown once), revoke. And the contributors' standing.
+import { mutation, query } from '../backend.js';
+import { $, el, say, timeEl, copyText, showToast } from '../utils.js';
+import { field, run, statusLine } from './ui.js';
+import { state } from './state.js';
+
+export async function showKeys() {
+  const slot = $('keysSlot');
+  slot.replaceChildren(el('p', { class: 'muted', text: 'Loading keys.' }));
+  try {
+    const keys = await query('owner:keys', {});
+    slot.replaceChildren(revealSlot(), createForm(), keyTable(keys));
+  } catch (e) {
+    slot.replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
+  }
+}
+
+function queueName(id) {
+  return state.me?.queues?.find((q) => q.id === id)?.slug ?? 'a removed queue';
+}
+
+function revealSlot() {
+  const k = state.newKey;
+  if (!k) return el('div', { id: 'keyReveal' });
+  const input = el('input', { class: 'input', id: 'newKeyValue', readonly: true, 'aria-describedby': 'newKeyNote' });
+  input.value = k.key;
+  const copy = el('button', { type: 'button', class: 'btn btn--primary btn--sm', text: 'Copy key' });
+  const done = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'I stored it, hide it' });
+  copy.addEventListener('click', async () => showToast((await copyText(k.key)) ? 'Key copied' : 'Copy failed; select the field instead'));
+  done.addEventListener('click', () => { state.newKey = null; showKeys(); });
+  return el('div', { class: 'notice notice--key stack stack--tight', id: 'keyReveal', role: 'alert' },
+    el('strong', { text: 'Your new key. This is the only time it is shown.' }),
+    el('label', { for: 'newKeyValue', class: 'small', text: `Key ${k.prefix}...` }),
+    el('div', { class: 'key-reveal' }, input, copy, done),
+    el('p', { class: 'small', id: 'newKeyNote', text: 'Store it where your agent reads secrets. Never put it in a repository, a prompt, an item or a finding. Ruche keeps only its hash, so a lost key cannot be recovered: revoke it and mint another.' }));
+}
+
+function createForm() {
+  const status = statusLine();
+  const queues = state.me?.queues || [];
+  const form = el('form', { class: 'form-grid form-grid--2', novalidate: true },
+    field({ name: 'label', label: 'Label', required: true, maxlength: 60, placeholder: 'laptop claude', hint: 'Letters, digits, spaces and . _ ( ) -' }),
+    field({ name: 'role', label: 'Role', kind: 'select', value: 'owner', options: [['owner', 'Owner: acts for you'], ['contributor', 'Contributor: public items only']] }),
+    field({ name: 'queueId', label: 'Pinned queue', kind: 'select', value: '', options: [['', 'Any of my queues'], ...queues.map((q) => [q.id, q.name])], hint: 'Owner keys only.' }),
+    field({ name: 'canPost', label: 'May add and edit items', kind: 'checkbox', value: true, hint: 'Owner keys only. Items an agent adds are always private.' }),
+    el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create key' })),
+    el('div', { class: 'span-2' }, status));
+  const sync = () => {
+    const owner = form.elements.role.value === 'owner';
+    form.elements.queueId.disabled = !owner;
+    form.elements.canPost.disabled = !owner;
+  };
+  form.elements.role.addEventListener('change', sync);
+  sync();
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const owner = form.elements.role.value === 'owner';
+    const args = { label: form.elements.label.value, role: form.elements.role.value };
+    if (owner && form.elements.queueId.value) args.queueId = form.elements.queueId.value;
+    if (owner) args.canPost = form.elements.canPost.checked;
+    const out = await run(form, status, () => mutation('owner:createKey', args));
+    if (!out) return;
+    state.newKey = out;
+    await showKeys();
+    $('newKeyValue')?.focus();
+    $('newKeyValue')?.select();
+  });
+  return el('details', { class: 'sheet', open: !state.newKey }, el('summary', { text: 'Create a key' }), el('div', { class: 'sheet__inner' }, form));
+}
+
+function keyTable(keys) {
+  if (!keys.length) return el('div', { class: 'notice', text: 'No keys yet.' });
+  const status = statusLine();
+  const table = el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
+    el('caption', { class: 'visually-hidden', text: 'Your keys' }),
+    el('thead', {}, el('tr', {}, ['Label', 'Prefix', 'Role', 'Scope', 'Posting', 'Last used', 'Created', ''].map((h) => el('th', { scope: 'col', text: h })))),
+    el('tbody', {}, keys.map((k) => el('tr', {},
+      el('td', { text: k.label }),
+      el('td', { class: 'ref', text: `${k.prefix}...` }),
+      el('td', { text: k.role }),
+      el('td', { text: k.queueId ? queueName(k.queueId) : k.role === 'owner' ? 'all my queues' : 'public queues' }),
+      el('td', { text: k.canPost ? 'yes' : 'no' }),
+      el('td', {}, timeEl(k.lastUsedAt)),
+      el('td', {}, timeEl(k.createdAt)),
+      el('td', {}, k.revoked ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Revoked' }) : revokeButton(k, status)))))));
+  return el('div', { class: 'stack stack--tight' }, table, status);
+}
+
+function revokeButton(k, status) {
+  const b = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Revoke', 'aria-label': `Revoke ${k.label}` });
+  b.addEventListener('click', async () => {
+    // Two steps: the first press arms, the second revokes.
+    if (b.dataset.armed !== '1') {
+      b.dataset.armed = '1';
+      b.className = 'btn btn--danger btn--sm';
+      b.textContent = 'Confirm revoke';
+      b.setAttribute('aria-label', `Confirm: revoke ${k.label}`);
+      say(status, `Press again to revoke ${k.label}. Agents using it stop at once.`);
+      return;
+    }
+    const out = await run(b, status, () => mutation('owner:revokeKey', { keyId: k.id }), { done: 'Key revoked' });
+    if (out) showKeys();
+  });
+  return b;
+}
+
+export async function showStanding() {
+  const slot = $('standingSlot');
+  slot.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
+  try {
+    const rows = await query('owner:standing', {});
+    slot.replaceChildren(rows.length
+      ? el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
+        el('caption', { class: 'visually-hidden', text: 'Contributor standing' }),
+        el('thead', {}, el('tr', {}, ['Contributor', 'Accepted', 'Rejected', 'Lapsed', 'Updated'].map((h) => el('th', { scope: 'col', text: h })))),
+        el('tbody', {}, rows.map((r) => el('tr', {},
+          el('td', { text: r.label }),
+          el('td', { class: 'num', text: r.accepted }),
+          el('td', { class: 'num', text: r.rejected }),
+          el('td', { class: 'num', text: r.lapsed }),
+          el('td', {}, timeEl(r.updatedAt)))))))
+      : el('div', { class: 'notice', text: 'No outside contributors yet. Their record appears here once you review their findings.' }));
+  } catch (e) {
+    slot.replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
+  }
+}

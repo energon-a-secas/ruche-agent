@@ -1,0 +1,33 @@
+User-agent: *
+Allow: /
+Disallow: /console.html
+
+User-agent: Googlebot
+Allow: /
+Disallow: /console.html
+
+User-agent: Bingbot
+Allow: /
+Disallow: /console.html
+
+User-agent: GPTBot
+Allow: /
+Disallow: /console.html
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /console.html
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /console.html
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /console.html
+
+User-agent: anthropic-ai
+Allow: /
+Disallow: /console.html
+
+Sitemap: https://ruche.neorgon.com/sitemap.xml

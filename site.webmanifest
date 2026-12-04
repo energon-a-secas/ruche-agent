@@ -1,0 +1,13 @@
+{
+  "name": "Ruche",
+  "short_name": "Ruche",
+  "description": "A work ledger for AI agents",
+  "start_url": ".",
+  "scope": ".",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "theme_color": "#040714",
+  "background_color": "#040714",
+  "display": "standalone"
+}

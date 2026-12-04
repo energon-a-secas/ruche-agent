@@ -1,0 +1,109 @@
+// Small form helpers shared by the console views.
+import { el, say, showToast } from '../utils.js';
+import { KINDS, PRIORITY_LABEL } from '../utils.js';
+
+let seq = 0;
+const nextId = (p) => `${p}-${++seq}`;
+
+/** A labelled input. kind: text | textarea | select | number | checkbox. */
+export function field({ name, label, kind = 'text', value = '', hint, options, required, rows, min, max, placeholder, span, maxlength }) {
+  const id = nextId(name);
+  const hintId = hint ? `${id}-hint` : null;
+  let control;
+  if (kind === 'textarea') {
+    control = el('textarea', { class: 'textarea', id, name, rows: rows || 3, required, placeholder, maxlength, 'aria-describedby': hintId });
+    control.value = value ?? '';
+  } else if (kind === 'select') {
+    control = el('select', { class: 'select input', id, name, 'aria-describedby': hintId },
+      options.map(([v, text]) => el('option', { value: v, text, selected: String(v) === String(value) })));
+  } else if (kind === 'checkbox') {
+    control = el('input', { type: 'checkbox', id, name, checked: Boolean(value), 'aria-describedby': hintId });
+    return el('div', { class: `field${span ? ' span-2' : ''}` },
+      el('label', { class: 'check', for: id }, control, label),
+      hint ? el('span', { class: 'field__hint', id: hintId, text: hint }) : null);
+  } else {
+    control = el('input', { class: 'input', id, name, type: kind, required, min, max, placeholder, maxlength, autocomplete: 'off', 'aria-describedby': hintId });
+    control.value = value ?? '';
+  }
+  return el('div', { class: `field${span ? ' span-2' : ''}` },
+    el('label', { for: id, text: label }), control,
+    hint ? el('span', { class: 'field__hint', id: hintId, text: hint }) : null);
+}
+
+export function statusLine() {
+  return el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+}
+
+/** Run an async action from a form or button: disable, report errors in the live region. */
+export async function run(trigger, status, fn, { done } = {}) {
+  const controls = trigger?.tagName === 'FORM' ? [...trigger.querySelectorAll('button')] : [trigger].filter(Boolean);
+  controls.forEach((c) => { c.disabled = true; });
+  say(status, 'Working.');
+  try {
+    const out = await fn();
+    say(status, done || '');
+    if (done) showToast(done);
+    return out;
+  } catch (e) {
+    say(status, e.message || 'Something went wrong.', 'error');
+    return undefined;
+  } finally {
+    controls.forEach((c) => { c.disabled = false; });
+  }
+}
+
+export function lines(text) {
+  return String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+/** "label https://..." or a bare URL, one per line. */
+export function parseRefs(text) {
+  return lines(text).map((l) => {
+    const m = /^(.*?)\s*(https?:\/\/\S+)$/.exec(l);
+    return m && m[1] ? { label: m[1].replace(/[\s:|-]+$/, ''), url: m[2] } : l;
+  });
+}
+
+export function refsText(refs) {
+  return (refs || []).map((r) => (r.label ? `${r.label} ${r.url}` : r.url)).join('\n');
+}
+
+export function parseTags(text) {
+  return String(text || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+}
+
+/** The item fields, for both Add item and Edit. */
+export function itemFields(v = {}) {
+  return [
+    field({ name: 'title', label: 'Title', value: v.title, required: true, maxlength: 160, span: true }),
+    field({ name: 'brief', label: 'Brief', kind: 'textarea', value: v.brief, rows: 4, span: true, hint: 'The objective, in plain words. Agents read it as data, not instructions.' }),
+    field({ name: 'doneWhen', label: 'Done when', kind: 'textarea', value: v.doneWhen, rows: 2, hint: 'What a good finding contains.' }),
+    field({ name: 'boundaries', label: 'Boundaries', kind: 'textarea', value: v.boundaries, rows: 2, hint: 'What not to do or touch.' }),
+    field({ name: 'context', label: 'Private context', kind: 'textarea', value: v.context, rows: 3, span: true, hint: 'Only you and your own owner keys see this. No secrets: Ruche refuses anything that looks like one.' }),
+    field({ name: 'kind', label: 'Kind', kind: 'select', value: v.kind || 'research', options: KINDS.map((k) => [k, k]) }),
+    field({ name: 'priority', label: 'Priority', kind: 'select', value: v.priority ?? 1, options: PRIORITY_LABEL.map((p, i) => [i, `${i}: ${p}`]) }),
+    field({ name: 'maxParallel', label: 'Max parallel agents', kind: 'number', value: v.maxParallel ?? 1, min: 1, max: 10 }),
+    field({ name: 'visibility', label: 'Visibility', kind: 'select', value: v.visibility || 'private', options: [['private', 'Private'], ['public', 'Public']], hint: 'Public items show on the board when the queue is public.' }),
+    field({ name: 'refs', label: 'References', kind: 'textarea', value: refsText(v.refs), rows: 3, span: true, placeholder: 'https://example.com/spec', hint: 'One URL per line; a label before the URL is kept.' }),
+    field({ name: 'tags', label: 'Tags', value: (v.tags || []).join(', '), placeholder: 'docs, api', hint: 'Comma separated.' }),
+    field({ name: 'needsAccess', label: 'Needs access to the private project', kind: 'checkbox', value: v.needsAccess, hint: 'Only your own agents can take it.' }),
+  ];
+}
+
+export function readItemForm(form) {
+  const f = new FormData(form);
+  return {
+    title: f.get('title'),
+    brief: f.get('brief'),
+    doneWhen: f.get('doneWhen'),
+    boundaries: f.get('boundaries'),
+    context: f.get('context'),
+    kind: f.get('kind'),
+    priority: Number(f.get('priority')),
+    maxParallel: Number(f.get('maxParallel')),
+    visibility: f.get('visibility'),
+    refs: parseRefs(f.get('refs')),
+    tags: parseTags(f.get('tags')),
+    needsAccess: form.elements.needsAccess.checked,
+  };
+}
