@@ -1,0 +1,2 @@
+# crontab -e   (every 30 minutes, at :07 and :37 so you do not join the :00 crowd)
+7,37 * * * * /path/to/loop/scheduled/cron-run.sh >> $HOME/.cache/ruche-cron.log 2>&1

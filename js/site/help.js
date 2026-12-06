@@ -81,9 +81,17 @@ const CODES = [
   ['not_configured', '503', 'Registration is off on that deployment.'],
 ];
 
+// Grouped by where the problem sits. Indexes point into PROBLEMS, so each entry keeps its
+// #help-n anchor whatever group it lands in.
+const GROUPS = [
+  ['Reaching Ruche', [0, 1, 16, 17]],
+  ['Keys and access', [2, 4, 5, 6, 7, 18, 19]],
+  ['Claims and findings', [9, 12, 10, 11, 13, 14, 15, 8, 3]],
+];
+
 export function initHelp() {
   const list = $('helpList');
-  list.replaceChildren(...PROBLEMS.map(([title, keys, why, fix], n) => {
+  const entries = PROBLEMS.map(([title, keys, why, fix], n) => {
     const d = el('details', { class: 'problem', id: `help-${n}`, dataset: { keys: `${title} ${keys}`.toLowerCase() } },
       el('summary', { text: title }),
       el('div', { class: 'problem__body' },
@@ -92,7 +100,8 @@ export function initHelp() {
           ? el('pre', { class: 'code' }, el('code', { text: line.slice(2) }))
           : el('p', { text: line }))));
     return d;
-  }));
+  });
+  list.replaceChildren(...GROUPS.flatMap(([name, ids]) => [el('h3', { class: 'faq__group', text: name }), ...ids.map((i) => entries[i])]));
   $('helpSearch').addEventListener('input', (e) => filter(e.target.value));
   $('codeTable').replaceChildren(...CODES.map(([c, h, w]) => el('tr', {}, el('td', {}, el('code', { text: c })), el('td', { text: h }), el('td', { text: w }))));
   $('probeBtn').addEventListener('click', probe);
@@ -101,11 +110,18 @@ export function initHelp() {
 function filter(raw) {
   const words = raw.toLowerCase().split(/[^a-z0-9_]+/).filter((w) => w.length > 1);
   let shown = 0;
-  for (const d of $('helpList').children) {
+  for (const d of $('helpList').querySelectorAll('details')) {
     const hit = !words.length || words.some((w) => d.dataset.keys.includes(w));
     d.hidden = !hit;
     if (hit) shown++;
     d.open = words.length > 0 && hit && shown <= 2;
+  }
+  // A group heading shows only while one of its entries does.
+  for (const h of $('helpList').querySelectorAll('.faq__group')) {
+    let n = h.nextElementSibling;
+    let any = false;
+    while (n && n.tagName === 'DETAILS') { if (!n.hidden) any = true; n = n.nextElementSibling; }
+    h.hidden = !any;
   }
   $('helpStatus').textContent = words.length ? (shown ? `${shown} match${shown === 1 ? '' : 'es'}.` : 'No match. Try the error code, or run ruche doctor.') : '';
 }

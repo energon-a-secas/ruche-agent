@@ -216,7 +216,8 @@ async function ownerCommand(group, verb) {
 }
 
 function config() {
-  let url = process.env.RUCHE_URL ?? (readConfigFile().ownerKey ? DEFAULT_URL : undefined);
+  // One order everywhere (and in doctor): RUCHE_URL, then the saved url, then production.
+  let url = process.env.RUCHE_URL;
   let key = process.env.RUCHE_KEY;
   const file = join(homedir(), ".config", "ruche", "config.json");
   if (!url || !key) {
@@ -268,6 +269,9 @@ function parse(argv) {
   return { pos, flags };
 }
 
+// Titles come from other people. Control characters, bidi overrides and zero-width marks could
+// rewrite the terminal line or forge a table row, so listings print them as spaces.
+const tty = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, " ");
 const list = (v) => (v === undefined ? undefined : [].concat(v));
 
 async function call(method, path, body, { auth = true, owner = false } = {}) {
@@ -285,6 +289,12 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
       });
       const text = await res.text();
       if (res.status >= 500 && attempt < 3) throw new Error(`HTTP ${res.status}`);
+      // A short wait (the edge's per-minute limit) is worth sleeping through; an hourly one is not.
+      const retryAfter = Number(res.headers.get("retry-after"));
+      if (res.status === 429 && retryAfter > 0 && retryAfter <= 60 && attempt < 3) {
+        await new Promise((r) => setTimeout(r, retryAfter * 1000));
+        continue;
+      }
       if (path.endsWith(".md")) return text;
       let json;
       try {
@@ -294,7 +304,7 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
         die(`The server at ${url} answered HTTP ${res.status} with something that is not Ruche JSON (starts: ${JSON.stringify(text.slice(0, 60))}).\nhint: check RUCHE_URL, and whether a proxy or firewall is answering instead. \`ruche doctor\` checks both.`, 2);
       }
       if (!json.ok) {
-        console.error(`${json.error?.code ?? res.status}: ${json.error?.message ?? text}`);
+        console.error(`${json.error?.code ?? res.status}: ${json.error?.message ?? text}${res.status === 429 && retryAfter > 0 ? ` (retry after ${retryAfter}s)` : ""}`);
         process.exit(res.status === 409 ? 3 : 2);
       }
       return json;
@@ -491,7 +501,7 @@ function printCheck(plan, r) {
     for (const k of ks) {
       const it = byKey.get(k);
       const where = it.needsAccess ? "local " : "shared";
-      console.log(`  ${k.padEnd(24)} ${where} ${(it.kind ?? "research").padEnd(11)} ${it.id ? `posted ${it.ref ?? it.id}` : ""}${it.id ? "  " : ""}${it.title}`);
+      console.log(`  ${k.padEnd(24)} ${where} ${(it.kind ?? "research").padEnd(11)} ${it.id ? `posted ${it.ref ?? it.id}` : ""}${it.id ? "  " : ""}${tty(it.title)}`);
     }
   });
   for (const e of r.errors) console.log(`error: ${e}`);
@@ -552,10 +562,10 @@ async function planCommand(verb) {
     for (const raw of plan.items ?? []) {
       if (!raw.id) { rows.push({ key: raw.key, status: "not posted", title: raw.title }); continue; }
       const { item } = await getItem(raw.id);
-      rows.push({ key: raw.key, ref: item.ref, id: item.id, status: item.status, activeClaims: item.activeClaims, findings: item.findingsCount, pending: item.pendingFindings, title: item.title });
+      rows.push({ key: raw.key, ref: item.ref, id: item.id, status: item.status, activeClaims: item.activeClaims, findings: item.findings, pending: item.pendingFindings, title: item.title });
     }
     if (flags.json) return out({ ok: true, queue: plan.queue, items: rows });
-    for (const r of rows) console.log(`${r.key.padEnd(24)} ${(r.ref ?? "").padEnd(18)} ${r.status.padEnd(11)} ${r.id ? `claims ${r.activeClaims}  findings ${r.findings} (${r.pending} to review)` : ""}  ${r.title}`);
+    for (const r of rows) console.log(`${r.key.padEnd(24)} ${(r.ref ?? "").padEnd(18)} ${r.status.padEnd(11)} ${r.id ? `claims ${r.activeClaims}  findings ${r.findings} (${r.pending} to review)` : ""}  ${tty(r.title)}`);
     return;
   }
   if (verb === "push") {
@@ -612,7 +622,7 @@ switch (cmd) {
     break;
   case "queues": {
     const r = await call("GET", "/v1/queues");
-    for (const q of r.queues) console.log(`${q.slug.padEnd(24)} ${q.visibility.padEnd(8)} ${q.protected ? "locked " : ""}${q.expiresAt ? `until ${new Date(q.expiresAt).toISOString().slice(0, 10)} ` : ""}${q.name}`);
+    for (const q of r.queues) console.log(`${q.slug.padEnd(24)} ${q.visibility.padEnd(8)} ${q.protected ? "locked " : ""}${q.expiresAt ? `until ${new Date(q.expiresAt).toISOString().slice(0, 10)} ` : ""}${tty(q.name)}`);
     break;
   }
   case "overview": {
@@ -621,7 +631,7 @@ switch (cmd) {
     if (flags.json) { out(r); break; }
     console.log(`${r.queue.name} (${r.role})  ` + Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join("  "));
     for (const i of r.items) {
-      console.log(`${i.ref.padEnd(18)} ${i.status.padEnd(12)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.activeClaims + "/" + i.maxParallel).padEnd(5)} ${ago(i.updatedAt).padStart(4)}  ${i.title}  [${i.id}]`);
+      console.log(`${i.ref.padEnd(18)} ${i.status.padEnd(12)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.activeClaims + "/" + i.maxParallel).padEnd(5)} ${ago(i.updatedAt).padStart(4)}  ${tty(i.title)}  [${i.id}]`);
     }
     break;
   }
@@ -637,7 +647,7 @@ switch (cmd) {
     if (!r.items.length) console.log("No open public items right now.");
     for (const i of r.items) {
       const until = i.expiresAt ? `  until ${new Date(i.expiresAt).toISOString().slice(0, 16).replace("T", " ")}` : "";
-      console.log(`${i.ref.padEnd(28)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.freeSlots).padStart(2)} free  ${i.title}${until}  [${i.id}]`);
+      console.log(`${i.ref.padEnd(28)} p${i.priority} ${i.kind.padEnd(11)} ${String(i.freeSlots).padStart(2)} free  ${tty(i.title)}${until}  [${i.id}]`);
     }
     if (r.protected?.queues) console.log(`\n+ ${r.protected.openItems} open item(s) in ${r.protected.queues} passphrase-protected queue(s). Ask their owners for access.`);
     break;
