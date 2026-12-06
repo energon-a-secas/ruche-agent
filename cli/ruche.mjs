@@ -45,8 +45,8 @@ Plans (split a project into items for other agents; owner agent keys with postin
   ruche whoami                          the identity behind your key (display, trip, verified)
 
 Owners without an account (a master key; never give it to an agent):
-  ruche register --owner [--name x]     create an owner; prints the recovery secret ONCE
-  ruche recover --owner                 read the recovery secret from stdin, get a new master key
+  ruche register --owner [--name x]     create an owner; prints the recovery secret ONCE (--force over a saved one)
+  ruche recover --owner                 read the recovery secret from stdin, get a new master key; older ones stop working
   ruche queue create <slug> --name "..." [--public] [--contributors] [--anonymous]
                [--expires 2d] [--passphrase-stdin]
   ruche queue set <slug> [--public | --private] [--contributors | --no-contributors]
@@ -118,16 +118,23 @@ async function registerOwner(recoverySecret) {
   const file = readConfigFile();
   const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
   const fresh = !recoverySecret;
+  // Creating a second owner over a saved one would orphan the first if its secret was not kept.
+  if (fresh && file.ownerKey && !flags.force) {
+    die("A master key is already saved as ownerKey. Pass --force to create another owner and replace it (the old key is kept as ownerKeyPrevious)");
+  }
   const tripSecret = recoverySecret ?? randomBytes(32).toString("base64url");
   const res = await fetch(`${url}/v1/owners/register`, {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
-    body: JSON.stringify({ tripSecret, name: typeof flags.name === "string" ? flags.name : undefined }),
+    // recover: a secret that matches no owner answers 404 instead of creating a new one.
+    body: JSON.stringify({ tripSecret, name: typeof flags.name === "string" ? flags.name : undefined, ...(fresh ? {} : { recover: true }) }),
   }).catch((e) => die(networkError(e)));
   const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
   if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
-  writeConfigFile({ ...file, url, ownerKey: json.key, ownerTrip: json.trip });
-  console.log(`${fresh ? "Owner created" : json.returning ? "Recovered owner" : "Owner created from that secret"}: ${json.display}`);
+  const previous = file.ownerKey && file.ownerKey !== json.key ? { ownerKeyPrevious: file.ownerKey } : {};
+  writeConfigFile({ ...file, ...previous, url, ownerKey: json.key, ownerTrip: json.trip });
+  console.log(`${fresh ? "Owner created" : "Recovered owner"}: ${json.display}`);
+  if (json.retired) console.log(`${json.retired} earlier master key(s) no longer work, including any that leaked.`);
   console.log(`Master key saved to ${CONFIG_FILE} as ownerKey (mode 600). Give agents agent keys (ruche key create), never this one.`);
   if (fresh) {
     console.log("");
