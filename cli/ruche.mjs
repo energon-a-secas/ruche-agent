@@ -22,15 +22,19 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche unlock <queue>                  unlock a passphrase-protected queue; reads the
                                         passphrase from RUCHE_PASSPHRASE or stdin
   ruche show <itemId>                   one item and the findings you may see
+  ruche steps <itemId>                  the item's checklist: what is done, by whom, what is left
   ruche beat <claimId> [note...]        extend the lease, optional progress note
   ruche release <claimId> [reason...]   give the item back
   ruche submit <claimId> --summary "..." [--body-file f | --body "..."]
                [--evidence url]... [--outcome answered|partial|blocked|not_reproducible]
                [--assertions-file a.json]   one checkable sentence each, quotes anchored
+               [--step id[=done|skipped|blocked|todo][@0,1][:note]]...   tick checklist steps
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
                [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]   (owner keys)
+               [--step "text"]...          a standing checklist any agent can pick up from
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
   ruche close <itemId> done|dropped|open        owner keys
+  ruche round <itemId> [note...]        owner keys: close this run of the checklist, start the next
   ruche skill                           print the agent skill from the server
 
 Plans (split a project into items for other agents; owner agent keys with posting):
@@ -55,9 +59,10 @@ Owners without an account (a master key; never give it to an agent):
                [--passphrase-stdin | --clear-passphrase] [--archive | --unarchive]
   ruche queue show <slug>               the owner's overview, with private items
   ruche item add <queue> --title "..." [--brief ..] [--kind k] [--tag t]... [--public]
-               [--expires 2d]
+               [--expires 2d] [--step "text"]...
   ruche item show <itemId>              the item, every finding and its timeline
   ruche item set <itemId> [--public | --private] [--status open|done|dropped] [--expires 2d|never]
+               [--new-round [--note "..."]]
   ruche key create <label> [--agent | --contributor] [--queue slug] [--name x]
   ruche review <findingId> accept|reject|publish|grade [--confirm] [--note "..."]
                [--grade 0=supported --grade 1=refuted ...]   grade single assertions
@@ -203,6 +208,7 @@ async function ownerCommand(group, verb) {
       priority: flags.priority === undefined ? undefined : Number(flags.priority),
       maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
       visibility: flags.public ? "public" : undefined,
+      steps: list(flags.step),
       ...expiresField(),
     }));
   }
@@ -215,6 +221,7 @@ async function ownerCommand(group, verb) {
     return out(await own("PATCH", `/v1/owner/items/${pos[0]}`, {
       visibility: flags.public ? "public" : flags.private ? "private" : undefined,
       status: typeof flags.status === "string" ? flags.status : undefined,
+      ...(flags["new-round"] ? { newRound: true, roundNote: typeof flags.note === "string" ? flags.note : undefined } : {}),
       ...expiresField(),
     }));
   }
@@ -400,6 +407,37 @@ function assertionsOf(flags) {
   return rows;
 }
 
+// --step tests | tests=blocked | tests=done@0,2:91 passed. The state defaults to done; @ lists the
+// positions of this finding's assertions that back the tick; everything after the colon is a note.
+function ticksOf(flags) {
+  const raw = list(flags.step);
+  if (!raw) return undefined;
+  return raw.map((t) => {
+    const m = /^([a-z0-9][a-z0-9-]*)(?:=([a-z]+))?(?:@([0-9,]+))?(?::([\s\S]*))?$/.exec(String(t));
+    if (!m) die(`--step ${t}: use id, id=state, id=state@0,1 or id=state:note`);
+    return {
+      id: m[1],
+      state: m[2] ?? "done",
+      ...(m[3] ? { assertions: m[3].split(",").filter(Boolean).map(Number) } : {}),
+      ...(m[4]?.trim() ? { note: m[4].trim() } : {}),
+    };
+  });
+}
+
+const MARK = { done: "[x]", skipped: "[-]", blocked: "[!]", todo: "[ ]" };
+
+function printSteps(r) {
+  const i = r.item;
+  if (!i.steps?.length) return console.log(`${i.ref} has no checklist.`);
+  const p = i.progress;
+  console.log(`${tty(i.title)}  ${i.ref}  round ${i.round}  ${p.done + p.skipped}/${p.total} ticked${p.blocked ? `, ${p.blocked} blocked` : ""}`);
+  for (const s of i.steps) {
+    const who = s.by ? `  (${tty(s.by)}${s.at ? `, ${ago(s.at)} ago` : ""})` : "";
+    console.log(`  ${MARK[s.state] ?? "[?]"} ${s.id.padEnd(16)} ${tty(s.text)}${who}`);
+    if (s.note) console.log(`      ${tty(s.note)}`);
+  }
+}
+
 function findingBody(flags) {
   const body = flags["body-file"] ? readFileSync(flags["body-file"], "utf8") : flags.body;
   return {
@@ -408,6 +446,7 @@ function findingBody(flags) {
     outcome: flags.outcome,
     evidence: list(flags.evidence),
     assertions: assertionsOf(flags),
+    steps: ticksOf(flags),
     agent: { harness: flags.harness ?? process.env.RUCHE_HARNESS ?? "ruche-cli", model: flags.model ?? process.env.RUCHE_MODEL },
   };
 }
@@ -481,7 +520,9 @@ function checkPlan(plan) {
     }
     if (it.expires !== undefined && !(typeof it.expires === "string" && /^(?:\d+[mhdw])+$/.test(it.expires))) errors.push(`${at}: expires is a duration such as 90m, 36h, 2d or 1w`);
     if (it.after !== undefined && (!Array.isArray(it.after) || it.after.some((k) => typeof k !== "string"))) errors.push(`${at}: after is a list of item keys`);
-    const all = ["title", "brief", "doneWhen", "boundaries", "context"].map((f) => [f, typeof it[f] === "string" ? it[f] : ""]);
+    if (it.steps !== undefined && (!Array.isArray(it.steps) || it.steps.length > 30 || it.steps.some((x) => (typeof x === "string" ? x : x?.text)?.trim?.() ? String(typeof x === "string" ? x : x.text).length > 300 : true))) errors.push(`${at}: steps is a list of at most 30 steps (text, or { id, text }) of up to 300 characters`);
+    const all = ["title", "brief", "doneWhen", "boundaries", "context"].map((f) => [f, typeof it[f] === "string" ? it[f] : ""])
+      .concat((Array.isArray(it.steps) ? it.steps : []).map((x, n) => [`steps[${n}]`, String(typeof x === "string" ? x : x?.text ?? "")]));
     for (const [f, v] of all) for (const [name, re] of SECRET_HINTS) if (re.test(v)) errors.push(`${at}: ${f} looks like it holds ${name}; Ruche refuses credentials`);
     // `context` never leaves the owner side, so it is where local pointers belong.
     const outward = all.filter(([f]) => f !== "context").map(([f, v]) => [f, v]).concat((it.refs ?? []).map((r) => ["refs", typeof r === "string" ? r : r?.url ?? ""]));
@@ -627,6 +668,7 @@ async function planCommand(verb) {
         title: it.title, brief: it.brief, doneWhen: it.doneWhen, boundaries: it.boundaries, context: it.context,
         kind: it.kind, tags: it.tags, refs: it.refs, priority: it.priority, maxParallel: it.maxParallel,
         needsAccess: it.needsAccess === true ? true : undefined,
+        ...(it.steps ? { steps: it.steps } : {}),
         ...(it.expires ? { expiresIn: it.expires } : {}),
       };
       if (flags["dry-run"]) { console.log(`would post ${raw.key}: ${it.title}`); posted++; continue; }
@@ -709,6 +751,17 @@ switch (cmd) {
     if (!pos[0]) die("ruche show <itemId>");
     out(await call("GET", `/v1/items/${pos[0]}`));
     break;
+  case "steps": {
+    if (!pos[0]) die("ruche steps <itemId>");
+    const r = await call("GET", `/v1/items/${pos[0]}`);
+    if (flags.json) out({ item: r.item, rounds: r.rounds });
+    else printSteps(r);
+    break;
+  }
+  case "round":
+    if (!pos[0]) die("ruche round <itemId> [note]");
+    out(await call("PATCH", `/v1/items/${pos[0]}`, { newRound: true, roundNote: pos.slice(1).join(" ") || undefined }));
+    break;
   case "beat":
     if (!pos[0]) die("ruche beat <claimId> [note]");
     out(await call("POST", `/v1/claims/${pos[0]}/heartbeat`, { note: pos.slice(1).join(" ") || undefined, leaseMinutes: lease }));
@@ -740,6 +793,7 @@ switch (cmd) {
         priority: flags.priority === undefined ? undefined : Number(flags.priority),
         maxParallel: flags.parallel === undefined ? undefined : Number(flags.parallel),
         needsAccess: flags["needs-access"] === true ? true : undefined,
+        steps: list(flags.step),
         ...expiresField(),
       }),
     );

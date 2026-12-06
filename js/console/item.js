@@ -6,6 +6,7 @@ import { fieldList, linkList } from '../board.js';
 import { openDialog, bindDialog } from '../dialogs.js';
 import { itemFields, readItemForm, run, statusLine } from './ui.js';
 import { findingsSection, recordForm } from './findings.js';
+import { stepList } from '../steps.js';
 import { state } from './state.js';
 import { refreshOverview } from './overview.js';
 
@@ -65,6 +66,7 @@ function renderItem() {
         ['Slots', `${i.activeClaims} of ${i.maxParallel} taken`],
       ]),
       editDisclosure(i)),
+    checklistSection(i, d.rounds || []),
     claimsSection(d.claims || []),
     findingsSection(d.findings, { onChange: afterChange }),
     el('section', { class: 'panel__section', 'aria-labelledby': 'recordTitle' },
@@ -107,6 +109,30 @@ function editDisclosure(i) {
     if (saved) await afterChange();
   });
   return details;
+}
+
+// The standing checklist, the button that closes this run and starts the next, and the runs kept.
+function checklistSection(i, rounds) {
+  if (!i.steps?.length) return null;
+  const status = statusLine();
+  const close = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: `Close round ${i.round} and start the next` });
+  close.addEventListener('click', async () => {
+    const note = window.prompt(`Closing round ${i.round}. Every step goes back to "to do" and this run is kept below. A note for the record (optional):`, '');
+    if (note === null) return;
+    const done = await run(close, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { newRound: true, roundNote: note || undefined } }), { done: `Round ${i.round} closed` });
+    if (done) await afterChange();
+  });
+  return el('section', { class: 'panel__section', 'aria-labelledby': 'stepsTitle' },
+    el('h3', { id: 'stepsTitle', text: 'Checklist' }),
+    stepList(i, { title: `Round ${i.round}` }),
+    el('div', { class: 'toolbar' }, close),
+    status,
+    rounds.length
+      ? el('details', {}, el('summary', { text: `Earlier rounds (${rounds.length})` }),
+        rounds.map((r) => el('div', { class: 'round' },
+          el('p', { class: 'small' }, `Round ${r.round}: ${r.progress.done + r.progress.skipped} of ${r.progress.total} ticked, closed `, timeEl(r.closedAt), ` by ${r.closedBy}`, r.note ? `. ${r.note}` : ''),
+          stepList({ steps: r.steps, progress: r.progress, round: r.round }, { title: `Round ${r.round}` }))))
+      : null);
 }
 
 function claimsSection(claims) {

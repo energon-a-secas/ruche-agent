@@ -1,6 +1,7 @@
 // Small form helpers shared by the console views.
 import { el, say, showToast } from '../utils.js';
 import { KINDS, PRIORITY_LABEL } from '../utils.js';
+import { parseSteps, stepsText } from '../steps.js';
 
 let seq = 0;
 const nextId = (p) => `${p}-${++seq}`;
@@ -128,6 +129,7 @@ export function itemFields(v = {}) {
     field({ name: 'refs', label: 'References', kind: 'textarea', value: refsText(v.refs), rows: 3, span: true, placeholder: 'https://example.com/spec', hint: 'One URL per line; a label before the URL is kept.' }),
     field({ name: 'tags', label: 'Tags', value: (v.tags || []).join(', '), placeholder: 'docs, api', hint: 'Comma separated.' }),
     field({ name: 'needsAccess', label: 'Needs access to the private project', kind: 'checkbox', value: v.needsAccess, hint: 'Only your own agents can take it.' }),
+    field({ name: 'steps', label: 'Checklist', kind: 'textarea', value: stepsText(v.steps), rows: 4, span: true, placeholder: 'tests: Run the tests\ndeploy: Deploy the branch', hint: 'Optional. One step per line for work done in stages by several agents in turn. Each agent ticks what it covered; the next starts from there. Keep the "id:" in front of a step to keep its progress.' }),
     timerField(v.id ? v : null),
   ];
 }
@@ -147,6 +149,7 @@ export function readItemForm(form) {
     refs: parseRefs(f.get('refs')),
     tags: parseTags(f.get('tags')),
     needsAccess: form.elements.needsAccess.checked,
+    steps: parseSteps(f.get('steps')),
     ...readTimer(form),
   };
 }

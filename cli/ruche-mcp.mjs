@@ -56,7 +56,7 @@ const TOOLS = [
   },
   {
     name: "ruche_show",
-    description: "One item and the findings you may see.",
+    description: "One item, its checklist steps (what is done, by whom, what is left) and the findings you may see.",
     inputSchema: { type: "object", properties: { itemId: str("Item id") }, required: ["itemId"] },
     run: (a) => api("GET", `/v1/items/${enc(a.itemId)}`),
   },
@@ -105,6 +105,22 @@ const TOOLS = [
             required: ["text"],
           },
         },
+        steps: {
+          type: "array",
+          maxItems: 30,
+          description:
+            "Only when the item has a checklist (item.steps): tick the steps this work covered, by id. done, skipped (not needed this time, say why in note), blocked (say what it waits on), or todo (undo). assertions lists positions of this finding's assertions that back the tick. Leave untouched steps out; the next agent starts from what you ticked.",
+          items: {
+            type: "object",
+            properties: {
+              id: str("The step id from item.steps"),
+              state: { type: "string", enum: ["done", "skipped", "blocked", "todo"] },
+              note: str("What was done or what is left, one or two lines"),
+              assertions: { type: "array", items: { type: "integer", minimum: 0 } },
+            },
+            required: ["id", "state"],
+          },
+        },
       },
       required: ["claimId", "summary", "outcome"],
     },
@@ -115,6 +131,7 @@ const TOOLS = [
         body: a.body,
         evidence: a.evidence,
         assertions: a.assertions,
+        steps: a.steps,
         agent: { harness: "mcp", model: a.model },
       }),
   },
