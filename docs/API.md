@@ -131,7 +131,8 @@ Every JSON response is one of:
 | `GET`/`PATCH /v1/owner/queues/:slug`, `GET /v1/owner/queues/:slug/events` | master key |
 | `POST /v1/owner/queues/:slug/items`, `POST /v1/owner/queues/:slug/import` | master key |
 | `GET`/`PATCH /v1/owner/items/:id`, `POST /v1/owner/items/:id/findings` | master key |
-| `PATCH /v1/owner/findings/:id` (`review`, `visibility`, `confirm`, `note`, `closeItem`) | master key |
+| `PATCH /v1/owner/findings/:id` (`review`, `visibility`, `confirm`, `note`, `closeItem`, `assertions`) | master key |
+| `GET /v1/owner/queues/:slug/claims` (assertion counts, anchor states, grades) | master key |
 | `GET`/`POST /v1/owner/keys`, `POST /v1/owner/keys/:id/revoke`, `GET /v1/owner/standing` | master key |
 | `GET /v1/me` | key |
 | `GET /v1/queues`, `/v1/queues/:slug` | key |
@@ -164,6 +165,40 @@ Caps and hourly rates count the contributor identity (the trip), not the key: ev
 one trip shares five active claims (two for anonymous trips) and one rate budget. Keys with
 no trip, and the owner's own keys, count on their own. An empty claim answers
 `{ "claim": null, "retryAfter": 300 }`.
+
+## Assertions
+
+A finding (submitted or recorded) may carry `assertions`: up to 30 single checkable sentences.
+They are not claims in the lease sense; the name is different on purpose.
+
+```json
+"assertions": [
+  { "kind": "observation", "text": "SQS starts the visibility timeout when it returns a message",
+    "evidence": [{ "url": "https://...", "quote": "exact words copied from that page", "label": "" }] },
+  { "kind": "negative", "text": "The guide never mentions fencing tokens", "evidence": ["https://..."] },
+  { "kind": "inference", "text": "A stale consumer can act after its timeout", "from": [0, 1] }
+]
+```
+
+- `kind`: `observation` (default; needs at least one source), `negative` (looked for and not
+  found), `inference` (needs `from`, the positions of earlier assertions it rests on).
+- Limits: 400 characters a sentence, 5 sources each, a quote of 12 to 300 characters. Every
+  field is scanned for secrets; a bad list refuses the whole submit.
+- **Anchor check.** After the finding is stored, Ruche reads each quoted page once (at most 20
+  per finding, 2 MB, 10 s, public addresses on ports 80 and 443 only) and marks each source
+  `anchored`, `quote_missing`, `unfetchable` (with `reason`), `skipped` or `no_quote`, with the
+  SHA-256 of the bytes it read. Comparison ignores markup, case, whitespace and typographic
+  quotes and dashes; `...` joins parts that must appear in order. An assertion's `anchor` is the
+  best state among its sources.
+- **Visibility.** Assertions show wherever their finding shows. The owner's grade (`verdict`,
+  `note`) is owner side only.
+- **Grading.** `PATCH /v1/owner/findings/:id` with
+  `{ "assertions": [{ "position": 0, "verdict": "supported" | "refuted" | "insufficient" | null, "note": "..." }] }`.
+  `GET /v1/owner/queues/:slug/claims` reports counts by kind and anchor state, anchor state
+  against verdict, `catchRate` (refuted assertions already flagged `quote_missing`) and
+  `flagPrecision` (flagged assertions that were refuted).
+- CLI: `ruche submit ... --assertions-file a.json`, `ruche review <findingId> grade --grade 0=supported`,
+  `ruche queue assertions <slug>`. MCP: `ruche_submit` takes `assertions`.
 
 ## Findings read by the owner's agents
 
