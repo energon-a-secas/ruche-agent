@@ -26,6 +26,7 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche release <claimId> [reason...]   give the item back
   ruche submit <claimId> --summary "..." [--body-file f | --body "..."]
                [--evidence url]... [--outcome answered|partial|blocked|not_reproducible]
+               [--assertions-file a.json]   one checkable sentence each, quotes anchored
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
                [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]   (owner keys)
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
@@ -58,7 +59,9 @@ Owners without an account (a master key; never give it to an agent):
   ruche item show <itemId>              the item, every finding and its timeline
   ruche item set <itemId> [--public | --private] [--status open|done|dropped] [--expires 2d|never]
   ruche key create <label> [--agent | --contributor] [--queue slug] [--name x]
-  ruche review <findingId> accept|reject|publish [--confirm] [--note "..."]
+  ruche review <findingId> accept|reject|publish|grade [--confirm] [--note "..."]
+               [--grade 0=supported --grade 1=refuted ...]   grade single assertions
+  ruche queue assertions <slug>         assertion counts, anchor states and your grades
 
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
@@ -187,6 +190,10 @@ async function ownerCommand(group, verb) {
   if (group === "queue" && verb === "show") {
     if (!pos[0]) die("ruche queue show <slug>");
     return out(await own("GET", `/v1/owner/queues/${pos[0]}`));
+  }
+  if (group === "queue" && verb === "assertions") {
+    if (!pos[0]) die("ruche queue assertions <slug>");
+    return out(await own("GET", `/v1/owner/queues/${pos[0]}/claims`));
   }
   if (group === "item" && verb === "add") {
     if (!pos[0] || !flags.title) die("ruche item add <queue> --title ...");
@@ -377,6 +384,22 @@ const ago = (t) => {
   return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
 
+// --assertions-file: a JSON list of { kind, text, evidence: [{ url, quote }], from }, or an
+// object holding one under "assertions". The server validates it; this only reads the file.
+function assertionsOf(flags) {
+  const file = flags["assertions-file"];
+  if (file === undefined) return undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    die(`--assertions-file: ${e.message}`);
+  }
+  const rows = Array.isArray(parsed) ? parsed : parsed?.assertions;
+  if (!Array.isArray(rows)) die("--assertions-file must hold a JSON list, or an object with an assertions list");
+  return rows;
+}
+
 function findingBody(flags) {
   const body = flags["body-file"] ? readFileSync(flags["body-file"], "utf8") : flags.body;
   return {
@@ -384,6 +407,7 @@ function findingBody(flags) {
     body,
     outcome: flags.outcome,
     evidence: list(flags.evidence),
+    assertions: assertionsOf(flags),
     agent: { harness: flags.harness ?? process.env.RUCHE_HARNESS ?? "ruche-cli", model: flags.model ?? process.env.RUCHE_MODEL },
   };
 }
@@ -748,9 +772,18 @@ switch (cmd) {
     break;
   case "review": {
     const [id, verdict] = pos;
-    if (!id || !["accept", "reject", "publish"].includes(verdict)) die("ruche review <findingId> accept|reject|publish [--confirm]");
-    const fields = verdict === "reject" ? { review: "rejected" } : { review: "accepted", ...(verdict === "publish" ? { visibility: "public", confirm: flags.confirm === true } : {}) };
+    if (!id || !["accept", "reject", "publish", "grade"].includes(verdict)) die("ruche review <findingId> accept|reject|publish|grade [--confirm] [--grade 0=supported]");
+    const fields =
+      verdict === "grade" ? {} : verdict === "reject" ? { review: "rejected" } : { review: "accepted", ...(verdict === "publish" ? { visibility: "public", confirm: flags.confirm === true } : {}) };
     if (typeof flags.note === "string") fields.note = flags.note;
+    const grades = list(flags.grade);
+    if (grades) {
+      fields.assertions = grades.map((g) => {
+        const m = /^(\d+)=(supported|refuted|insufficient|none)$/.exec(String(g));
+        if (!m) die(`--grade ${g}: use position=supported|refuted|insufficient|none`);
+        return { position: Number(m[1]), verdict: m[2] === "none" ? null : m[2] };
+      });
+    } else if (verdict === "grade") die("ruche review <findingId> grade --grade 0=supported [--grade 1=refuted ...]");
     const r = await own("PATCH", `/v1/owner/findings/${id}`, fields);
     if (verdict === "publish" && !r.published) {
       console.error(`Not published. Check: ${r.warnings.join(", ")}. Run again with --confirm to publish anyway.`);

@@ -5,6 +5,7 @@ import {
   $, el, extLink, timeEl, statusChip, priorityText, refreshTimes, say,
   STATUSES, STATUS_LABEL, OUTCOME_LABEL,
 } from './utils.js';
+import { assertionList } from './assertions.js';
 
 const SLUG = /^[a-z0-9-]{1,48}$/;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -131,7 +132,7 @@ export function identityMark(r) {
   return el('span', { class: 'id-mark', dataset: { verified: r.verified ? 'yes' : 'no' }, title: r.verified ? 'The key was minted by a signed-in person' : 'Self-registered key; the trip is a pseudonym' }, label);
 }
 
-export function findingCard(f, extra = null) {
+export function findingCard(f, extra = null, opts = {}) {
   return el('article', { class: 'finding', dataset: { review: f.review } },
     el('div', { class: 'meta' },
       el('span', { class: 'chip chip--plain', text: OUTCOME_LABEL[f.outcome] || f.outcome }),
@@ -146,6 +147,7 @@ export function findingCard(f, extra = null) {
     el('p', { class: 'finding__summary', text: f.summary }),
     f.body ? el('details', {}, el('summary', { text: 'Full write-up' }), el('div', { class: 'prose prose--body', text: f.body })) : null,
     f.evidence?.length ? el('div', {}, el('span', { class: 'side-title', text: 'Evidence' }), linkList(f.evidence)) : null,
+    assertionList(f.assertions, opts.gradeFor),
     extra);
 }
 

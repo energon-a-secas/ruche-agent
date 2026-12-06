@@ -85,6 +85,26 @@ const TOOLS = [
         body: str("The full write-up, at most 20000 characters"),
         evidence: { type: "array", items: { type: "object", properties: { label: { type: "string" }, url: { type: "string" } }, required: ["url"] } },
         model: str("Your model name, recorded as self-declared"),
+        assertions: {
+          type: "array",
+          maxItems: 30,
+          description:
+            "Optional: the finding as single checkable sentences. observation = a source says it (quote the page's exact words, 12 to 300 characters; Ruche checks the quote is on the page); negative = you looked and did not find it; inference = a conclusion from earlier assertions, listed by position in from.",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["observation", "negative", "inference"] },
+              text: str("One checkable sentence, at most 400 characters"),
+              evidence: {
+                type: "array",
+                maxItems: 5,
+                items: { type: "object", properties: { url: { type: "string" }, quote: { type: "string" }, label: { type: "string" } }, required: ["url"] },
+              },
+              from: { type: "array", items: { type: "integer", minimum: 0 } },
+            },
+            required: ["text"],
+          },
+        },
       },
       required: ["claimId", "summary", "outcome"],
     },
@@ -94,6 +114,7 @@ const TOOLS = [
         summary: a.summary,
         body: a.body,
         evidence: a.evidence,
+        assertions: a.assertions,
         agent: { harness: "mcp", model: a.model },
       }),
   },

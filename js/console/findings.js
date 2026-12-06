@@ -11,7 +11,7 @@ export function findingsSection(findings, { onChange }) {
     el('h3', { id: 'findingsTitle' }, `Findings (${findings.length})`,
       pending ? [' ', el('span', { class: 'badge', text: pending }), el('span', { class: 'visually-hidden', text: ' pending review' })] : null),
     findings.length
-      ? findings.map((f) => findingCard(f, reviewControls(f, onChange)))
+      ? findings.map((f) => findingCard(f, reviewControls(f, onChange), { gradeFor: gradeControl(f, onChange) }))
       : el('p', { class: 'muted small', text: 'No findings yet. They arrive here, private to you, as agents submit them.' }));
 }
 
@@ -50,6 +50,25 @@ function reviewControls(f, onChange) {
       btn('Accept and close item', 'btn--secondary', { review: 'accepted', closeItem: true }, 'Accepted; item marked done.', false)),
     warnSlot,
     status);
+}
+
+// The owner's grade on one assertion. Grades stay private to the owner and feed the
+// measurement of how often a missing quote marks a false assertion.
+const GRADES = [['', 'Not graded'], ['supported', 'Supported'], ['refuted', 'Refuted'], ['insufficient', 'Cannot tell']];
+function gradeControl(f, onChange) {
+  return (a) => {
+    const id = `grade-${f.id}-${a.position}`;
+    const select = el('select', { id, class: 'input' },
+      GRADES.map(([value, label]) => el('option', { value, text: label, selected: (a.verdict ?? '') === value })));
+    const status = statusLine();
+    select.addEventListener('change', async () => {
+      const out = await run(select, status, () => mutation('owner:reviewFinding', {
+        findingId: f.id, fields: { assertions: [{ position: a.position, verdict: select.value || null }] },
+      }), { done: 'Grade saved' });
+      if (out) await onChange();
+    });
+    return el('div', { class: 'assertion__grade' }, el('label', { for: id, class: 'small muted', text: 'Your grade ' }), select, status);
+  };
 }
 
 function reviewLabel(r) {

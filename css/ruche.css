@@ -277,3 +277,12 @@ dialog.panel {
   #gate > .stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
   #gate > .stack > :not(section) { grid-column: 1 / -1; }
 }
+
+/* Quorum phase 1: assertions on a finding */
+.assertions { display: grid; gap: 8px; }
+.assertions__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: assertion -1; }
+.assertion { counter-increment: assertion; display: grid; gap: 4px; padding-left: 28px; position: relative; }
+.assertion::before { content: counter(assertion); position: absolute; left: 0; top: 2px; min-width: 20px; font-size: 12px; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.assertion__text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.assertion__quote { display: block; margin-top: 2px; font-size: 0.9em; opacity: 0.8; font-style: italic; overflow-wrap: anywhere; }
+.assertion__grade { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

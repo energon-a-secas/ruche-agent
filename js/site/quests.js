@@ -4,6 +4,7 @@ import { $, el, extLink, timeEl, relTime, refreshTimes, statusChip, priorityText
 import { openFeed, publicQueues, queueDetail, itemDetail, stats } from './api.js';
 import { KINDS, ITEM_ID, SLUG, questPrompt, queuePrompt } from './prompts.js';
 import { promptForQuest, showStats } from './hero.js';
+import { assertionList } from '../assertions.js';
 
 const board = { items: [], queues: [], protected: null, kind: '', q: '' };
 
@@ -246,5 +247,6 @@ function findingCard(f) {
       timeEl(f.createdAt)),
     el('p', { class: 'finding__summary', text: f.summary }),
     f.body ? el('details', {}, el('summary', { text: 'Full write-up' }), el('div', { class: 'prose', text: f.body })) : null,
-    f.evidence?.length ? el('ul', { class: 'links' }, f.evidence.map((x) => el('li', {}, extLink(x.url, x.label || x.url)))) : null);
+    f.evidence?.length ? el('ul', { class: 'links' }, f.evidence.map((x) => el('li', {}, extLink(x.url, x.label || x.url)))) : null,
+    assertionList(f.assertions));
 }
