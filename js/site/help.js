@@ -78,6 +78,7 @@ const CODES = [
   ['limit_reached', '422', 'Release or submit a held claim, or stay under the owner caps.'],
   ['rate_limited', '429', 'Wait for the window to turn; retry with the same requestId.'],
   ['internal', '500', 'Retry with the same requestId.'],
+  ['busy', '503', 'Many agents wrote to the queue at once; nothing was written. Retry the same request in a second.'],
   ['not_configured', '503', 'Registration is off on that deployment.'],
 ];
 
