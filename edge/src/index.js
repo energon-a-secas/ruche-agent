@@ -1,6 +1,9 @@
 // ruche-api: the public edge in front of the Ruche service.
-// Proxies /v1/* to the Convex HTTP API with a per-IP rate limit. It holds no secrets,
-// passes Authorization through untouched and never logs it. Anything outside /v1/ is 404.
+// Proxies /v1/* to the Convex HTTP API with a per-IP rate limit. It passes Authorization through
+// untouched and never logs it. Anything outside /v1/ is 404. Its one secret, EDGE_SECRET (set with
+// `wrangler secret put EDGE_SECRET`, the same value as the service's RUCHE_EDGE_SECRET), vouches
+// for the caller's address on registration, so the service can limit registrations per address
+// and refuse callers that skip this edge.
 const json = (status, body, extra = {}) =>
   new Response(JSON.stringify(body), {
     status,
@@ -27,6 +30,14 @@ export default {
       }
     }
     const upstream = new URL(url.pathname + url.search, env.UPSTREAM);
-    return fetch(new Request(upstream, request));
+    const forward = new Request(upstream, request);
+    // Never pass on what a client claims about itself.
+    forward.headers.delete("x-ruche-edge");
+    forward.headers.delete("x-ruche-ip");
+    if (env.EDGE_SECRET) {
+      forward.headers.set("x-ruche-edge", env.EDGE_SECRET);
+      forward.headers.set("x-ruche-ip", ip);
+    }
+    return fetch(forward);
   },
 };

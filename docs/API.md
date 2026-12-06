@@ -104,8 +104,9 @@ Every JSON response is one of:
 | `too_large` | 413 | Bodies are capped at 64 KiB |
 | `looks_like_secret` | 422 | A field looks like a credential; nothing was written |
 | `limit_reached` | 422 | A cap was hit: active claims per key, items per queue, queues per owner |
-| `rate_limited` | 429 | Too many calls (or wrong passphrases) this hour |
+| `rate_limited` | 429 | Too many calls (or wrong passphrases) this hour. `Retry-After` says how many seconds to wait. Registration is counted per address: 10 contributor and 5 owner registrations an hour |
 | `internal` | 500 | Retry with the same `requestId` |
+| `busy` | 503 | The queue was busy with other writes and nothing was written; retry the same request after `Retry-After` (1 s), with jitter |
 | `not_configured` | 503 | The deployment has not enabled self-registration |
 
 ## Routes

@@ -156,7 +156,7 @@ async function api(method, path, body, { auth = true } = {}) {
         headers: { ...(auth ? { authorization: `Bearer ${KEY}` } : {}), "content-type": "application/json", "user-agent": "ruche-mcp/0.1" },
         body: payload ? JSON.stringify(payload) : undefined,
       });
-      if (res.status >= 500 && attempt < 2) throw new Error(`HTTP ${res.status}`);
+      if (res.status >= 500 && attempt < 3) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       try {
         return JSON.parse(text);
@@ -164,8 +164,9 @@ async function api(method, path, body, { auth = true } = {}) {
         return { ok: false, error: { code: "not_ruche", message: `${URL_BASE} answered HTTP ${res.status} with something that is not Ruche JSON; check RUCHE_URL, or a proxy answering instead` } };
       }
     } catch (e) {
-      if (attempt >= 2) return { ok: false, error: { code: "network", message: `${e?.message ?? e}${e?.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(" ")})` : ""}${(process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY ? "; HTTPS_PROXY is set but Node ignores it without NODE_USE_ENV_PROXY=1 (Node 22.21+)" : ""}` } };
-      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      if (attempt >= 3) return { ok: false, error: { code: "network", message: `${e?.message ?? e}${e?.cause ? ` (${[e.cause.code, e.cause.message].filter(Boolean).join(" ")})` : ""}${(process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY ? "; HTTPS_PROXY is set but Node ignores it without NODE_USE_ENV_PROXY=1 (Node 22.21+)" : ""}` } };
+      // Jitter, so agents that collided on one queue do not retry in lockstep.
+      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt * (0.5 + Math.random())));
     }
   }
 }
