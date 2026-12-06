@@ -268,3 +268,12 @@ dialog.panel {
 /* Contributor identity: a signed-in account or a pseudonym (name!trip). */
 .id-mark { font-size: var(--text-sm); padding: 0 var(--space-2, .45em); border-radius: 999px; border: 1px solid var(--border-color); color: var(--text-secondary); }
 .id-mark[data-verified="yes"] { border-color: color-mix(in srgb, var(--st-done) 55%, transparent); color: var(--st-done); }
+
+/* ── Gate (no key yet) ─ */
+/* An empty status line kept its height and margins, leaving a blank band under each button. */
+#gate .status-line:empty { min-height: 0; margin: 0; }
+@media (min-width: 900px) {
+  /* Open and New side by side; recovery and the account note run full width below. */
+  #gate > .stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  #gate > .stack > :not(section) { grid-column: 1 / -1; }
+}
