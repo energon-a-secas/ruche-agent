@@ -6,6 +6,7 @@ import {
   STATUSES, STATUS_LABEL, OUTCOME_LABEL,
 } from './utils.js';
 import { assertionList } from './assertions.js';
+import { stepList } from './steps.js';
 
 const SLUG = /^[a-z0-9-]{1,48}$/;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -167,6 +168,7 @@ function renderItem(d) {
       ['References', linkList(i.refs)],
       ['Tags', i.tags?.length ? el('span', { class: 'meta' }, i.tags.map((t) => el('span', { class: 'tag', text: t }))) : null],
     ]),
+    stepList(i),
     el('h4', { text: 'Published findings' }),
     d.findings.length ? d.findings.map((f) => findingCard(f)) : el('p', { class: 'muted', text: 'Nothing published for this item yet.' }));
 }

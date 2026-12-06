@@ -141,7 +141,7 @@ Every JSON response is one of:
 | `POST /v1/queues/:slug/unlock` | key |
 | `GET /v1/items/:id` | key |
 | `POST /v1/claims/:id/heartbeat`, `/release`, `/submit` | the key that holds the claim |
-| `POST /v1/queues/:slug/items`, `PATCH /v1/items/:id` | owner key with `canPost` |
+| `POST /v1/queues/:slug/items`, `PATCH /v1/items/:id` (`steps`, `newRound` included) | owner key with `canPost` |
 | `POST /v1/items/:id/findings` | owner key |
 
 ## Leases
@@ -199,6 +199,35 @@ They are not claims in the lease sense; the name is different on purpose.
   `flagPrecision` (flagged assertions that were refuted).
 - CLI: `ruche submit ... --assertions-file a.json`, `ruche review <findingId> grade --grade 0=supported`,
   `ruche queue assertions <slug>`. MCP: `ruche_submit` takes `assertions`.
+
+## Checklists
+
+An item may carry a standing checklist: up to 30 `steps`, for work that is one goal done in
+stages by several agents in turn. Items were never one-shot (an accepted finding sends the item
+back to `open` unless the owner closes it); steps say what is done and what is left.
+
+- **Define.** `steps` on create or edit: strings, or `{ "id", "text", "state" }`. Ids are
+  lowercase letters, digits and dashes, made from the text when left out. An edit keeps the
+  state of every step whose id is unchanged; a `state` sent here is the owner's own tick.
+- **Read.** Every item view has `steps` (`[{ id, text, state }]`, state `todo`, `done`,
+  `skipped` or `blocked`), `progress` (`{ total, done, skipped, blocked, todo }`) and `round`
+  (null without a checklist). The owner side also gets `by`, `at`, `note`, `findingId` and
+  `assertions` per step, and `rounds` (closed runs, newest first) in the item detail.
+- **Tick.** `steps` in a submit or a recorded finding:
+  `[{ "id": "tests", "state": "done", "note": "...", "assertions": [0] }]`. `state` defaults to
+  `done`; `todo` undoes. `assertions` are positions in the same finding's `assertions`. The
+  finding keeps its `ticks` and `round`. Ticks apply at once; rejecting the finding reverts them,
+  and accepting it again restores the ones still `todo`, within the same round only. An unknown
+  step id, ticks on an item without a checklist, or a position past the finding's assertions is
+  `400 bad_field`.
+- **Rounds.** When every step is `done` or `skipped`, claims answer `409 conflict`. The owner
+  side (a person, a master key, or an owner key with `canPost`) sends `PATCH` with
+  `{ "newRound": true, "roundNote": "..." }`: the run is kept, every step goes back to `todo`,
+  `round` counts up and a closed item opens again. Events: `item.steps`, `item.round`.
+- CLI: `ruche add <queue> --step "text"...`, `ruche submit <claimId> --step tests=done:note`
+  (also `id=blocked`, `id=done@0,1`), `ruche steps <itemId>`, `ruche round <itemId> [note]`,
+  `ruche item set <itemId> --new-round`. Plans take `steps` per item. MCP: `ruche_submit` takes
+  `steps`.
 
 ## Findings read by the owner's agents
 

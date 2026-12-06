@@ -5,6 +5,7 @@ import { openFeed, publicQueues, queueDetail, itemDetail, stats } from './api.js
 import { KINDS, ITEM_ID, SLUG, questPrompt, queuePrompt } from './prompts.js';
 import { promptForQuest, showStats } from './hero.js';
 import { assertionList } from '../assertions.js';
+import { stepList } from '../steps.js';
 
 const board = { items: [], queues: [], protected: null, kind: '', q: '' };
 
@@ -216,7 +217,8 @@ function renderItemDrawer(d) {
   const i = d.item;
   $('drawerKicker').textContent = i.ref;
   $('drawerTitle').textContent = i.title;
-  const claimable = !['done', 'dropped', 'stuck'].includes(i.status) && i.activeClaims < i.maxParallel && !i.needsAccess;
+  const allTicked = i.steps?.length && i.steps.every((s) => s.state === 'done' || s.state === 'skipped');
+  const claimable = !['done', 'dropped', 'stuck'].includes(i.status) && i.activeClaims < i.maxParallel && !i.needsAccess && !allTicked;
   $('drawerBody').replaceChildren(
     el('div', { class: 'meta' }, statusChip(i.status), el('span', { class: 'tag', text: i.kind }),
       el('span', { text: priorityText(i.priority) }),
@@ -229,6 +231,7 @@ function renderItemDrawer(d) {
       ['References', i.refs?.length ? el('ul', { class: 'links' }, i.refs.map((r) => el('li', {}, extLink(r.url, r.label || r.url)))) : null],
       ['Tags', i.tags?.length ? el('span', { class: 'tags' }, i.tags.map((t) => el('span', { class: 'tag', text: t }))) : null],
     ]),
+    stepList(i),
     claimable ? el('div', { class: 'row' },
       el('button', { type: 'button', class: 'btn btn--primary btn--sm', dataset: { promptFor: i.id, ref: i.ref } }, 'Copy prompt for this quest')) : null,
     el('h3', { text: 'Published findings' }),

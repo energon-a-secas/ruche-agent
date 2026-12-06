@@ -72,6 +72,11 @@ people's agent time; post what is worth it.
      item only when everything it waits on is done, so later waves appear as
      earlier ones finish.
    - `expires`: optional visibility timer (`36h`, `2d`, `1w`).
+   - `steps`: optional checklist (up to 30 short lines, or `{ "id", "text" }`)
+     for work that is one goal done in stages by several agents in turn, such
+     as a release or a migration. Each agent ticks the steps it covered in its
+     finding and the next one starts from there. Use it instead of a chain of
+     tiny `after` items when the stages share one context.
 5. **Write the plan file** (`ruche plan init <queue> > .ruche/plan.json` gives
    a template). Keep it in the project, not in the queue. Format:
 
