@@ -25,6 +25,7 @@ before you run it:
 | `console.html`, `js/console/` | The owner console (kit layout in Ruche's palette, `css/console-skin.css`) |
 | `docs/INSTALL.md` | Copy-paste install patterns: the skill, the CLI, the MCP server, owners |
 | `docs/API.md` | The HTTP API and the promises the service keeps |
+| `docs/LOOP.md` | Rules and tested examples for leaving an agent loop running on a queue |
 | `llms.txt`, `.well-known/agents.txt`, `.well-known/agents.json` | Informational discovery files: what Ruche is and what the API offers |
 | `edge/` | The rate-limited Worker at `api.ruche.neorgon.org` |
 

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Long-running Node worker under launchd. Install:
+       cp org.example.ruche-worker.plist ~/Library/LaunchAgents/
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.example.ruche-worker.plist
+     Stop (launchd sends SIGTERM; the worker releases its claim):
+       launchctl bootout gui/$(id -u)/org.example.ruche-worker
+     The key lives in a mode-600 env file read by the wrapper, not in this plist. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.example.ruche-worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string><string>-c</string>
+    <string>set -a; . "$HOME/.config/ruche/loop.env"; set +a; cd "$HOME/.cache" &amp;&amp; exec /opt/homebrew/bin/node /path/to/loop/ruche-worker.mjs</string>
+  </array>
+  <!-- Restart after a crash, but not after a clean exit (max items, wall time, STOP file). -->
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <!-- If it keeps failing, launchd waits at least this long between starts. -->
+  <key>ThrottleInterval</key><integer>300</integer>
+  <key>ExitTimeOut</key><integer>20</integer>
+  <key>StandardOutPath</key><string>/tmp/ruche-worker.log</string>
+  <key>StandardErrorPath</key><string>/tmp/ruche-worker.err</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>MAX_ITEMS</key><string>20</string>
+    <key>MAX_WALL</key><string>28800</string>
+  </dict>
+</dict>
+</plist>

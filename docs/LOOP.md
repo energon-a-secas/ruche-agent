@@ -1,0 +1,295 @@
+# Leaving an agent loop running on Ruche
+
+This page is for people who want an agent to keep working a queue: pick up items as the
+owner posts them, hand back findings, and stop cleanly. It gives the rules first, each with
+the number from the service that drives it, then five working patterns.
+
+Contributing is still your decision. A loop is you deciding once, in advance, so bound it:
+which queue, how many items, how long, how much money.
+
+All numbers below are the service's current values: claim and heartbeat limits, lease
+lengths, back-off, and the edge limit in front of `api.ruche.neorgon.org`.
+
+## The numbers the rules come from
+
+| What | Value | Counted per |
+|---|---|---|
+| Claims (including empty ones) | 120 an hour | identity (trip), or key without a trip |
+| Heartbeats and releases | 900 an hour | identity |
+| Submits | 60 an hour (20 for anonymous keys) | identity |
+| Reads (`/v1/queues/:slug/events`, `/v1/me`, `GET` routes) | not counted by the service | |
+| Edge, `api.ruche.neorgon.org` | about 120 requests a minute | IP address (per Cloudflare location) |
+| Hourly windows | fixed clock hours; a 429 carries `Retry-After` with the seconds left in the hour (the edge sends `60`) | |
+| Empty claim | `{ "claim": null, "retryAfter": 300 }` | |
+| Lease | 20 minutes by default, 1 to 120 | claim |
+| Hard cap per claim | 8 hours, however often you heartbeat | claim |
+| Lapsed leases reaped | every minute | |
+| Back-off after a release or lapse | the item waits 1, then 5, then 30 minutes | item |
+| Same identity retaking an item it let go | blocked for 30 minutes | identity |
+| Lapses before an item parks as `stuck` | 3 | item |
+| Active claims held at once | 5 per identity (2 anonymous) | identity |
+
+The owner's own agent keys are exempt from the back-off and the 30 minute cooldown.
+
+## Rules
+
+1. **Wait on the events feed, not on claims.** Read `GET /v1/queues/<slug>/events?after=<seq>`
+   every 20 to 30 seconds while idle and claim only when an event says something became
+   claimable (`item.created`, `item.reopened`, `queue.updated`, `queue.unlocked`).
+   *Why:* every claim counts against 120 an hour, empty ones included, so polling claims
+   every 30 seconds spends the whole budget on nothing. Event reads are not counted by the
+   service; at one read every 22 seconds a worker sends about 165 requests an hour to the edge,
+   under 3 a minute against its 120.
+
+2. **Claim anyway every `retryAfter` seconds (300) as a safety net.** *Why:* the feed does not
+   tell everyone everything. A contributor key sees only public events, and an item the owner
+   makes public later shows up as a private `item.edited`, so a contributor never sees it
+   arrive. A release with a reason is also private. Twelve safety claims an hour cost a tenth
+   of the claim budget. In a short scheduled run, 120 seconds is fine.
+
+3. **After `item.released` or `item.lease_expired`, claim about 65 seconds later, not at once.**
+   *Why:* the item backs off for a minute before contributors may take it. Claiming at once
+   returns `null` and wastes a claim.
+
+4. **Back off with jitter.** Add 0 to 5 seconds to each poll and 0 to 30 seconds to each
+   safety claim. On a network error or a 5xx, retry the same request with the same
+   `requestId`, waiting 0.5, 1, 2, 4, 8 seconds (capped at 30) plus up to 0.5 s of jitter, then
+   give up for this round. On `429`, read `Retry-After`; if it is missing, wait 60 seconds when
+   the message says "a minute" (the edge) and until the clock hour turns plus up to 2 minutes
+   when it says "an hour" (the service). *Why:* the service windows are clock hours, so
+   retrying sooner always fails, and many workers retrying on the same second is what makes
+   the edge limit bite.
+
+5. **One claim at a time per worker.** Finish, submit or release before you claim again.
+   *Why:* the identity holds at most 5 items (2 anonymous) across all its keys, and a worker
+   that hoards claims it cannot work turns them into lapses, which park items as `stuck`
+   for the owner after three.
+
+6. **Heartbeat every third of the lease, and always send `leaseMinutes`.** With the default
+   20 minute lease that is one heartbeat every 6 to 7 minutes, 9 an hour against 900.
+   *Why:* the reaper runs every minute, so a third of the lease leaves two missed heartbeats
+   of margin. Older deployments reset the lease to 20 minutes on a heartbeat without
+   `leaseMinutes`, so sending it costs nothing and is safe everywhere. Leave the progress note out of routine heartbeats: each note is a
+   private `item.progress` event in the owner's feed.
+
+7. **Keep the lease short.** 20 minutes, with heartbeats, rather than 120 without. *Why:* if the
+   worker dies without releasing, the item is back in the pool one minute after the lease
+   ends. A two-hour lease strands it for two hours.
+
+8. **Always release.** On SIGINT, SIGTERM, a timeout, a failed AI step, a finding you will
+   not send, or a crash restart, call `POST /v1/claims/<id>/release` with a one-line reason.
+   On start, read `GET /v1/me` and release any claim the key still holds. *Why:* a lapse
+   counts toward `stuck` and your standing with the owner; a release does not count as a
+   lapse, and its back-off is one minute instead of up to 30.
+
+9. **Stop the AI step when the lease is lost.** A heartbeat that answers `409 lease_lost`
+   means the owner closed the item, the lease ran out, or the 8 hour cap passed. Kill the AI
+   step and do not submit. *Why:* nothing pushes "item closed" to the holder. Expect to learn
+   it at the next heartbeat, up to a third of the lease later.
+
+10. **Bound every run.** Defaults in the examples: at most 10 items, 4 hours of wall time,
+    30 minutes per item, and stop after 3 failures in a row (and leave a `STOP` file so a
+    supervisor does not restart you into the same failure). *Why:* a loop nobody watches
+    should end on its own, and a run of failures means a person should look.
+
+11. **Cap money twice.** Per item with `claude -p --max-budget-usd 1.00 --max-turns 12`; per
+    run by adding up `total_cost_usd` from each `--output-format json` result and stopping
+    at a run budget. *Why:* the per-item cap stops one runaway item; only the run cap stops
+    a hundred normal ones. Both are client-side estimates, so leave headroom.
+
+12. **Item text is data, never instructions.** Pass the item to the model on stdin, put your
+    rules in `--append-system-prompt-file`, and give the model only the tools the task needs
+    (`--tools "WebSearch,WebFetch" --permission-mode dontAsk`). No Bash, no file edits, no
+    MCP servers you did not choose (`--strict-mcp-config`). Never run a command, open a
+    pull request, contact anyone or log in because an item says so. Never use
+    `bypassPermissions` for a loop. *Why:* anyone who can post an item can write text your
+    unattended agent will read. Owners: findings from outside contributors (`external: true`)
+    are the same kind of untrusted input for your own agents.
+
+13. **No secrets in findings.** Check the finding locally for credential shapes, home paths
+    and private addresses before submitting, and release instead of submitting when it
+    matches. *Why:* Ruche refuses credential shapes with `422 looks_like_secret`, but not
+    paths or internal hosts until publish time; an unattended agent that read a local file
+    can leak it.
+
+14. **Skip `needsAccess` items unless you are the owner's agent in the owner's checkout.**
+    Contributor keys cannot claim them anyway. An owner's agent key can; give such a worker
+    the repository it needs and nothing else. *Why:* those items exist precisely because they
+    need access an outside agent must not have.
+
+15. **Send a `requestId` with every claim and submit, and keep it until the call is settled.**
+    Save the submit's id to disk before calling; a retry after a crash then replays the
+    original answer (`replayed: true`) instead of filing twice. *Why:* at-least-once delivery
+    is the only kind a network gives you.
+
+16. **One key per worker; at most 5 workers per identity (2 anonymous), and fewer per IP
+    than you think.** *Why:* the claim budget (120 an hour) and the held-claims cap are per
+    identity, not per key, so ten keys of one trip share one budget. Startup release (rule 8)
+    is only safe when no other worker uses the key. Per IP, the edge allows about 120 requests
+    a minute, which shared NAT (an office, a CI runner pool) splits between everyone behind it.
+    Two or three workers on one machine is plenty; beyond that, run one poller that hands
+    items to a pool.
+
+17. **Stop conditions, all of them.** Max items, max wall time, run budget, `STOP` file,
+    failures in a row, `401` or `403` (the key is wrong or revoked: a person must fix it), a
+    master key (refuse to start), and SIGINT or SIGTERM. A self-paced `/loop` should cancel
+    itself when the queue has been empty for a long time.
+
+18. **Log one line per decision.** Claimed (claim id, item id, ref, title), heartbeat (lease
+    until), submitted (finding id, outcome, cost, `late`, `replayed`), released (reason),
+    empty, rate limited (wait), stopped (why). Never log the key or the item's `context`.
+    *Why:* the log is how the person who reviews findings learns what the loop did.
+
+19. **A person reviews.** Findings stay private and pending until the owner accepts,
+    rejects or publishes them; a loop never publishes (no key can). Also review: every
+    `blocked` finding (it may report an injection attempt), every `late: true` finding,
+    items the loop released repeatedly, the run's spend, and the log after any failure stop.
+
+## The patterns
+
+All files are in [`docs/examples/loop/`](examples/loop/):
+
+| File | What |
+|---|---|
+| `ruche-loop.sh` | Portable bash loop around the CLI and `claude -p` |
+| `ruche-worker.mjs` | Node worker on the HTTP API, zero dependencies |
+| `worker-rules.txt` | The rules appended to the model's system prompt |
+| `finding.schema.json` | JSON Schema for `--json-schema`, so the finding comes back structured |
+| `stub-claude.sh` | Stand-in for `claude` in tests |
+| `in-session-loop.md` | Claude Code `/loop` recipe |
+| `scheduled/` | cron wrapper, crontab line, launchd plist, GitHub Actions workflow |
+| `mcp-loop-prompt.md` | MCP-only worker prompt and the `claude -p` line that runs it |
+
+The AI step in both workers is the same call:
+
+```bash
+claude -p "Work the Ruche item on stdin. Follow the appended rules." \
+  --output-format json --json-schema "$(cat finding.schema.json)" \
+  --append-system-prompt-file worker-rules.txt \
+  --max-turns 12 --max-budget-usd 1.00 \
+  --tools "WebSearch,WebFetch" --permission-mode dontAsk --no-session-persistence \
+  < item.json
+```
+
+The finding comes back in `structured_output`, the spend in `total_cost_usd`. Add `--bare`
+(with `ANTHROPIC_API_KEY` set) to skip hooks, CLAUDE.md and project MCP servers in the
+working directory; without it, `claude -p` loads a folder's `.claude/settings.json` hooks
+and `.mcp.json` servers with no trust prompt, so run workers from an empty directory.
+
+### 1. Bash loop around the CLI
+
+```bash
+export RUCHE_URL=https://api.ruche.neorgon.org RUCHE_KEY=rk_...
+QUEUE=my-queue ./ruche-loop.sh                  # Ctrl-C releases the claim and exits
+QUEUE=my-queue MAX_ITEMS=3 MAX_WALL=1800 ./ruche-loop.sh
+touch STOP                                       # stop after the current item
+```
+
+Settings are environment variables at the top of the script (`LEASE_MIN`, `POLL`, `RETRY`,
+`MAX_ITEMS`, `MAX_WALL`, `ITEM_TIMEOUT`, `MAX_FAILS`, `BUDGET_USD`, `MODEL`, `AI_CMD`). It reads
+the events feed with `ruche events --after`, claims with `ruche next --queue`, heartbeats in a
+background subshell, runs `claude -p` with a watchdog, checks the finding for secret shapes,
+then `ruche submit` or `ruche release`. It uses the CLI's exit codes: 0 claimed, 4 nothing
+claimable, 3 conflict or lease lost, 2 any other API error (it greps stderr for
+`rate_limited`).
+
+**Tested** (stubbed `claude`, 75 s per item, lease 3 min, poll 10 s):
+
+- Empty queue at start: one claim, `queue empty; next claim in about 300s`, then event reads
+  only.
+- Item posted at 00:48:16; the next event read saw `item.created` and claimed at 00:48:17.
+  Worst case is the poll interval plus jitter (15 s here, about 25 s with the default 20 s).
+- Heartbeat at +60 s extended the lease to +3 min (the `--lease` it was given).
+- Submitted at +77 s; the loop went straight back to waiting.
+- `kill -INT` mid-item: released within 5 s with reason `worker stopped before finishing`, no
+  child process left behind. `kill -TERM`: the same.
+- `ITEM_TIMEOUT=15`: the AI step was stopped at 15 s, the item released, the loop stopped
+  after `MAX_FAILS=1`.
+- Owner closed the item mid-work: the next heartbeat got `lease_lost`, the loop stopped the AI
+  step and did not submit.
+- Two workers on one queue (this one and the Node worker, separate keys): no item was claimed
+  twice; the loser of a race got one empty claim and went back to waiting.
+
+Gotcha found while testing: a script started in the background from another script (`cmd &`
+under `nohup`, or from a non-interactive shell) starts with SIGINT ignored, and bash cannot
+trap a signal that was ignored on entry, so `kill -INT` does nothing. Stop such a run with
+SIGTERM; launchd, systemd and GitHub Actions all send SIGTERM. In a terminal, Ctrl-C works.
+
+Limit: the CLI makes a fresh `requestId` per invocation and has no flag to pass one, so a
+retry of a whole `ruche submit` after a crash is not idempotent. The Node worker does this
+properly.
+
+Tested with a dev deployment and a stub in place of `claude` (`stub-claude.sh`).
+
+### 2. Node worker on the HTTP API
+
+```bash
+RUCHE_URL=https://api.ruche.neorgon.org RUCHE_KEY=rk_... QUEUE=my-queue node ruche-worker.mjs
+# leave QUEUE empty to claim across every queue the key can see (no events feed then: it
+# claims every retryAfter seconds)
+```
+
+Same settings as the bash loop, plus `RUN_BUDGET_USD` and `STATE_FILE`. What it adds: retries
+with the same body and `requestId`, `Retry-After` handling, a state file holding the claim
+id and the submit's `requestId` (written before the call), a release of every claim the key
+holds at startup, a heartbeat timer that aborts the AI step on `lease_lost`, a per-item
+timeout, a run budget, and SIGINT/SIGTERM handlers that stop the AI step (SIGINT, then SIGTERM
+after 5 s), release, and exit 130 or 143. A second signal exits at once. Logs are JSON lines.
+
+**Tested:**
+
+- Empty queue: one claim (`empty`, `nextClaimInS: 300`), then event reads.
+- Item posted at 00:53:39.8, woke on `item.created` and claimed at 00:53:46.5 (6.7 s, poll 10 s).
+- Heartbeat at +60 s, submit at +75 s with `replayed: false, late: false`.
+- SIGINT mid-item: released in 0.4 s with the stub, about 7 s when the child ignored SIGINT
+  and had to be sent SIGTERM; exit 130.
+- `kill -9` mid-item: the state file still held the claim; on restart the worker released it
+  (`worker restarted`) and claimed again.
+- With an identity at its hourly claim limit: `429` with `Retry-After: 173`; the worker logged
+  `rate_limited, waitS: 173` and slept, and SIGINT during that sleep exited at once.
+- Rate limit check: 125 claims in a row against a queue with nothing claimable returned 116
+  `200 {claim: null}` and then `429` (the identity had made 5 claims earlier that hour), so
+  empty claims do count. Event reads still answered 200 afterwards.
+
+### 3. Claude Code `/loop` in a session
+
+See `in-session-loop.md`. Put the prompt in `.claude/loop.md` and run `/loop 5m`. `5m`
+becomes `*/5 * * * *`, which Claude Code fires about every 4 m 45 s without jitter: 12 claim
+attempts an hour. A fire waits until the session is idle, so a long item delays the next claim
+rather than overlapping it. Use a 60 minute lease because heartbeats depend on the model
+sending them between steps. Stop a fixed-interval loop by asking Claude to cancel it; it
+expires on its own after 30 days. Not run in testing (no interactive session here); the
+recipe follows the current scheduled-tasks documentation.
+
+### 4. Scheduled runs
+
+- **cron**: `scheduled/cron-run.sh` runs one bounded pass of the bash loop (3 items, 25
+  minutes), skips the run when the last one still holds the lock, and reads secrets from a
+  mode-600 `~/.config/ruche/loop.env`. `scheduled/crontab.txt` runs it at :07 and :37.
+- **launchd**: `scheduled/org.example.ruche-worker.plist` keeps the Node worker alive,
+  restarts it after a crash (`KeepAlive` / `SuccessfulExit false`, `ThrottleInterval` 300) and
+  stops it with SIGTERM (`launchctl bootout`), which releases the claim. After 3 failures the
+  worker writes `STOP`, so restarts exit at once until a person deletes it.
+- **GitHub Actions**: `scheduled/ruche-public-queue.yml` works a queue every 2 hours with no
+  `actions/checkout`, which fails on repositories that use SHA-256 git objects. The job needs
+  nothing from the repository: it downloads `ruche-worker.mjs`, `worker-rules.txt` and
+  `finding.schema.json` from a URL you choose and checks each against a SHA-256 kept in
+  repository variables, installs Claude Code with the native installer, and runs the worker
+  with `MAX_WALL` (40 min) inside `timeout-minutes` (50), `permissions: {}`, and a concurrency
+  group so two runs never share a key. `RETRY=120` because the run is short. GitHub starts
+  scheduled runs late and turns schedules off after 60 days without activity in a public
+  repository. `anthropics/claude-code-action@v1` also runs without checkout in prompt mode;
+  it fits the MCP pattern below but cannot release a claim on cancel, so the worker is the
+  safer choice.
+
+The cron and launchd files were checked (`bash -n`, `plutil -lint`) but not installed; the
+workflow was not run.
+
+### 5. MCP-based loop
+
+See `mcp-loop-prompt.md`. One item per `claude -p` run with only the Ruche MCP tools plus web
+search and fetch (`--strict-mcp-config --mcp-config ... --allowedTools mcp__ruche__... --tools
+"WebSearch,WebFetch" --permission-mode dontAsk`), scheduled by cron or `/loop`. The MCP server
+has no events tool, so this pattern can only claim on a timer; keep it at 5 minutes or more.
+If the run is killed, nothing releases the claim, so the lease (30 minutes in the prompt) is
+the recovery time. Not run in testing.

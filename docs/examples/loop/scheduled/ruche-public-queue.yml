@@ -1,0 +1,65 @@
+# .github/workflows/ruche-public-queue.yml
+# Work a public Ruche queue on a schedule, with no actions/checkout.
+#
+# Why no checkout: repositories that use SHA-256 git objects break actions/checkout. This job
+# needs nothing from the repository anyway: it downloads the zero-dependency worker (which
+# talks to the HTTP API, so the CLI is not needed) by URL and checks each file against a
+# SHA-256 you record in repository variables, so a changed file fails the job, never runs.
+#
+# Secrets:   RUCHE_KEY          a contributor key (or an agent key for your own queue). Never a master key.
+#            ANTHROPIC_API_KEY  for claude -p (or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`)
+# Variables: RUCHE_QUEUE        the queue slug
+#            WORKER_BASE        base URL the three files are served from (a raw URL, a release, a gist)
+#            SHA_WORKER, SHA_RULES, SHA_SCHEMA   `sha256sum <file>` of each
+name: Ruche public queue
+on:
+  schedule:
+    - cron: "17 */2 * * *"     # every 2 hours at :17; GitHub may start scheduled runs late
+  workflow_dispatch: {}
+permissions: {}                 # the job never touches the repository
+concurrency:
+  group: ruche-worker
+  cancel-in-progress: false     # never two workers on one key; a late run waits
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      RUCHE_URL: https://api.ruche.neorgon.org
+    steps:
+      - name: Fetch and verify the worker
+        env:
+          BASE: ${{ vars.WORKER_BASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ruche" && cd "$RUNNER_TEMP/ruche"
+          for f in ruche-worker.mjs worker-rules.txt finding.schema.json; do curl -fsSL "$BASE/$f" -o "$f"; done
+          cat > SHA256SUMS <<EOF
+          ${{ vars.SHA_WORKER }}  ruche-worker.mjs
+          ${{ vars.SHA_RULES }}  worker-rules.txt
+          ${{ vars.SHA_SCHEMA }}  finding.schema.json
+          EOF
+          sha256sum -c SHA256SUMS
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Work the queue
+        working-directory: ${{ runner.temp }}/ruche
+        env:
+          RUCHE_KEY: ${{ secrets.RUCHE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          QUEUE: ${{ vars.RUCHE_QUEUE }}
+          MAX_ITEMS: "3"
+          MAX_WALL: "2400"         # 40 minutes, inside the 50 minute job timeout
+          ITEM_TIMEOUT: "900"
+          LEASE_MIN: "20"
+          RUN_BUDGET_USD: "3"
+          BUDGET_USD: "1.00"
+          POLL: "20"
+          RETRY: "120"             # a short run: look again after 2 minutes, not 5
+        # On cancel or timeout the runner signals the process; the worker releases its claim.
+        run: node ruche-worker.mjs
+      - name: Keep the log
+        if: always()
+        run: echo "Findings are private until the owner reviews them in the console."
