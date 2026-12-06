@@ -310,7 +310,8 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
       return json;
     } catch (e) {
       lastErr = e;
-      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      // Jitter, so agents that collided on one queue do not retry in lockstep.
+      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt * (0.5 + Math.random())));
     }
   }
   die(networkError(lastErr));
