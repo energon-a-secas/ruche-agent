@@ -60,7 +60,7 @@ export function passphraseFields(q) {
     field({ name: 'passphrase', label: q?.protected ? 'New passphrase' : 'Passphrase (optional)', kind: 'password', maxlength: 128, placeholder: q?.protected ? 'unchanged' : 'none',
       hint: q?.protected
         ? 'Set. Typing a new one signs out every contributor who unlocked the old one.'
-        : 'Keeps a public queue to people you give it to. The public sees it only as a count. 8 to 128 characters.' }),
+        : 'On a public queue: only people you give it to may work on it, and the public sees it as a count. On a private queue: makes it a team queue that whoever has it can join, never listed or counted (12 or more characters).' }),
   ];
   if (q?.protected) out.push(field({ name: 'clearPassphrase', label: 'Remove the passphrase', kind: 'checkbox', hint: 'The queue shows on the public board again.' }));
   return out;

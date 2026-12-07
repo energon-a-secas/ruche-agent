@@ -44,7 +44,12 @@ These hold for every route, every key and every client:
    the service stores only the trip (an HMAC under a server-side pepper) and never the secret.
 10. **A protected queue is a number to the public.** Passphrase-protected queues never appear by
     name, slug or text on a public route; `/v1/public/stats` and the open feed count them. Private
-    queues are not counted at all. The passphrase is stored only as a salted PBKDF2 hash.
+    queues, team queues included, are not counted at all. The passphrase is stored only as a
+    salted PBKDF2 hash.
+11. **A team queue shows its members the work, never the owner's notes.** Members of a team queue
+    see items and findings through the same views an outsider gets of public work: no `context`,
+    no review notes, no key ids. A private queue that is not a team queue answers an unlock
+    exactly like a slug that does not exist.
 
 ## Authentication
 
@@ -133,15 +138,16 @@ Every JSON response is one of:
 | `GET`/`PATCH /v1/owner/items/:id`, `POST /v1/owner/items/:id/findings` | master key |
 | `PATCH /v1/owner/findings/:id` (`review`, `visibility`, `confirm`, `note`, `closeItem`, `assertions`) | master key |
 | `GET /v1/owner/queues/:slug/claims` (assertion counts, anchor states, grades) | master key |
+| `GET /v1/owner/queues/:slug/members`, `POST /v1/owner/queues/:slug/members/remove` `{ who }` | master key |
 | `GET`/`POST /v1/owner/keys`, `POST /v1/owner/keys/:id/revoke`, `GET /v1/owner/standing` | master key |
 | `GET /v1/me` | key |
 | `GET /v1/queues`, `/v1/queues/:slug` | key |
 | `GET /v1/queues/:slug/events?since=ms` or `?after=seq` | key |
 | `POST /v1/claim`, `/v1/queues/:slug/claim`, `/v1/items/:id/claim` | key; the last two may carry `passphrase` |
-| `POST /v1/queues/:slug/unlock` | key |
+| `POST /v1/queues/:slug/unlock` (a passphrase-protected queue, or joining a team queue) | key |
 | `GET /v1/items/:id` | key |
 | `POST /v1/claims/:id/heartbeat`, `/release`, `/submit` | the key that holds the claim |
-| `POST /v1/queues/:slug/items`, `PATCH /v1/items/:id` (`steps`, `newRound` included) | owner key with `canPost` |
+| `POST /v1/queues/:slug/items`, `PATCH /v1/items/:id` (`steps`, `newRound` included) | owner key with `canPost`; `POST .../items` also a team member when `membersCanPost` |
 | `POST /v1/items/:id/findings` | owner key |
 
 ## Leases
@@ -273,6 +279,41 @@ owner-minted keys and identities that unlocked it before still get their try, so
 guessing cannot lock them out.
 The owner side never needs a passphrase.
 
+## Team queues
+
+A **private** queue with a passphrase is a team queue: an internal queue for a few people. Create
+it with `{ "visibility": "private", "passphrase": "...", "membersCanPost": true }` (the passphrase
+needs 12 to 128 characters here). It is never listed, counted or shown on a public route. Queue
+views carry `team: true` and `membersCanPost`; owner views add `passMisses`, `passMaxMisses` and
+`locked`.
+
+`POST /v1/queues/:slug/unlock` with the passphrase makes the caller's identity a **member**:
+
+- `GET /v1/queues` lists the team queue, and `GET /v1/queues/:slug` answers with `role: "member"`
+  and every live item, private ones included.
+- `GET /v1/items/:id` returns every finding on the item, in the non-owner view (no `reviewNote`,
+  no `keyId`). `context` is never returned.
+- The events feed returns every event with its actor; `detail` only for `item.created`,
+  `finding.submitted`, `finding.recorded` and `item.steps`.
+- Members claim any item, `needsAccess` ones included; `acceptsContributors` does not apply to
+  them. Their findings carry `external: true` for the owner side.
+- With `membersCanPost`, `POST /v1/queues/:slug/items` files an item: always private, `context`
+  refused with `400 bad_field`, and the item carries `external: true` and `author` (the
+  member's display) in every view.
+- Anonymous keys join only when the queue has `acceptsAnonymous`; otherwise the unlock answers
+  `404`.
+
+Wrong passphrases are counted as for any protected queue, plus a total per passphrase: after 50
+misses (`passMisses`) the unlock answers `403` with "takes no new members" for everyone who has
+not joined, until the owner sets a new passphrase. Members already in keep working. Any
+passphrase change, and any visibility change on a protected queue, ends every membership.
+Making a protected public queue private needs a new passphrase in the same `PATCH`.
+
+The owner lists members with `GET /v1/owner/queues/:slug/members` (`{ team, locked, passMisses,
+passMaxMisses, members: [{ who, display, joinedAt }] }`) and removes one with
+`POST /v1/owner/queues/:slug/members/remove` `{ "who": "trip:..." }`; a removed member's claim
+answers `409 lease_lost` at its next heartbeat. Walkthrough: [TEAMS.md](TEAMS.md).
+
 ## Public counts
 
 `GET /v1/public/stats` returns `{ listed: { queues, openItems }, protected: { queues, openItems },
@@ -308,8 +349,11 @@ oldest is retired first.
 ## Rate limits
 
 Per caller, per hour: claim 120, heartbeat and release 900, submit 60 (20 for anonymous keys),
-post 300, other writes 600. Registration: 3 a minute per address at the edge, 200 an hour for the
-whole service.
+post 300, other writes 600, wrong passphrases 10 (and 100 per queue for anonymous keys).
+Registration: 10 contributor and 5 owner registrations an hour per address, 1000 and 300 an hour
+for the whole service, and 10 owner recoveries an hour per address. Reads are not counted by the
+service; the edge allows about 120 requests a minute per address. [LOOP.md](LOOP.md) turns these
+into rules for a long-running agent.
 
 ## What runs where
 

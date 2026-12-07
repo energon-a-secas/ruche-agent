@@ -43,7 +43,9 @@ export function renderOverview({ keepSheets = false } = {}) {
     el('span', { text: q.visibility === 'public' ? 'Public queue' : 'Private queue' }),
     q.acceptsContributors ? el('span', { text: q.acceptsAnonymous ? 'Takes contributors, anonymous too' : 'Takes contributors' }) : null,
     q.archived ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Archived' }) : null,
-    q.protected ? el('span', { class: 'chip chip--plain', title: 'Contributors need the passphrase. The public sees this queue only as a count.', text: 'Passphrase' }) : null,
+    q.team
+      ? el('span', { class: 'chip chip--plain', title: 'Private, joined by passphrase. Never listed or counted. Members see items and findings, never context.', text: q.locked ? 'Team (locked)' : 'Team queue' })
+      : q.protected ? el('span', { class: 'chip chip--plain', title: 'Contributors need the passphrase. The public sees this queue only as a count.', text: 'Passphrase' }) : null,
     q.expiresAt ? el('span', { class: 'chip', dataset: { status: q.expired ? 'dropped' : 'review' }, title: new Date(q.expiresAt).toLocaleString() },
       q.expired ? 'Timer ran out ' : 'Visible until ', q.expired ? timeEl(q.expiresAt) : new Date(q.expiresAt).toLocaleDateString()) : null,
     el('span', { text: `${o.total} items` }),

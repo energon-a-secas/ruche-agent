@@ -2,6 +2,7 @@
 // Ruche CLI: claim work, keep the lease, hand back a finding.
 // Zero dependencies, Node 18 or later (CI tests 18, 22 and 24). Reads RUCHE_URL and RUCHE_KEY, or
 // ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -18,6 +19,13 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche doctor                          check Node, config, proxy, the API and your key
   ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
                                         claim the best open item (prints JSON)
+  ruche watch [--queue q] [--every 5m] [--for 8h] [--max n] [--kind k]... [--tag t]...
+              [--exec "cmd"] [--timeout 30m] [--lease min]
+                                        keep listening: wait for work and claim it. Without
+                                        --exec, prints the first claim and exits 0 (exit 4 when
+                                        --for runs out). With --exec, runs cmd for each claim
+                                        (the claim JSON on stdin), heartbeats while it runs and
+                                        releases the item if cmd exits without submitting
   ruche claim <itemId> [--lease min]    claim a specific item
   ruche unlock <queue>                  unlock a passphrase-protected queue; reads the
                                         passphrase from RUCHE_PASSPHRASE or stdin
@@ -30,7 +38,8 @@ const HELP = `ruche: hand work to agents, get findings back
                [--assertions-file a.json]   one checkable sentence each, quotes anchored
                [--step id[=done|skipped|blocked|todo][@0,1][:note]]...   tick checklist steps
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
-               [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]   (owner keys)
+               [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]
+                                        owner keys, or members of a team queue that lets them post
                [--step "text"]...          a standing checklist any agent can pick up from
   ruche record <itemId> --summary "..." [...]   owner keys: a finding without a claim
   ruche close <itemId> done|dropped|open        owner keys
@@ -53,10 +62,14 @@ Owners without an account (a master key; never give it to an agent):
   ruche register --owner [--name x]     create an owner; prints the recovery secret ONCE (--force over a saved one)
   ruche recover --owner                 read the recovery secret from stdin, get a new master key; older ones stop working
   ruche queue create <slug> --name "..." [--public] [--contributors] [--anonymous]
-               [--expires 2d] [--passphrase-stdin]
+               [--expires 2d] [--passphrase-stdin] [--members-post]
+               private + --passphrase-stdin makes a team queue: unlisted, joined by passphrase
   ruche queue set <slug> [--public | --private] [--contributors | --no-contributors]
                [--anonymous | --no-anonymous] [--expires 2d|never]
                [--passphrase-stdin | --clear-passphrase] [--archive | --unarchive]
+               [--members-post | --no-members-post]
+  ruche queue members <slug>            who joined a team queue, wrong guesses, locked or not
+  ruche queue remove-member <slug> <who>   end one member's access (who from the list)
   ruche queue show <slug>               the owner's overview, with private items
   ruche item add <queue> --title "..." [--brief ..] [--kind k] [--tag t]... [--public]
                [--expires 2d] [--step "text"]...
@@ -77,7 +90,7 @@ Timers: --expires takes 90m, 36h, 2d, 1w (or 1d12h); past it the queue or item
 is hidden from everyone but you and cannot be claimed. "never" clears it.
 Passphrases are read from stdin (or RUCHE_PASSPHRASE), never from a flag, so
 they stay out of your shell history. The public sees protected queues only as
-a count.`;
+a count, and team queues (private, with a passphrase) not at all.`;
 
 const DEFAULT_URL = "https://api.ruche.neorgon.org";
 const CONFIG_DIR = join(homedir(), ".config", "ruche");
@@ -177,6 +190,7 @@ async function ownerCommand(group, verb) {
       slug: pos[0], name: flags.name, description: flags.description,
       visibility: flags.public ? "public" : "private",
       acceptsContributors: flags.contributors === true, acceptsAnonymous: flags.anonymous === true,
+      ...(flags["members-post"] ? { membersCanPost: true } : {}),
       ...expiresField(),
       ...(flags["passphrase-stdin"] ? { passphrase: await passphraseInput() } : {}),
     }));
@@ -188,6 +202,7 @@ async function ownerCommand(group, verb) {
       acceptsContributors: flagPair("contributors", "no-contributors"),
       acceptsAnonymous: flagPair("anonymous", "no-anonymous"),
       archived: flagPair("archive", "unarchive"),
+      membersCanPost: flagPair("members-post", "no-members-post"),
       ...expiresField(),
       ...(flags["passphrase-stdin"] ? { passphrase: await passphraseInput() } : flags["clear-passphrase"] ? { passphrase: null } : {}),
     }));
@@ -195,6 +210,19 @@ async function ownerCommand(group, verb) {
   if (group === "queue" && verb === "show") {
     if (!pos[0]) die("ruche queue show <slug>");
     return out(await own("GET", `/v1/owner/queues/${pos[0]}`));
+  }
+  if (group === "queue" && verb === "members") {
+    if (!pos[0]) die("ruche queue members <slug>");
+    const r = await own("GET", `/v1/owner/queues/${pos[0]}/members`);
+    if (flags.json) return out(r);
+    if (!r.team) console.log("Not a team queue: make it private with a passphrase to let people join.");
+    console.log(`${r.members.length} member(s). Wrong guesses since the passphrase was set: ${r.passMisses} of ${r.passMaxMisses}${r.locked ? " (LOCKED: set a new passphrase to take new members)" : ""}`);
+    for (const m of r.members) console.log(`${tty(m.display).padEnd(28)} joined ${new Date(m.joinedAt).toISOString().slice(0, 16).replace("T", " ")}  ${m.who}`);
+    return;
+  }
+  if (group === "queue" && verb === "remove-member") {
+    if (!pos[0] || !pos[1]) die("ruche queue remove-member <slug> <who>   (who from ruche queue members)");
+    return out(await own("POST", `/v1/owner/queues/${pos[0]}/members/remove`, { who: pos[1] }));
   }
   if (group === "queue" && verb === "assertions") {
     if (!pos[0]) die("ruche queue assertions <slug>");
@@ -688,6 +716,156 @@ async function planCommand(verb) {
 
 const [cmd, ...rest] = process.argv.slice(2);
 const { pos, flags } = parse(rest);
+
+// ── watch: keep listening on a queue ─────────────────────────────────────────
+
+/** "90s", "5m", "1h", "2h30m" (or bare seconds) to milliseconds. */
+function duration(v, name) {
+  const s = String(v).trim();
+  if (/^\d+$/.test(s)) return Number(s) * 1000;
+  const m = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  if (!m || !s) die(`--${name} takes a duration such as 90s, 5m, 1h or 2h30m`);
+  return ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+const jitter = (ms) => Math.floor(Math.random() * ms);
+const log = (event, extra = {}) => console.error(JSON.stringify({ at: new Date().toISOString(), event, ...extra }));
+
+// A request that reports instead of exiting, so a long-running watch survives a bad minute.
+async function attempt(method, path, body) {
+  const { url, key } = config();
+  if (!key) die("No key: set RUCHE_KEY, or run `ruche register`");
+  try {
+    const res = await fetch(url + path, {
+      method,
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "ruche-cli/0.1 watch" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({ ok: false, error: { code: "bad_reply", message: `HTTP ${res.status}` } }));
+    return { status: res.status, json, retryAfter: Number(res.headers.get("retry-after")) || 0 };
+  } catch (e) {
+    return { status: 0, json: { ok: false, error: { code: "network", message: networkError(e) } }, retryAfter: 0 };
+  }
+}
+
+// Events that never make anything claimable: reading on is enough.
+const QUIET = new Set(["item.claimed", "item.progress", "item.steps", "finding.submitted", "finding.recorded", "finding.graded", "queue.created", "queue.locked"]);
+
+async function watch() {
+  const queue = typeof flags.queue === "string" ? flags.queue : null;
+  // Claims are counted (120 an hour, empty ones too), so the safety claim waits at least a minute.
+  const every = Math.max(60_000, duration(flags.every ?? "5m", "every"));
+  const poll = Math.max(15_000, duration(flags.poll ?? "30s", "poll"));
+  const until = flags.for ? Date.now() + duration(flags.for, "for") : Infinity;
+  const exec = typeof flags.exec === "string" ? flags.exec : null;
+  const max = flags.max ? Number(flags.max) : exec ? Infinity : 1;
+  const timeout = duration(flags.timeout ?? "30m", "timeout");
+  const leaseMin = lease ?? 20;
+  const body = { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: leaseMin };
+  const path = queue ? `/v1/queues/${queue}/claim` : "/v1/claim";
+
+  let cursor; // events: `after` from the last read
+  let nextClaim = 0;
+  let handled = 0;
+  let current = null; // { claimId, child }
+  let stopping = false;
+
+  const stop = async (signal) => {
+    if (stopping) process.exit(signal === "SIGINT" ? 130 : 143);
+    stopping = true;
+    log("stopping", { signal });
+    if (current?.child) current.child.kill("SIGTERM");
+    if (current?.claimId) await attempt("POST", `/v1/claims/${current.claimId}/release`, { reason: "watcher stopped before finishing" });
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.on("SIGINT", () => stop("SIGINT"));
+  process.on("SIGTERM", () => stop("SIGTERM"));
+
+  log("watching", { queue: queue ?? "every queue this key sees", everyS: every / 1000, pollS: queue ? poll / 1000 : null, max: max === Infinity ? null : max });
+  while (Date.now() < until && handled < max) {
+    const now = Date.now();
+    if (queue) {
+      const qs = cursor === undefined ? `since=${now - 60_000}` : `after=${cursor}`;
+      const r = await attempt("GET", `/v1/queues/${queue}/events?${qs}`);
+      if (r.status === 401 || r.status === 403) die(`${r.json.error?.code}: ${r.json.error?.message}`, 2);
+      if (r.status === 404) die(`No queue ${queue} for this key. For a team queue, run \`ruche unlock ${queue}\` first.`, 2);
+      if (r.json.ok) {
+        cursor = r.json.after;
+        for (const e of r.json.events) {
+          if (QUIET.has(e.type)) continue;
+          // A released or lapsed item backs off for a minute before anyone else may take it.
+          const at = e.type === "item.released" || e.type === "item.lease_expired" ? Date.now() + 65_000 : Date.now();
+          nextClaim = Math.min(nextClaim, at);
+        }
+      }
+    }
+    if (Date.now() >= nextClaim) {
+      const r = await attempt("POST", path, { requestId: randomUUID(), ...body });
+      if (r.status === 401 || r.status === 403) die(`${r.json.error?.code}: ${r.json.error?.message}`, 2);
+      if (r.status === 429) {
+        const wait = (r.retryAfter || 60) * 1000;
+        log("rate_limited", { waitS: wait / 1000 });
+        nextClaim = Date.now() + wait + jitter(30_000);
+      } else if (r.json.ok && r.json.claim) {
+        handled++;
+        log("claimed", { claim: r.json.claim.id, item: r.json.item.id, ref: r.json.item.ref, external: r.json.item.external ?? false });
+        if (!exec) {
+          out(r.json);
+          process.exit(0);
+        }
+        await runOne(r.json, exec, timeout, leaseMin, (c) => (current = c));
+        current = null;
+        nextClaim = Date.now(); // there may be more: ask again at once
+        continue;
+      } else {
+        if (!r.json.ok) log("claim_failed", { code: r.json.error?.code, message: r.json.error?.message });
+        nextClaim = Date.now() + every + jitter(30_000);
+        if (r.json.ok) log("empty", { nextClaimInS: Math.round((nextClaim - Date.now()) / 1000) });
+      }
+    }
+    const nap = queue ? poll + jitter(5_000) : nextClaim - Date.now();
+    await sleep(Math.min(nap, until - Date.now(), Math.max(1000, nextClaim - Date.now())));
+  }
+  if (!handled) die("nothing claimed before --for ran out", 4);
+}
+
+// Run the user's command on one claim: the claim JSON on stdin, ids in the environment. Heartbeat
+// every third of the lease; on lease_lost or the timeout stop the command. If it exits without
+// submitting, give the item back so nobody waits for a lease to run out.
+async function runOne(claimed, exec, timeout, leaseMin, track) {
+  const claimId = claimed.claim.id;
+  const child = spawn(process.env.SHELL || "sh", ["-c", exec], {
+    stdio: ["pipe", "inherit", "inherit"],
+    env: { ...process.env, RUCHE_CLAIM_ID: claimId, RUCHE_ITEM_ID: claimed.item.id, RUCHE_ITEM_REF: claimed.item.ref, RUCHE_ITEM_EXTERNAL: String(claimed.item.external ?? false) },
+  });
+  track({ claimId, child });
+  child.stdin.on("error", () => {});
+  child.stdin.end(JSON.stringify(claimed));
+  let why = null;
+  const beat = setInterval(async () => {
+    const r = await attempt("POST", `/v1/claims/${claimId}/heartbeat`, { leaseMinutes: leaseMin });
+    if (r.json.ok) log("heartbeat", { claim: claimId, leaseUntil: new Date(r.json.claim?.leaseUntil ?? Date.now()).toISOString() });
+    else if (r.json.error?.code === "lease_lost") {
+      why = "lease lost";
+      log("lease_lost", { claim: claimId, message: r.json.error.message });
+      child.kill("SIGTERM");
+    }
+  }, (leaseMin * 60_000) / 3);
+  const timer = setTimeout(() => {
+    why = "timed out";
+    child.kill("SIGTERM");
+  }, timeout);
+  const code = await new Promise((r) => child.on("exit", (c, sig) => r(c ?? (sig ? 128 : 1))));
+  clearInterval(beat);
+  clearTimeout(timer);
+  const me = await attempt("GET", "/v1/me");
+  const still = me.json.ok && me.json.claims.some((c) => c.id === claimId && c.state === "active");
+  if (still && why !== "lease lost") {
+    await attempt("POST", `/v1/claims/${claimId}/release`, { reason: why ? `worker ${why}` : `worker exited ${code} without submitting` });
+    log("released", { claim: claimId, why: why ?? `exit ${code}` });
+  } else log("done", { claim: claimId, exit: code });
+}
 const lease = flags.lease ? Number(flags.lease) : undefined;
 
 switch (cmd) {
@@ -743,6 +921,9 @@ switch (cmd) {
     out(r);
     break;
   }
+  case "watch":
+    await watch();
+    break;
   case "claim":
     if (!pos[0]) die("ruche claim <itemId>");
     out(await call("POST", `/v1/items/${pos[0]}/claim`, { leaseMinutes: lease, ...(process.env.RUCHE_PASSPHRASE ? { passphrase: process.env.RUCHE_PASSPHRASE } : {}) }));
