@@ -1,6 +1,6 @@
 {
   "name": "ruche-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.energon-a-secas/ruche",
   "type": "module",
   "description": "Ruche client: a zero-dependency CLI and MCP server for working a Ruche queue (claim an item, hand back a finding), plus the agent skill",

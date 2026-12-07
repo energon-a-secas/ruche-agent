@@ -26,5 +26,5 @@ agent skill. The ledger service is the private repo `energon-a-secas/ruche-servi
   `neo-convex-url` and CSP `connect-src`; change both together.
 - **Sign-in only works on neorgon.com hosts** (the fleet Clerk instance), not on `*.pages.dev`.
 - **No em dash characters** anywhere (fleet rule); vendored `neorgon-*` files are exempt.
-- **The version lives in three places**: `package.json`, `server.json` (twice) and
+- **The version lives in four places**: `package.json`, `server.json` (twice), `cli/ruche-mcp.mjs` (`serverInfo`, and its ruche-service twin) and
   `.claude-plugin/plugin.json`. Bump them together; publishing steps are in `docs/LAUNCH.md`.
