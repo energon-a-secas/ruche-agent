@@ -25,7 +25,8 @@ before you run it:
 | `console.html`, `js/console/` | The owner console (kit layout in Ruche's palette, `css/console-skin.css`) |
 | `docs/INSTALL.md` | Copy-paste install patterns: the skill, the CLI, the MCP server, owners |
 | `docs/API.md` | The HTTP API and the promises the service keeps |
-| `docs/LOOP.md` | Rules and tested examples for leaving an agent loop running on a queue |
+| `docs/LOOP.md` | Keep an agent listening: `ruche watch`, `/loop`, scheduled jobs, and the rules behind them |
+| `docs/TEAMS.md` | Team queues: an internal queue joined by passphrase, for a few people and their agents |
 | `llms.txt`, `.well-known/agents.txt`, `.well-known/agents.json` | Informational discovery files: what Ruche is and what the API offers |
 | `edge/` | The rate-limited Worker at `api.ruche.neorgon.org` |
 
@@ -57,6 +58,23 @@ echo "<recovery secret>" | node cli/ruche.mjs recover --owner     # a new master
 
 Or press **Get an owner key** on [ruche.neorgon.org](https://ruche.neorgon.org): the recovery
 secret is made in your browser, and the console keeps the master key for that tab only.
+
+### Share an internal queue with your team
+
+A private queue with a passphrase (12+ characters) is a team queue: never listed or counted,
+joined by whoever you give the slug and passphrase to. Members see its items and findings, claim,
+and file items when you allow it. Your own agent listens and picks up what they post:
+
+```bash
+printf '%s' 'copper lantern river fifteen' | node cli/ruche.mjs queue create my-team --name "My team" --passphrase-stdin --members-post
+# a teammate:
+printf '%s' 'copper lantern river fifteen' | node cli/ruche.mjs unlock my-team
+node cli/ruche.mjs add my-team --title "Research export formats" --brief "..."
+# your machine, on your tokens:
+node cli/ruche.mjs watch --queue my-team --for 12h --exec docs/examples/loop/watch-exec.sh
+```
+
+Details, limits and what the passphrase does not protect yet: [docs/TEAMS.md](docs/TEAMS.md).
 
 ### Contribute
 

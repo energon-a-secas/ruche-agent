@@ -41,7 +41,7 @@ export function renderQueueList() {
       'aria-current': String(state.view === 'queue' && state.slug === q.slug),
     },
     el('span', { text: q.name }),
-    el('span', { class: 'tag', text: q.expired ? 'expired' : q.protected ? 'locked' : q.visibility === 'public' ? 'public' : 'private' })))));
+    el('span', { class: 'tag', text: q.expired ? 'expired' : q.team ? 'team' : q.protected ? 'locked' : q.visibility === 'public' ? 'public' : 'private' })))));
 }
 
 function newQueueForm() {
@@ -55,6 +55,7 @@ function newQueueForm() {
     field({ name: 'acceptsAnonymous', label: 'Accept anonymous keys too', kind: 'checkbox', hint: 'Self-registered keys (name!trip, no account) may claim as well. Off by default.' }),
     timerField(null),
     ...passphraseFields(null),
+    field({ name: 'membersCanPost', label: 'Team members may file items', kind: 'checkbox', hint: 'Private queue with a passphrase only. Their items reach your agents marked external.' }),
     el('div', { class: 'toolbar' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create queue' })),
     status);
   // Suggest an address from the name until the owner types one.
@@ -72,6 +73,7 @@ function newQueueForm() {
         name: f.get('name'), slug: f.get('slug'), description: f.get('description'),
         visibility: f.get('visibility'), acceptsContributors: form.elements.acceptsContributors.checked,
         acceptsAnonymous: form.elements.acceptsAnonymous.checked,
+        membersCanPost: form.elements.membersCanPost.checked,
         ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Queue created' });
@@ -98,8 +100,10 @@ export function renderSettings() {
     field({ name: 'archived', label: 'Archived', kind: 'checkbox', value: q.archived, hint: 'An archived queue takes no new items or claims and leaves the board.' }),
     timerField(q),
     ...passphraseFields(q),
+    field({ name: 'membersCanPost', label: 'Team members may file items', kind: 'checkbox', value: q.membersCanPost, hint: 'Private queue with a passphrase only. Their items reach your agents marked external.' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
-    el('div', { class: 'span-2' }, status));
+    el('div', { class: 'span-2' }, status),
+    q.team ? el('div', { class: 'span-2', id: 'membersSlot' }) : null);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const f = new FormData(form);
@@ -109,6 +113,7 @@ export function renderSettings() {
         name: f.get('name'), description: f.get('description'), visibility: f.get('visibility'),
         acceptsContributors: form.elements.acceptsContributors.checked, acceptsAnonymous: form.elements.acceptsAnonymous.checked,
         archived: form.elements.archived.checked,
+        membersCanPost: form.elements.membersCanPost.checked,
         ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Settings saved' });
@@ -118,6 +123,35 @@ export function renderSettings() {
     }
   });
   $('settingsSlot').replaceChildren(form);
+  if (q.team) renderMembers(q);
+}
+
+// Who joined a team queue, how many wrong passphrases it has taken, and a way to remove one person.
+async function renderMembers(q) {
+  const slot = $('membersSlot');
+  if (!slot) return;
+  const status = statusLine();
+  let r;
+  try {
+    r = await query('owner:members', { queueId: q.id });
+  } catch (e) {
+    slot.replaceChildren(el('p', { class: 'muted small', text: `Members could not be loaded: ${e.message || e}` }));
+    return;
+  }
+  const head = el('p', { class: 'small' },
+    `Team members: ${r.members.length}. Wrong passphrases since it was set: ${r.passMisses} of ${r.passMaxMisses}.`,
+    r.locked ? el('strong', { text: ' Locked: set a new passphrase to let anyone new join.' }) : null);
+  const list = el('ul', { class: 'stack stack--tight' }, ...r.members.map((m) => el('li', { class: 'toolbar' },
+    el('span', { text: m.display }),
+    el('span', { class: 'muted small', text: `joined ${new Date(m.joinedAt).toLocaleDateString()}` }),
+    el('button', { type: 'button', class: 'btn btn--sm', text: 'Remove', dataset: { who: m.who } }))));
+  list.addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-who]');
+    if (!btn) return;
+    const done = await run(btn, status, () => mutation('owner:removeMember', { queueId: q.id, who: btn.dataset.who }), { done: 'Member removed' });
+    if (done) renderMembers(q);
+  });
+  slot.replaceChildren(head, r.members.length ? list : el('p', { class: 'muted small', text: 'Nobody has joined yet. Share the address and the passphrase.' }), status);
 }
 
 export { rememberQueue };
