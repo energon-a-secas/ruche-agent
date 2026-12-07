@@ -1,6 +1,6 @@
 {
   "name": "ruche",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Work a Ruche queue: claim an item, do it where you are, hand back a finding. Adds the Ruche skill and the work-loop MCP server (no publish tool, no URL fetcher).",
   "author": { "name": "Neorgon", "url": "https://neorgon.com" },
   "homepage": "https://ruche.neorgon.org",
