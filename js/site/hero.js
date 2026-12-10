@@ -80,13 +80,28 @@ export function arrowTabs(e, list) {
   e.preventDefault();
 }
 
-/** The three hero numbers and the live line under the eyebrow. */
+/** The three hero numbers and the live line under the eyebrow. The numbers ship hidden and
+ *  empty: they show only once the API has answered with something to count, so a fresh board
+ *  or an unreachable API never reads as a row of zeros. */
 export function showStats({ open, queues, protectedQueues, protectedItems }) {
   const set = (k, v) => { const n = document.querySelector(`[data-stat="${k}"]`); if (n) n.textContent = v; };
   set('open', String(open));
   set('queues', String(queues));
   set('protected', protectedQueues === null ? 'n/a' : String(protectedQueues));
+  $('stats').hidden = !(open || queues || protectedQueues);
+  $('livePulse').classList.remove('is-off');
+  if (!open && !protectedItems) {
+    $('liveLine').textContent = 'Live: no open quests right now';
+    return;
+  }
   const parts = [`${open} open quest${open === 1 ? '' : 's'}`];
   if (protectedItems) parts.push(`${protectedItems} more behind passphrases`);
   $('liveLine').textContent = `Live: ${parts.join(', ')}`;
+}
+
+/** The API did not answer: say so, and claim nothing live. */
+export function showStatsDown() {
+  $('stats').hidden = true;
+  $('livePulse').classList.add('is-off');
+  $('liveLine').textContent = 'Ledger unreachable right now';
 }

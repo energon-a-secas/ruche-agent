@@ -3,7 +3,7 @@
 import { $, el, extLink, timeEl, relTime, refreshTimes, statusChip, priorityText, STATUSES, STATUS_LABEL, OUTCOME_LABEL, copyText, showToast } from '../utils.js';
 import { openFeed, publicQueues, queueDetail, itemDetail, stats } from './api.js';
 import { KINDS, ITEM_ID, SLUG, questPrompt, queuePrompt } from './prompts.js';
-import { promptForQuest, showStats } from './hero.js';
+import { promptForQuest, showStats, showStatsDown } from './hero.js';
 import { assertionList } from '../assertions.js';
 import { stepList } from '../steps.js';
 
@@ -55,6 +55,7 @@ async function load(announce) {
     status.textContent = announce ? `Updated. ${board.items.length} open quest${board.items.length === 1 ? '' : 's'}.` : '';
   } catch (e) {
     status.textContent = '';
+    showStatsDown();
     $('questList').replaceChildren(el('li', { class: 'empty empty--error' },
       el('strong', { text: 'Could not load the board. ' }), e.message, ' ',
       el('a', { href: '#help', text: 'Troubleshoot' })));
