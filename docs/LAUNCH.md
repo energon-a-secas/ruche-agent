@@ -20,11 +20,10 @@ allowed for 72 hours.
 Needs step 1, because `server.json` points at the npm package and the registry checks that its
 `mcpName` matches.
 
-```bash
-brew install mcp-publisher          # or the release binary from github.com/modelcontextprotocol/registry
-mcp-publisher login github          # an account that is a public member of energon-a-secas
-mcp-publisher publish
-```
+Run the **Publish to MCP Registry** workflow (Actions tab, or
+`gh workflow run publish-mcp.yml`). It signs in with GitHub OIDC, which proves the run belongs to
+the `energon-a-secas` organization. The interactive `mcp-publisher login github` cannot: it only
+grants `io.github.<your-login>/*` and is refused for an organization namespace.
 
 Check it at `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.energon-a-secas/ruche`.
 
