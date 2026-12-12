@@ -136,7 +136,7 @@ Every JSON response is one of:
 | `GET`/`PATCH /v1/owner/queues/:slug`, `GET /v1/owner/queues/:slug/events` | master key |
 | `POST /v1/owner/queues/:slug/items`, `POST /v1/owner/queues/:slug/import` | master key |
 | `GET`/`PATCH /v1/owner/items/:id`, `POST /v1/owner/items/:id/findings` | master key |
-| `PATCH /v1/owner/findings/:id` (`review`, `visibility`, `confirm`, `note`, `closeItem`, `assertions`) | master key |
+| `PATCH /v1/owner/findings/:id` (`review`, `visibility`, `confirm`, `note`, `closeItem`, `assertions`); answers `published` (public after the call), `alreadyPublic` and leak `warnings` | master key |
 | `GET /v1/owner/queues/:slug/claims` (assertion counts, anchor states, grades) | master key |
 | `GET /v1/owner/queues/:slug/members`, `POST /v1/owner/queues/:slug/members/remove` `{ who }` | master key |
 | `GET`/`POST /v1/owner/keys`, `POST /v1/owner/keys/:id/revoke`, `GET /v1/owner/standing` | master key |

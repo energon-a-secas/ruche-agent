@@ -1021,8 +1021,14 @@ switch (cmd) {
     } else if (verdict === "grade") die("ruche review <findingId> grade --grade 0=supported [--grade 1=refuted ...]");
     const r = await own("PATCH", `/v1/owner/findings/${id}`, fields);
     if (verdict === "publish" && !r.published) {
-      console.error(`Not published. Check: ${r.warnings.join(", ")}. Run again with --confirm to publish anyway.`);
-      process.exit(5);
+      // Older services answered published: false for a finding that was already public, with no warnings.
+      if (r.finding?.visibility === "public") {
+        console.error("Already public: nothing to do.");
+      } else {
+        const why = r.warnings?.length ? `It may leak ${r.warnings.join(", ")}` : "The service did not say why";
+        console.error(`Not published. ${why}. Run again with --confirm to publish anyway.`);
+        process.exit(5);
+      }
     }
     out(r);
     break;
