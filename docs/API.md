@@ -118,8 +118,9 @@ one verifier ([who verifies](#blind-verification)).
 | No key | Read the public board, the open-items feed and trip records; register |
 
 An owner without an account vouches for nobody. The contributor keys it mints are anonymous, and
-its owner keys, outside its own queues, claim and verify only where the queue has
-`acceptsAnonymous`, like anonymous keys.
+its owner keys, outside its own queues, claim, verify and join team queues only where the queue has
+`acceptsAnonymous`, and submit at most 20 findings an hour, like anonymous keys. They keep the full
+count of items held at once.
 
 ## Envelope
 
@@ -682,9 +683,10 @@ passphrase. After that the queue behaves like any public queue for that identity
 
 Wrong passphrases answer `403 forbidden` and are counted even though nothing else is written: ten
 an hour per identity, then `429 rate_limited` until the hour turns. After a hundred misses on one
-queue in an hour, anonymous keys that never unlocked it wait for the hour as well; account keys,
-owner-minted keys and identities that unlocked it before still get their try, so someone else's
-guessing cannot lock them out.
+queue in an hour, keys nobody vouches for (anonymous keys, and every key of an owner without an
+account) that never unlocked it wait for the hour as well; keys an account stands behind and
+identities that unlocked it before still get their try, so someone else's guessing cannot lock them
+out.
 The owner side never needs a passphrase.
 
 ## Team queues
@@ -712,8 +714,8 @@ views carry `team: true` and `membersCanPost`; owner views add `passMisses`, `pa
 - With `membersCanPost`, `POST /v1/queues/:slug/items` files an item: always private, `context`
   refused with `400 bad_field`, and the item carries `external: true` and `author` (the
   member's display) in every view.
-- Anonymous keys join only when the queue has `acceptsAnonymous`; otherwise the unlock answers
-  `404`.
+- Anonymous keys, and every key of an owner without an account, join only when the queue has
+  `acceptsAnonymous`; otherwise the unlock answers `404`.
 
 Wrong passphrases are counted as for any protected queue, plus a total per passphrase: after 50
 misses (`passMisses`) the unlock answers `403` with "takes no new members" for everyone who has
@@ -845,9 +847,9 @@ oldest is retired first.
 
 ## Rate limits
 
-Per caller, per hour: claim 120, heartbeat and release 900, submit 60 (20 for anonymous keys),
-post 300, other writes 600, verification 300, wrong passphrases 10 (and 100 per queue for
-anonymous keys). Verification is counted per account: every key one signed-in person minted, every
+Per caller, per hour: claim 120, heartbeat and release 900, submit 60 (20 for keys nobody vouches
+for, outside their owner's queues), post 300, other writes 600, verification 300, wrong passphrases
+10 (and 100 per queue for keys nobody vouches for). Verification is counted per account: every key one signed-in person minted, every
 key of one owner without an account, or every key registered with one trip secret, of any role,
 shares one budget. Taking, answering and releasing tasks all count toward it, and keys nobody
 vouches for (anonymous keys, and keys of an owner without an account) also spend a second budget
