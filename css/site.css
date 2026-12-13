@@ -143,7 +143,8 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
   color: var(--muted); background: transparent; cursor: default;
 }
 .feature-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid currentColor; }
-.feature-badge--live { color: var(--ok); border-style: solid; border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+/* Mixed toward the text colour so the small label keeps 4.5:1 on the light scheme too. */
+.feature-badge--live { color: color-mix(in srgb, var(--ok) 72%, var(--text)); border-style: solid; border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
 .feature-badge--live::before { background: currentColor; }
 
 /* ── Top bar ───────────────────────────────────────────────────────────── */
