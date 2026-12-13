@@ -5,6 +5,8 @@ import { initPrompt, arrowTabs } from './hero.js';
 import { initQuests } from './quests.js';
 import { initConnect } from './connect.js';
 import { initHelp } from './help.js';
+import { initFlows } from './flows.js';
+import { initChannels } from './channels.js';
 
 function bindCopy() {
   document.addEventListener('click', async (e) => {
@@ -72,3 +74,5 @@ initPrompt();
 initQuests();
 initConnect();
 initHelp();
+initFlows();
+initChannels();
