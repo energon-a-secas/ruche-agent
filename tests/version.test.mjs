@@ -1,0 +1,225 @@
+// One product number, everywhere it is stated. Service, client and site share it, and
+// package.json is the place the others are held to: bump it there and this file names every
+// other place that has to follow. Offline: it reads files and runs the local CLI and MCP server
+// without a key or a network.
+//
+// The service lives in another repository. When its checkout sits beside this one (the same
+// folder name with ruche-agent replaced by ruche-service, or RUCHE_SERVICE_DIR), its number is
+// held too; otherwise those two tests are skipped.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const read = (rel, base = root) => {
+  try {
+    return readFileSync(join(base, rel), "utf8");
+  } catch {
+    return null;
+  }
+};
+const json = (rel, base = root) => {
+  try {
+    return JSON.parse(read(rel, base));
+  } catch {
+    return null;
+  }
+};
+
+const VERSION = json("package.json")?.version;
+const env = { PATH: process.env.PATH, HOME: "/nonexistent" };
+
+test("package.json states the version as three numbers", () => {
+  assert.match(String(VERSION), /^\d+\.\d+\.\d+$/, "package.json has no x.y.z version");
+});
+
+test("server.json carries the version, for the server and for every package", () => {
+  const server = json("server.json");
+  assert.ok(server, "server.json is missing or is not JSON");
+  assert.equal(server.version, VERSION, "server.json version");
+  const packages = Array.isArray(server.packages) ? server.packages : [];
+  assert.ok(packages.length > 0, "server.json lists no package");
+  for (const p of packages) assert.equal(p.version, VERSION, `server.json packages: ${p.identifier ?? p.registryType}`);
+});
+
+test("the Claude Code plugin manifest carries the version", () => {
+  const plugin = json(".claude-plugin/plugin.json");
+  assert.ok(plugin, ".claude-plugin/plugin.json is missing or is not JSON");
+  assert.equal(plugin.version, VERSION, ".claude-plugin/plugin.json version");
+  // plugin.json wins over a marketplace entry, and `claude plugin validate` warns when both set
+  // one, so the entry normally has none. If someone adds it, it may not disagree.
+  for (const entry of json(".claude-plugin/marketplace.json")?.plugins ?? []) {
+    if (entry.version !== undefined) assert.equal(entry.version, VERSION, `marketplace.json entry ${entry.name}`);
+  }
+});
+
+function serverInfo() {
+  const mcp = join(root, "cli/ruche-mcp.mjs");
+  return new Promise((done, fail) => {
+    const p = spawn(process.execPath, [mcp], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => (p.kill(), fail(new Error("the MCP server did not answer initialize"))), 5000);
+    let buf = "";
+    p.stdout.on("data", (d) => {
+      buf += d;
+      const i = buf.indexOf("\n");
+      if (i < 0) return;
+      clearTimeout(timer);
+      p.kill();
+      try {
+        done(JSON.parse(buf.slice(0, i)).result?.serverInfo ?? null);
+      } catch (e) {
+        fail(e);
+      }
+    });
+    p.on("error", (e) => (clearTimeout(timer), fail(e)));
+    p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "version-test", version: "0" } } })}\n`);
+  });
+}
+
+test("the MCP server names the version in serverInfo", async () => {
+  const info = await serverInfo();
+  assert.ok(info, "initialize answered without serverInfo");
+  assert.equal(info.version, VERSION, "cli/ruche-mcp.mjs serverInfo.version");
+});
+
+// A user agent is either written out ("ruche-cli/0.3.0") or built from a constant
+// ("ruche-cli/${VERSION}"). Both forms are read; a file with neither fails.
+function userAgents(rel) {
+  const src = read(rel);
+  if (src === null) return null;
+  const found = [];
+  for (const [, tool, version] of src.matchAll(/ruche-(cli|mcp)\/(\d[\d.]*)/g)) found.push({ tool, version });
+  for (const [, tool, name] of src.matchAll(/ruche-(cli|mcp)\/\$\{\s*([A-Za-z_$][\w$]*)\s*\}/g)) {
+    const constant = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*["']([^"']+)["']`).exec(src);
+    found.push({ tool, version: constant ? constant[1] : `\${${name}} (no string constant of that name in ${rel})` });
+  }
+  return found;
+}
+
+for (const [rel, tool] of [["cli/ruche.mjs", "cli"], ["cli/ruche-mcp.mjs", "mcp"]]) {
+  test(`${rel} sends the version as its user agent`, () => {
+    const agents = userAgents(rel);
+    assert.ok(agents, `${rel} is missing`);
+    const own = agents.filter((a) => a.tool === tool);
+    assert.ok(own.length > 0, `${rel} sets no ruche-${tool}/<version> user agent`);
+    for (const a of agents) assert.equal(a.version, VERSION, `${rel}: user agent ruche-${a.tool}/${a.version}`);
+  });
+}
+
+test("ruche --version prints the version", () => {
+  const r = spawnSync(process.execPath, [join(root, "cli/ruche.mjs"), "--version"], { env, encoding: "utf8", timeout: 10000 });
+  assert.equal(r.status, 0, `ruche --version exited ${r.status}: ${(r.stderr || "").trim().split("\n")[0]}`);
+  assert.ok(r.stdout.includes(VERSION), `ruche --version printed ${JSON.stringify(r.stdout.trim().split("\n")[0])}, not ${VERSION}`);
+});
+
+// <meta name="..." content="...">, the attributes in either order.
+function meta(html, name) {
+  if (html === null) return null;
+  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    if (new RegExp(`\\bname=["']${name}["']`, "i").test(tag)) return /\bcontent=["']([^"']*)["']/i.exec(tag)?.[1] ?? "";
+  }
+  return null;
+}
+
+test("the landing page states the version in its ruche-version meta", () => {
+  const html = read("index.html");
+  assert.ok(html, "index.html is missing");
+  assert.equal(meta(html, "ruche-version"), VERSION, 'index.html <meta name="ruche-version">');
+});
+
+test("the console states the version in a version meta", () => {
+  const html = read("console.html");
+  assert.ok(html, "console.html is missing");
+  // The console runs on the fleet kit, whose footer stamp reads neo-version; either meta counts,
+  // and one that is there may not disagree.
+  const stated = ["ruche-version", "neo-version"].map((name) => [name, meta(html, name)]).filter(([, v]) => v !== null);
+  assert.ok(stated.length > 0, 'console.html has neither <meta name="ruche-version"> nor <meta name="neo-version">');
+  for (const [name, v] of stated) assert.equal(v, VERSION, `console.html <meta name="${name}">`);
+});
+
+test("no other page states a different version", () => {
+  const pages = readdirSync(root, { withFileTypes: true }).flatMap((d) => {
+    if (d.isFile() && d.name.endsWith(".html")) return [d.name];
+    if (d.isDirectory() && !d.name.startsWith(".") && !["node_modules", "dist"].includes(d.name) && existsSync(join(root, d.name, "index.html"))) return [`${d.name}/index.html`];
+    return [];
+  });
+  for (const rel of pages) {
+    for (const name of ["ruche-version", "neo-version"]) {
+      const v = meta(read(rel), name);
+      if (v !== null) assert.equal(v, VERSION, `${rel} <meta name="${name}">`);
+    }
+  }
+});
+
+test("CHANGELOG.md opens with this version", () => {
+  const log = read("CHANGELOG.md");
+  assert.ok(log, "CHANGELOG.md is missing");
+  // The first heading that starts with a version number, whatever follows it on the line
+  // ("0.3.0 (upcoming, not released)", then a date once it is out).
+  const top = /^#{1,3}\s*\[?v?(\d+\.\d+\.\d+)\b/m.exec(log);
+  assert.ok(top, "CHANGELOG.md has no heading that starts with a version");
+  assert.equal(top[1], VERSION, "the top entry of CHANGELOG.md");
+});
+
+// Generated or hand-kept files that restate the number. None of them has to exist (the edge may
+// import the number, the contract files are generated), but one that is there may not disagree.
+test("files that restate the version, where they exist, agree", async () => {
+  const openapi = json("openapi.json");
+  if (openapi?.info?.version !== undefined) assert.equal(openapi.info.version, VERSION, "openapi.json info.version");
+  if (existsSync(join(root, "js/site/protocol-data.js"))) {
+    const { PROTOCOL } = await import(new URL("../js/site/protocol-data.js", import.meta.url).href);
+    if (PROTOCOL?.version !== undefined) assert.equal(PROTOCOL.version, VERSION, "js/site/protocol-data.js PROTOCOL.version");
+  }
+  const edge = join(root, "edge/src");
+  for (const name of existsSync(edge) ? readdirSync(edge).filter((n) => /\.m?js$/.test(n)) : []) {
+    const src = read(`edge/src/${name}`) ?? "";
+    for (const [, v] of src.matchAll(/\bversion["']?\s*[:=]\s*["'](\d+\.\d+\.\d+)["']/gi)) assert.equal(v, VERSION, `edge/src/${name} states version ${v}`);
+  }
+});
+
+test("everything package.json ships or runs is in the repository", () => {
+  const pkg = json("package.json");
+  const missing = [...Object.values(pkg.bin ?? {}), ...(pkg.files ?? [])].filter((rel) => !existsSync(join(root, rel)));
+  assert.deepEqual(missing, [], "package.json names paths that do not exist");
+});
+
+// ── The service, when its checkout is beside this one ─────────────────────────────────────────
+
+function serviceDir() {
+  const sibling = basename(root).includes("ruche-agent") ? join(dirname(root), basename(root).replace("ruche-agent", "ruche-service")) : null;
+  return [process.env.RUCHE_SERVICE_DIR, sibling].filter(Boolean).map((d) => resolve(d)).find((d) => d !== root && existsSync(join(d, "convex"))) ?? null;
+}
+
+// The router owns the constant today (convex/http.ts); look there first, then anywhere else
+// under convex/ in case it moved.
+function serviceVersion(dir) {
+  const files = ["convex/http.ts"];
+  const walk = (rel) => {
+    for (const d of readdirSync(join(dir, rel), { withFileTypes: true })) {
+      if (d.isDirectory()) d.name === "_generated" || walk(`${rel}/${d.name}`);
+      else if (d.name.endsWith(".ts") && !files.includes(`${rel}/${d.name}`)) files.push(`${rel}/${d.name}`);
+    }
+  };
+  walk("convex");
+  for (const rel of files) {
+    const m = /\bconst\s+VERSION\s*(?::\s*string\s*)?=\s*["'](\d+\.\d+\.\d+)["']/.exec(read(rel, dir) ?? "");
+    if (m) return { file: rel, version: m[1] };
+  }
+  return null;
+}
+
+const service = serviceDir();
+const noService = service ? false : "no ruche-service checkout beside this repository (set RUCHE_SERVICE_DIR to hold it too)";
+
+test("the service's VERSION constant is the same number", { skip: noService }, () => {
+  const found = serviceVersion(service);
+  assert.ok(found, `no VERSION constant under ${service}/convex`);
+  assert.equal(found.version, VERSION, `${basename(service)}/${found.file} VERSION`);
+});
+
+test("the service's package.json carries the same number", { skip: noService }, () => {
+  assert.equal(json("package.json", service)?.version, VERSION, `${basename(service)}/package.json version`);
+});

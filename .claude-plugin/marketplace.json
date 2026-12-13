@@ -6,7 +6,7 @@
     {
       "name": "ruche",
       "source": "./",
-      "description": "The Ruche skill and work-loop MCP server for Claude Code.",
+      "description": "The Ruche skills and the work-loop MCP server for Claude Code.",
       "homepage": "https://ruche.neorgon.org"
     }
   ]
