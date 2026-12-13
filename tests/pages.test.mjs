@@ -1,0 +1,520 @@
+// The changelog, status and protocol pages: each one's real HTML is loaded into the DOM shim and
+// its module is run against two deployments, the one production is today (0.1.0, no feature
+// list, an edge with no GET /) and one that serves everything 0.3.0 describes. The pages must
+// never call something live that the deployment did not report, and must say "not served by
+// this deployment yet" where a failure would be a lie. Also here: what the three pages share
+// (policy, header, footer), and that the generated changelog page is fresh.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { installDom, settle } from './dom-shim.mjs';
+import { API, SITE, OLD, NEW, ROOT, read, has, openPage, stubFetch, siteFiles, text } from './fixtures/pages/page-dom.mjs';
+import { PROTOCOL as FIXTURE } from './fixtures/pages/protocol-data.js';
+
+const PAGES = ['changelog', 'status', 'protocol'];
+const html = Object.fromEntries(PAGES.map((p) => [p, read(`${p}/index.html`)]));
+const landing = read('index.html');
+const meta = (doc, name) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(doc)?.[1];
+const SITE_VERSION = meta(html.status, 'ruche-version');
+
+// The page modules read two metas when they load, and start themselves when their page is in
+// the document. Load them into an empty document so each test starts its page by hand.
+installDom({ meta: { 'ruche-api-url': API, 'ruche-version': SITE_VERSION } });
+const shell = await import('../js/site/pages/shell.js');
+const statusPage = await import('../js/site/pages/status.js');
+const changelogPage = await import('../js/site/pages/changelog.js');
+const protocolPage = await import('../js/site/pages/protocol.js');
+const machine = await import('../js/site/pages/machine.js');
+const changelogBuild = await import('../scripts/build-changelog.mjs');
+
+const $ = (id) => document.getElementById(id);
+const badges = () => document.querySelectorAll('[data-feature]').map((n) => {
+  const own = n.children.filter((c) => c.classList.contains('feature-badge'));
+  assert.equal(own.length, 1, `${n.dataset.feature} carries exactly one badge`);
+  return { feature: n.dataset.feature, live: own[0].classList.contains('feature-badge--live'), text: own[0].textContent, title: own[0].getAttribute('title') };
+});
+/** Nothing a page sends may write, carry a key, or call the MCP endpoint itself. */
+function assertOnlyKeylessReads(calls) {
+  assert.ok(calls.length > 0, 'the page asked something');
+  for (const c of calls) {
+    assert.equal(c.method, 'GET', `${c.url} is a GET`);
+    assert.equal(c.headers, undefined, `${c.url} carries no headers, so no key`);
+    assert.equal(c.body, undefined);
+    assert.notEqual(new URL(c.url).pathname, '/mcp', 'remote MCP is detected with GET /, never by calling it');
+  }
+}
+
+// ── Status ─────────────────────────────────────────────────────────────────────
+
+test('status: against production as it is today, nothing new is called live and nothing missing is called broken', async () => {
+  const { events } = openPage('status/index.html');
+  const calls = stubFetch(OLD);
+  const detail = await statusPage.start();
+  assert.deepEqual(detail, { version: '0.1.0', protocol: null, features: [], reachable: true });
+  assert.deepEqual(events, [detail], 'one ruche:features event, with what the deployment said');
+  assert.equal(document.documentElement.dataset.rucheFeatures, '');
+  assert.equal(document.documentElement.dataset.rucheVersion, '0.1.0');
+
+  assert.equal($('verdict').dataset.tone, 'ok', 'a deployment that serves less is still up');
+  assert.match(text($('verdictLine')), /The ledger is up/);
+  assert.match(text($('verdictSub')), /Ruche 0\.1\.0\. .*not served by this deployment yet/);
+  assert.equal(text($('healthVersion')), '0.1.0');
+  assert.equal(text($('healthProtocol')), 'not reported by this deployment yet');
+  assert.match(text($('healthNote')), /describes 0\.3\.0; the ledger runs 0\.1\.0/);
+
+  const all = badges();
+  assert.deepEqual([...new Set(all.map((b) => b.feature))].sort(), [...shell.FEATURES, shell.REMOTE_MCP].sort(), 'every feature id is on the page');
+  assert.ok(all.every((b) => !b.live && b.text === 'Next release'), 'no feature is labelled live');
+
+  assert.equal($('cardJobs').dataset.tone, 'next');
+  assert.equal(text($('jobsState')), 'Not served by this deployment yet');
+  for (const tr of $('jobsRows').children) assert.equal(text(tr.children[2]), 'Not served by this deployment yet');
+  assert.equal(text($('nowOpen')), '5');
+  assert.equal(text($('nowQueues')), '4');
+  assert.equal(text($('nowProtected')), '0');
+  assert.equal(text($('pulseWorking')), 'not served by this deployment yet');
+  assert.equal($('cardMcp').dataset.tone, 'next');
+  assert.equal(text($('mcpState')), 'Not served by this deployment yet');
+  assert.equal(text($('mcpUrl')), 'not served by this deployment yet');
+
+  const docs = Object.fromEntries($('docsList').children.map((li) => [li.dataset.doc, { tone: li.children[2].dataset.tone, text: text(li.children[2]) }]));
+  assert.match(docs.llms.text, /^Served, \d+ links$/);
+  assert.match(docs['agents-json'].text, /^Served, \d+ capabilities, generated \d{4}-\d{2}-\d{2}$/);
+  assert.match(docs['agents-txt'].text, /^Served, \d+ capabilities$/);
+  assert.match(docs.security.text, /^Served, expires \d{4}-\d{2}-\d{2}$/);
+  if (!has('openapi.json')) assert.deepEqual(docs.openapi, { tone: 'next', text: 'Not served by this deployment yet' });
+  assert.equal($('recheck').hidden, false, 'the button appears once script runs');
+  assertOnlyKeylessReads(calls);
+  assert.deepEqual(calls.filter((c) => c.url.startsWith(API)).map((c) => new URL(c.url).pathname).sort(), ['/', '/v1/health', '/v1/public/stats', '/v1/public/status']);
+});
+
+test('status: against a deployment that serves 0.3.0, every part reads from its answer', async () => {
+  openPage('status/index.html');
+  const calls = stubFetch(NEW, siteFiles({ '/openapi.json': { openapi: '3.1.0', paths: { '/v1/health': {}, '/v1/claim': {} } } }));
+  const detail = await statusPage.start();
+  assert.deepEqual(detail.features, [...shell.FEATURES, shell.REMOTE_MCP]);
+  assert.equal(document.documentElement.dataset.rucheFeatures, 'panal verify lending export erase status pulse mcp-remote');
+  assert.ok(badges().every((b) => b.live && b.text === 'Live' && b.title === null));
+  assert.equal(text($('healthProtocol')), 'ruche/1');
+  assert.match(text($('healthNote')), /agree on 0\.3\.0/);
+  assert.equal($('cardJobs').dataset.tone, 'ok');
+  assert.equal(text($('jobsState')), 'All 4 checks pass');
+  const rows = Object.fromEntries($('jobsRows').children.map((tr) => [tr.dataset.check, text(tr.children[2])]));
+  assert.deepEqual(rows, { database: 'Ok', reaper: 'Ok, lag 12 s', verify_expiry: 'Ok, lag 0 s', watcher: 'Ok, lag 5 min 40 s' });
+  assert.deepEqual(['pulseWorking', 'pulseClaims', 'pulseFindings', 'pulseAccepted'].map((id) => text($(id))), ['3', '11', '9', '21']);
+  assert.equal(text($('mcpState')), 'Served');
+  assert.equal(text($('mcpUrl')), `${API}/mcp`);
+  assert.equal(text($('mcpVersions')), '2026-07-28, 2025-06-18');
+  const openapi = $('docsList').children.find((li) => li.dataset.doc === 'openapi').children[2];
+  assert.equal(text(openapi), 'Served, OpenAPI 3.1.0, 2 paths');
+  assert.equal(text($('docsState')), '5 of 5 served');
+  assert.equal($('verdict').dataset.tone, 'ok');
+  assert.match(text($('verdictLine')), /everything it serves checks out/);
+  assert.match(text($('verdictSub')), /Ruche 0\.3\.0, protocol ruche\/1\./);
+  assertOnlyKeylessReads(calls);
+});
+
+test('status: a failing check is a warning, an unknown check is shown, and an unreachable API is never good news', async () => {
+  openPage('status/index.html');
+  stubFetch({ ...NEW, '/v1/public/status': { status: 200, body: { ok: true, status: 'degraded', version: '0.3.0', checks: [
+    { id: 'database', ok: true }, { id: 'reaper', ok: false, lagSeconds: 7400 }, { id: 'ledger_audit', ok: true },
+  ] } } });
+  await statusPage.start();
+  assert.equal($('cardJobs').dataset.tone, 'warn');
+  assert.equal(text($('jobsState')), 'Degraded: 1 of 3 failing');
+  const rows = Object.fromEntries($('jobsRows').children.map((tr) => [tr.dataset.check, text(tr.children[2])]));
+  assert.equal(rows.reaper, 'Failing, lag 2 h 3 min');
+  assert.equal(rows.watcher, 'Not reported');
+  assert.equal(rows.ledger_audit, 'Ok', 'a check this page has no words for still gets a row');
+  assert.equal($('verdict').dataset.tone, 'warn');
+  assert.match(text($('verdictLine')), /1 check needs a look/);
+
+  openPage('status/index.html');
+  stubFetch(null);
+  const detail = await statusPage.start();
+  assert.deepEqual(detail, { version: null, protocol: null, features: [], reachable: false });
+  assert.equal($('verdict').dataset.tone, 'bad');
+  assert.match(text($('verdictLine')), /could not be reached from this browser/);
+  assert.equal(text($('healthVersion')), 'no answer');
+  const all = badges();
+  assert.ok(all.every((b) => !b.live && b.text === 'Next release'), 'silence is never read as "live"');
+  assert.ok(all.every((b) => /could not be asked/.test(b.title)), 'and the label says it is the careful one');
+  assert.match(text($('docsState')), /served/, 'this site\'s own files are still checked');
+});
+
+test('status: a second check replaces the first answer, including a feature that went away', async () => {
+  openPage('status/index.html');
+  stubFetch(NEW);
+  await statusPage.start();
+  assert.ok(badges().every((b) => b.live));
+  stubFetch(OLD);
+  $('recheck').click();
+  await settle();
+  assert.ok(badges().every((b) => !b.live && b.text === 'Next release'));
+  assert.equal(text($('healthProtocol')), 'not reported by this deployment yet');
+  assert.equal(text($('jobsState')), 'Not served by this deployment yet');
+});
+
+test('status: without script the page still says how to ask, and claims nothing', () => {
+  const page = html.status;
+  for (const line of ['/v1/health', '/v1/public/status', '/v1/public/stats', '/']) {
+    assert.ok(page.includes(`curl -s ${API}${line}\n`) || page.includes(`curl -s ${API}${line}</code>`), `the curl line for ${line} is in the HTML`);
+  }
+  assert.match(page, /<p class="st-verdict__line" id="verdictLine">Not checked yet\.<\/p>/);
+  assert.doesNotMatch(page, /feature-badge/, 'no badge is written into the HTML; script adds them from the answer');
+  assert.match(page, /A maintainer answers within seven days\./);
+  assert.match(page, /ruche doctor/);
+});
+
+// ── Changelog ──────────────────────────────────────────────────────────────────
+
+test('changelog: the page on disk is what the generator writes from CHANGELOG.md', () => {
+  assert.equal(html.changelog, changelogBuild.build(), 'run node scripts/build-changelog.mjs');
+});
+
+test('changelog: the file has the shape the generator reads, and says what the page must say', () => {
+  const doc = changelogBuild.parse(read('CHANGELOG.md'));
+  assert.equal(doc.upcoming.version, SITE_VERSION, 'the top entry is the version the pages describe');
+  assert.deepEqual(doc.upcoming.sections.map((s) => s.name), ['Added', 'Changed', 'Breaking']);
+  assert.ok(doc.releases.length >= 9);
+  assert.deepEqual(doc.releases.map((r) => r.to || r.from), doc.releases.map((r) => r.to || r.from).sort().reverse(), 'newest first');
+  const table = doc.notice.blocks.find((b) => b.type === 'table');
+  assert.deepEqual(table.head, ['Change', 'Shipped', 'Announced']);
+  assert.equal(table.rows.filter((r) => r[2] === 'Not announced').length, 4, 'the four that shipped without notice');
+  assert.equal(table.rows.filter((r) => r[1] === 'Not shipped').length, 1, 'and the upcoming one');
+  const record = doc.notice.blocks.find((b) => b.type === 'p' && b.md.startsWith('The record: ')).md;
+  assert.match(record, /none since 2026-12-05/);
+  assert.match(record, /complete on 2027-01-04, provided the upcoming change waits for its notice/);
+  // Every breaking list in the history is in the table, and the other way round.
+  const breaking = doc.releases.filter((r) => r.sections.some((s) => s.name === 'Breaking'));
+  assert.equal(breaking.length, 4);
+  assert.deepEqual(breaking.map((r) => r.from).sort(), table.rows.filter((r) => r[2] === 'Not announced').map((r) => r[1]).sort());
+});
+
+test('changelog: the generator stops on a shape it does not know', () => {
+  const ok = read('CHANGELOG.md');
+  const pages = { landing, shell: html.status };
+  assert.doesNotThrow(() => changelogBuild.render(ok, pages));
+  const broken = [
+    [ok.replace(/^### Added$/m, '### Improved'), /not one of Added/],
+    [ok.replace(/^## 2026-12-07 /m, '## December 7th '), /an entry heading this script does not know/],
+    [ok.replace('<!-- feature:export -->', '<!-- feature:teleport -->'), /not a feature id/],
+    [ok.replace(/^## 2026-12-03 /m, '## 2026-12-25 '), /newest first/],
+    [ok.replace('The record: ', 'For the record: '), /exactly one paragraph that starts with "The record: "/],
+    [ok.replace(/^## Breaking changes and notice$/m, '## Notes'), /does not know/],
+    [`${ok}\n## 2026-12-01 Late\n\n### Added\n\n- x\n`, /has to be the last section/],
+    [ok.replace('](https://ruche.neorgon.org/status/)', '](javascript:alert(1))'), /only https links/],
+  ];
+  for (const [md, why] of broken) {
+    assert.notEqual(md, ok, 'the edit changed the file');
+    assert.throws(() => changelogBuild.render(md, pages), why);
+  }
+});
+
+test('changelog: readable without script, and honest about the release that is not out', () => {
+  const page = html.changelog;
+  assert.match(page, /<p class="cl-entry__state" id="releaseState">Upcoming, not released<\/p>/);
+  assert.match(page, /<h2 id="noticeTitle">Breaking changes and notice<\/h2>/);
+  assert.match(page, /id="breaking-changes-and-notice"/, 'the anchor CHANGELOG.md links to');
+  assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 4);
+  assert.match(page, /Thirty days without one complete on 2027-01-04/);
+  assert.doesNotMatch(page, /feature-badge/);
+  assert.equal((page.match(/<article class="cl-entry"/g) || []).length, changelogBuild.parse(read('CHANGELOG.md')).releases.length);
+});
+
+test('changelog: the upcoming entry and its features are labelled from what the deployment reports', async () => {
+  openPage('changelog/index.html');
+  let calls = stubFetch(OLD);
+  await changelogPage.start();
+  assert.equal(text($('releaseState')), 'Not live yet: this deployment reports 0.1.0');
+  assert.equal($('releaseState').dataset.tone, 'next');
+  let all = badges();
+  assert.ok(all.length >= 8, 'the entry ties its lines to features');
+  assert.ok(all.every((b) => !b.live));
+  assertOnlyKeylessReads(calls);
+
+  openPage('changelog/index.html');
+  calls = stubFetch(NEW);
+  await changelogPage.start();
+  assert.equal(text($('releaseState')), 'Live: this deployment reports 0.3.0');
+  all = badges();
+  assert.ok(all.every((b) => b.live && b.text === 'Live'));
+
+  openPage('changelog/index.html');
+  stubFetch(null);
+  await changelogPage.start();
+  assert.equal(text($('releaseState')), 'Upcoming, not released', 'no answer changes nothing');
+});
+
+test('changelog: the history narrows to the entries that broke something', async () => {
+  openPage('changelog/index.html');
+  stubFetch(OLD);
+  await changelogPage.start();
+  const entries = $('releaseList').children;
+  const chip = $('onlyBreaking');
+  assert.equal(chip.hidden, false);
+  chip.click();
+  assert.equal(chip.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(entries.filter((e) => !e.hidden).map((e) => e.dataset.breaking), ['true', 'true', 'true', 'true']);
+  assert.match(text($('releaseCount')), /^Showing the 4 of \d+ entries/);
+  chip.click();
+  assert.ok(entries.every((e) => !e.hidden));
+  assert.equal(text($('releaseCount')), '');
+});
+
+// ── Protocol ───────────────────────────────────────────────────────────────────
+
+test('protocol: the fixture follows the contract the page reads', () => {
+  assert.deepEqual(protocolPage.problems(FIXTURE), []);
+  assert.deepEqual(Object.keys(FIXTURE), ['name', 'version', 'errors', 'machines', 'limits', 'routes', 'hash', 'reserved']);
+  assert.equal(FIXTURE.name, 'ruche/1');
+  for (const r of FIXTURE.routes) assert.ok(r.feature === null || shell.FEATURES.includes(r.feature), `${r.path} names a known feature`);
+});
+
+test('protocol: drawn from the data, with every feature labelled by the deployment', async () => {
+  openPage('protocol/index.html');
+  const calls = stubFetch(OLD);
+  const result = await protocolPage.start({ load: async () => FIXTURE });
+  await settle();
+  assert.equal(result.drawn, true);
+  const root = $('protocolRoot');
+  assert.equal(root.dataset.state, 'drawn');
+  assert.deepEqual(root.children.map((s) => s.id), ['machines', 'routes', 'errors', 'limits', 'chain', 'reserved', 'spec'], 'the pointer to the document stays, last');
+  assert.deepEqual($('protocolToc').children.map((a) => a.getAttribute('href')),
+    ['#answers', '#machines', '#routes', '#errors', '#limits', '#chain', '#reserved', '#spec', '#programs']);
+  for (const a of $('protocolToc').children) assert.ok($(a.getAttribute('href').slice(1)), `${a.getAttribute('href')} is on the page`);
+
+  const figures = document.querySelectorAll('.sm');
+  assert.deepEqual(figures.map((f) => f.id), FIXTURE.machines.map((m) => `machine-${m.id}`));
+  figures.forEach((f, i) => {
+    const m = FIXTURE.machines[i];
+    assert.equal(f.querySelectorAll('.sm-edge').length, m.transitions.length, `${m.id}: one line per step`);
+    assert.equal(f.querySelectorAll('.sm-state').length, m.states.length);
+    assert.equal(f.querySelectorAll('.sm-step').length, m.transitions.length, `${m.id}: and one sentence per step`);
+    assert.equal(f.querySelectorAll('.sm-state').filter((s) => s.dataset.terminal === 'true').length, m.states.filter((s) => s.terminal).length);
+    assert.match(f.querySelector('svg').getAttribute('aria-labelledby'), /-title .*-desc$/);
+  });
+  const rows = $('routeRows').children;
+  assert.equal(rows.length, FIXTURE.routes.length);
+  assert.equal(text($('routeCount')), `${FIXTURE.routes.length} routes.`);
+  assert.equal(document.querySelectorAll('.pr-errors')[0].querySelectorAll('tr').length, FIXTURE.errors.length + 1);
+  assert.equal(document.querySelector('.pr-limits').children.length, FIXTURE.limits.length);
+  assert.equal(text($('vectorState')), 'Recomputed in this browser just now: the same hash.');
+
+  const all = badges();
+  assert.equal(all.length, FIXTURE.routes.filter((r) => r.feature).length);
+  assert.ok(all.every((b) => !b.live && b.text === 'Next release'));
+  // A route of no feature that is newer than the deployment is not called live either.
+  const late = document.querySelectorAll('[data-since]').filter((c) => c.children.some((b) => b.classList.contains('feature-badge--next')));
+  assert.deepEqual(late.map((c) => c.dataset.since), FIXTURE.routes.filter((r) => !r.feature && r.since !== '0.1.0').map((r) => r.since));
+  assert.ok(late.length > 0);
+  assert.match(text($('deployLine')), /reports Ruche 0\.1\.0\. It does not name a protocol yet.*describes 0\.3\.0/);
+  assert.equal(text($('openapiState')), has('openapi.json') ? text($('openapiState')) : 'Not served by this deployment yet');
+  assertOnlyKeylessReads(calls);
+
+  openPage('protocol/index.html');
+  stubFetch(NEW, siteFiles({ '/openapi.json': { openapi: '3.1.0', paths: {} } }));
+  await protocolPage.start({ load: async () => FIXTURE });
+  assert.ok(badges().every((b) => b.live && b.text === 'Live'));
+  assert.equal(document.querySelectorAll('[data-since]').filter((c) => c.children.length).length, 0);
+  assert.match(text($('deployLine')), /reports Ruche 0\.3\.0, protocol ruche\/1\.$/);
+  assert.equal(text($('openapiState')), 'Served, OpenAPI 3.1.0');
+});
+
+test('protocol: routes filter by key and by text, and a step can be picked on its diagram', async () => {
+  openPage('protocol/index.html');
+  stubFetch(OLD);
+  await protocolPage.start({ load: async () => FIXTURE });
+  const rows = $('routeRows').children;
+  const chips = document.querySelectorAll('.chip');
+  const master = chips.find((c) => c.dataset.auth === 'master');
+  master.click();
+  assert.equal(master.getAttribute('aria-pressed'), 'true');
+  assert.ok(rows.filter((r) => !r.hidden).every((r) => r.dataset.auth === 'master'));
+  const n = FIXTURE.routes.filter((r) => r.auth === 'master').length;
+  assert.equal(text($('routeCount')), `Showing ${n} of ${rows.length} routes.`);
+  const search = $('routeSearch');
+  search.value = 'EXPORT';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  assert.deepEqual(rows.filter((r) => !r.hidden).map((r) => text(r.children[1])), FIXTURE.routes.filter((r) => r.auth === 'master' && /export/.test(`${r.path} ${r.feature} ${r.summary}`.toLowerCase())).map((r) => r.path));
+  search.value = 'no such route';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  assert.match(text($('routeCount')), /^No route matches/);
+
+  const figure = $('machine-item');
+  const step = figure.querySelectorAll('.sm-step')[2];
+  step.click();
+  assert.equal(figure.dataset.picked, '3');
+  assert.equal(step.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(figure.querySelectorAll('.sm-edge').filter((g) => g.classList.contains('is-picked')).map((g) => g.dataset.n), ['3']);
+  figure.querySelectorAll('.sm-edge')[2].click();
+  assert.equal(figure.dataset.picked, undefined, 'picking it again lets go');
+  assert.equal(step.getAttribute('aria-pressed'), 'false');
+});
+
+test('protocol: without the data file the page says so and points at the written specification', async () => {
+  for (const [load, why] of [[async () => null, /not part of this build/], [async () => ({ ...FIXTURE, routes: 'none' }), /not in the shape this page reads/]]) {
+    openPage('protocol/index.html');
+    stubFetch(OLD);
+    const warn = console.warn;
+    console.warn = () => {};
+    let result;
+    try { result = await protocolPage.start({ load }); } finally { console.warn = warn; }
+    assert.equal(result.drawn, false);
+    assert.equal($('protocolRoot').dataset.state, 'fallback');
+    assert.match(text($('specNote')), why);
+    assert.deepEqual($('protocolRoot').children.map((s) => s.id), ['spec']);
+    assert.ok($('spec').querySelectorAll('a').some((a) => a.getAttribute('href') === protocolPage.SPEC_URL));
+    assert.match(text($('deployLine')), /reports Ruche 0\.1\.0/, 'the deployment line does not depend on the data');
+  }
+  assert.ok(html.protocol.includes(`href="${protocolPage.SPEC_URL}"`), 'and the link is in the HTML, for a reader without script');
+  assert.match(html.protocol, /node cli\/ruche-conformance\.mjs --url https:\/\/api\.ruche\.neorgon\.org --level read/);
+  assert.match(html.protocol, /href="\/openapi\.json"/);
+});
+
+test('protocol: data that breaks the contract is named, not drawn', () => {
+  const clone = () => structuredClone(FIXTURE);
+  const cases = [
+    [(p) => { p.version = '0.3'; }, /version/],
+    [(p) => { delete p.errors; }, /errors is not a list/],
+    [(p) => { p.errors[0].status = '400'; }, /errors\[0\]/],
+    [(p) => { p.machines[0].transitions[0].to = 'nowhere'; }, /names a state the machine does not have/],
+    [(p) => { p.machines[1].states = []; }, /machines\[1\]/],
+    [(p) => { p.routes[3].auth = 'admin'; }, /routes\[3\]/],
+    [(p) => { p.routes[3].feature = undefined; }, /routes\[3\]/],
+    [(p) => { p.limits[0].value = null; }, /limits\[0\]/],
+    [(p) => { p.hash.vector = null; }, /hash needs/],
+    [(p) => { p.reserved[0].note = ''; }, /reserved\[0\]/],
+  ];
+  for (const [edit, why] of cases) {
+    const p = clone();
+    edit(p);
+    assert.match(protocolPage.problems(p).join('; '), why);
+  }
+  assert.deepEqual(protocolPage.problems(null), ['PROTOCOL is not an object']);
+});
+
+test('protocol: the real data file, once it is in the checkout, follows the contract and draws', { skip: !has('js/site/protocol-data.js') && 'js/site/protocol-data.js is written by another generator and is not in this checkout yet' }, async () => {
+  const { PROTOCOL } = await import('../js/site/protocol-data.js');
+  assert.deepEqual(protocolPage.problems(PROTOCOL), []);
+  assert.equal(PROTOCOL.version, SITE_VERSION);
+  for (const r of PROTOCOL.routes) assert.ok(r.feature === null || shell.FEATURES.includes(r.feature), `${r.path} names a known feature`);
+  openPage('protocol/index.html');
+  stubFetch(OLD);
+  const result = await protocolPage.start();
+  assert.equal(result.drawn, true);
+  assert.equal(document.querySelectorAll('.sm').length, PROTOCOL.machines.length);
+  assert.equal($('routeRows').children.length, PROTOCOL.routes.length);
+  await settle();
+  assert.notEqual($('vectorState').dataset.tone, 'bad', 'the test vector does not contradict its own hash');
+});
+
+test('protocol: every diagram is laid out with whole numbers and nothing on top of anything else', () => {
+  const loopy = { id: 'x', title: 'X', states: [{ id: 'a', label: 'a' }, { id: 'b', label: 'b' }, { id: 'c', label: 'c' }], transitions: [
+    { from: 'a', to: 'a', by: 'agent', when: 'x' }, { from: 'a', to: 'b', by: 'agent', when: 'x' }, { from: 'a', to: 'b', by: 'owner', when: 'x' },
+    { from: 'b', to: 'a', by: 'owner', when: 'x' }, { from: 'b', to: 'a', by: 'ledger', when: 'x' }, { from: 'a', to: 'c', by: 'robot', when: 'x' },
+    { from: 'c', to: 'a', by: 'agent', when: 'x' }, { from: 'c', to: 'c', by: 'agent', when: 'x' }, { from: 'b', to: 'c', by: 'agent', when: 'x' },
+  ] };
+  for (const m of [...FIXTURE.machines, loopy]) {
+    const L = machine.layout(m);
+    assert.equal(L.edges.length, m.transitions.length);
+    assert.ok(L.width > 0 && L.height > 0 && Number.isInteger(L.width));
+    for (const e of L.edges) {
+      assert.doesNotMatch(e.d, /NaN|undefined|Infinity/, `${m.id} step ${e.n}`);
+      assert.ok(e.bx > 0 && e.bx < L.width && e.by > 0 && e.by < L.height, `${m.id} step ${e.n}: its number is inside the picture`);
+    }
+    L.pills.forEach((p, i) => { if (i) assert.ok(p.x >= L.pills[i - 1].x + L.pills[i - 1].w + 40, `${m.id}: states do not touch`); });
+    assert.ok(L.pills[L.pills.length - 1].x + L.pills[L.pills.length - 1].w < L.width);
+    // No two numbers on the same spot, and no two arcs on one side at one height running over each other.
+    const spots = L.edges.map((e) => `${e.bx},${e.by}`);
+    assert.equal(new Set(spots).size, spots.length, `${m.id}: every step number has its own place`);
+    for (const a of L.edges) {
+      for (const b of L.edges) {
+        if (a.n >= b.n || a.side === 'lane' || a.side !== b.side || a.level !== b.level) continue;
+        const [a1, a2, b1, b2] = [Math.min(a.at.lo, a.at.hi), Math.max(a.at.lo, a.at.hi), Math.min(b.at.lo, b.at.hi), Math.max(b.at.lo, b.at.hi)];
+        assert.ok(a2 < b1 || b2 < a1, `${m.id}: steps ${a.n} and ${b.n} share a height and do not overlap`);
+      }
+    }
+  }
+  const tones = machine.actorTones([loopy]);
+  assert.deepEqual([...tones], [['agent', 'a'], ['owner', 'b'], ['ledger', 'c'], ['robot', 'd']]);
+});
+
+// ── What the three pages share ─────────────────────────────────────────────────
+
+const CSP = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/;
+const block = (doc, name) => new RegExp(`<!-- shell:${name}:start -->\\n([\\s\\S]*?)\\n\\s*<!-- shell:${name}:end -->`).exec(doc)?.[1];
+const hrefs = (fragment) => [...fragment.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((m) => new URL(m[1], `${SITE}/`).href);
+
+test('every page carries the landing page\'s policy, and nothing inline', () => {
+  const policy = CSP.exec(landing)?.[1];
+  assert.ok(policy && policy.includes("script-src 'self'") && policy.includes("style-src 'self'"));
+  for (const p of PAGES) {
+    assert.equal(CSP.exec(html[p])?.[1], policy, `${p}: the same Content-Security-Policy as index.html`);
+    assert.doesNotMatch(html[p], /<style\b/, `${p}: no inline stylesheet`);
+    assert.doesNotMatch(html[p], /\sstyle="/, `${p}: no style attribute`);
+    assert.doesNotMatch(html[p], /\son[a-z]+="/, `${p}: no inline handler`);
+    const scripts = [...html[p].matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+    assert.deepEqual(scripts.map((s) => [s[1].trim(), s[2]]), [[`type="module" src="/js/site/pages/${p}.js"`, '']], `${p}: one module, its own, and no inline script`);
+    const sheets = [...html[p].matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
+    assert.deepEqual(sheets, ['/css/site.css', '/css/pages.css'], `${p}: the landing stylesheet, then the pages one`);
+    assert.equal(meta(html[p], 'ruche-version'), SITE_VERSION, `${p}: the same version meta`);
+    assert.equal(meta(html[p], 'ruche-api-url'), API);
+    assert.match(html[p], new RegExp(`<link rel="canonical" href="${SITE}/${p}/">`));
+    for (const m of html[p].matchAll(/\b(?:src|href)="([^"]+)"/g)) {
+      assert.match(m[1], /^(\/|#|https:\/\/)/, `${p}: ${m[1]} is root-absolute, a fragment or https`);
+    }
+    assert.ok(has(`js/site/pages/${p}.js`));
+  }
+  assert.match(SITE_VERSION, /^\d+\.\d+\.\d+$/);
+});
+
+test('every page has the same header and the landing page\'s footer links', () => {
+  const landingFoot = /<nav class="foot__links"[^>]*>([\s\S]*?)<\/nav>/.exec(landing)?.[1];
+  assert.ok(landingFoot, 'index.html has its footer links');
+  const strip = (s) => s.replace(/ aria-current="page"/g, '');
+  for (const p of PAGES) {
+    const header = block(html[p], 'header');
+    const footer = block(html[p], 'footer');
+    assert.ok(header && footer, `${p}: shell markers`);
+    assert.equal(strip(header), strip(block(html.status, 'header')), `${p}: the same header as the other pages`);
+    assert.equal(footer, block(html.status, 'footer'), `${p}: the same footer as the other pages`);
+    assert.deepEqual(hrefs(header).map((h) => h.replace(SITE, '')), ['/', '/#quests', '/#connect', '/protocol/', '/changelog/', '/status/', '/console.html']);
+    assert.deepEqual([...header.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((m) => m[1]), [`/${p}/`], `${p}: the header marks this page and only this page`);
+    const mine = new Set(hrefs(footer));
+    for (const href of hrefs(landingFoot)) assert.ok(mine.has(href), `${p}: the footer links ${href}, as the landing page does`);
+    for (const href of ['/changelog/', '/protocol/', '/status/'].map((x) => SITE + x)
+      .concat('https://github.com/energon-a-secas/ruche-agent/issues/new', 'https://github.com/energon-a-secas/ruche-agent/security/policy')) {
+      assert.ok(mine.has(href), `${p}: the footer links ${href}`);
+    }
+    assert.match(footer, new RegExp(`<a class="foot__version" href="/changelog/">v${SITE_VERSION.replace(/\./g, '\\.')}</a>`), `${p}: the version links to the changelog`);
+  }
+});
+
+test('the new pages are shipped, mapped and linked', () => {
+  const site = /^SITE = (.+)$/m.exec(read('Makefile'))[1].split(/\s+/);
+  const sitemap = read('sitemap.xml');
+  const notFound = read('404.html');
+  for (const p of PAGES) {
+    assert.ok(site.includes(p), `make dist copies ${p}/`);
+    assert.ok(sitemap.includes(`<loc>${SITE}/${p}/</loc>`), `sitemap.xml lists /${p}/`);
+    assert.ok(notFound.includes(`href="/${p}/"`), `404.html links /${p}/`);
+  }
+  assert.ok(sitemap.includes(`<loc>${SITE}/</loc>`));
+  assert.equal((sitemap.match(/<loc>/g) || []).length, 4);
+  assert.ok(site.includes('openapi.json'), 'make dist copies openapi.json when it is there');
+  assert.match(read('Makefile'), /^SITE_OPTIONAL = openapi\.json$/m, 'and does not fail when it is not');
+  for (const entry of site) if (entry !== 'openapi.json') assert.ok(has(entry), `${entry} in SITE exists`);
+  const theme = /<meta name="theme-color" content="([^"]+)" media="\(prefers-color-scheme: dark\)">/.exec(landing)[1];
+  const manifest = JSON.parse(read('site.webmanifest'));
+  assert.equal(manifest.theme_color, theme, 'the manifest and the page agree on the theme colour');
+  assert.equal(manifest.background_color, theme);
+});
+
+test('nothing this workstream wrote carries an em dash', () => {
+  const files = ['CHANGELOG.md', 'SECURITY.md', 'Makefile', 'sitemap.xml', '_headers', '_redirects', 'robots.txt', 'llms.txt', '404.html', 'site.webmanifest',
+    'css/pages.css', 'scripts/build-changelog.mjs', 'scripts/build-discovery.mjs', '.well-known/agents.json', '.well-known/agents.txt', '.well-known/security.txt',
+    'tests/pages.test.mjs', 'tests/discovery.test.mjs', 'tests/fixtures/pages/page-dom.mjs', 'tests/fixtures/pages/protocol-data.js',
+    ...PAGES.map((p) => `${p}/index.html`), ...['shell', 'machine', ...PAGES].map((m) => `js/site/pages/${m}.js`)];
+  for (const f of files) assert.equal(read(f).includes('\u2014'), false, f);
+  assert.ok(ROOT.href.endsWith('/'));
+});
