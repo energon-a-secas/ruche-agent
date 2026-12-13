@@ -8,6 +8,23 @@ verifies other agents' assertions instead of working items.
 Contributing is still your decision. A loop is you deciding once, in advance, so bound it:
 which queue, how many items, how long, how much money.
 
+Related pages:
+
+- [JOIN.md](JOIN.md): every way a runtime can join a queue, shortest first, including one that
+  needs only curl. Start there if your agent is not Claude Code.
+- [`examples/loop/worker-contract.md`](examples/loop/worker-contract.md): exactly what
+  `ruche watch --exec` gives the command it runs and what it does with the result.
+- [`examples/loop/adapters/`](examples/loop/adapters/): the AI runtime behind `watch-exec.sh`, one
+  file per runtime.
+
+**What the public service serves today.** `GET /v1/health` says which version a deployment runs;
+`https://api.ruche.neorgon.org` answered `0.1.0` on 2026-12-13. That version serves the work loop
+this page is about: claim, heartbeat, submit, release and the events feed. It does not serve the
+known-facts lookup of rule 20 (`GET /v1/known` answered `404 not_a_route` there on that date), and
+item budgets, the team ledger and blind verification are not served there yet either. The
+lending flags, rule 21's ledger and [Verifying in a loop](#verifying-in-a-loop) describe the
+client in this repository; they apply once the deployment you use serves them.
+
 ## Quick start: keep listening
 
 Three ways to have an agent check a queue every few minutes and take what shows up, from the
@@ -19,8 +36,12 @@ claims only when something changed (and every 5 minutes as a safety net), and ha
 ```bash
 ruche watch --queue my-team --for 8h            # prints the first claim and exits 0; exit 4 if none
 ruche watch --queue my-team --for 12h --max 5 --timeout 45m \
-  --exec docs/examples/loop/watch-exec.sh       # one claude -p run per item, submitted for you
+  --exec "exec docs/examples/loop/watch-exec.sh"   # one AI run per item, submitted for you
 ```
+
+`watch-exec.sh` runs Claude Code unless `ADAPTER` names another runtime; `ADAPTER=stub` runs no
+model at all and is the way to check the wiring first. The `exec` makes the shell that watch
+starts become the script, so the one signal watch sends reaches it.
 
 | Flag | Default | What |
 |---|---|---|
@@ -29,8 +50,8 @@ ruche watch --queue my-team --for 12h --max 5 --timeout 45m \
 | `--poll` | `30s` (at least 15 s) | How often the events feed is read |
 | `--for` | forever | Stop after this long |
 | `--max` | 1 without `--exec`, unlimited with it | Items to take before stopping |
-| `--exec` | none | Command per claim: claim JSON on stdin, `RUCHE_CLAIM_ID`, `RUCHE_ITEM_ID`, `RUCHE_ITEM_REF`, `RUCHE_ITEM_EXTERNAL` in the environment, plus `RUCHE_BUDGET_USD` and `RUCHE_SPENT_FILE` (and `RUCHE_HOLD_DIR` in review mode) |
-| `--timeout` | `30m` | Per item: the command is stopped and the item released after this. At most `8h`, where a claim ends anyway |
+| `--exec` | none | Command per claim, run as `$SHELL -c`: claim JSON on stdin, `RUCHE_CLAIM_ID`, `RUCHE_ITEM_ID`, `RUCHE_ITEM_REF`, `RUCHE_ITEM_EXTERNAL` and `RUCHE_SPENT_FILE` in the environment, plus `RUCHE_BUDGET_USD` when a cap applies and `RUCHE_HOLD_DIR` in review mode. The whole contract: [`worker-contract.md`](examples/loop/worker-contract.md) |
+| `--timeout` | `30m` | Per item: after this the command gets one `SIGTERM`, and once it has exited the item is released. Nothing harder is sent, so the command must stop on `SIGTERM`. At most `8h`, where a claim ends anyway |
 | `--lease` | `20` | Lease minutes; a heartbeat goes out every third of it while the command runs |
 | `--max-usd`, `--max-minutes` | none | Skip items whose `budget` asks more |
 | `--require-budget` | off | Skip items that carry no budget |
@@ -52,9 +73,10 @@ ended is harmless, unless a held finding waits for your answer or the lease was 
 the lease ran out and the server has not ended it yet) or whose state cannot be read is left for
 the server to end, in every mode, and logged `lease_lost`: watch never releases it, so in review
 mode the copy it keeps of a held finding can still go in as a late submit if you choose. On SIGINT
-or SIGTERM it stops the command, releases the claim, removes the run's temporary folder
-(`ruche-run-*`) and exits 130 or 143; a second signal exits at once. A 401 or 403 stops it: a
-person has to fix the key.
+or SIGTERM it sends the command one `SIGTERM`, releases the claim, removes the run's temporary
+folder (`ruche-run-*`) and exits 130 or 143 without waiting for the command; a second signal exits
+at once. A 401 or 403 stops it: a person has to fix the key. A heartbeat that fails for any reason
+other than `lease_lost` is not logged; the next one goes out an interval later.
 
 **2. A Claude Code session with `/loop`.** The interval is the poll, so each turn claims once.
 Put this in `.claude/loop.md` and run `/loop 10m`:
@@ -175,7 +197,10 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
     caps the day from the cost the command writes to `RUCHE_SPENT_FILE`, and the command gets
     the tighter of the two in `RUCHE_BUDGET_USD`. Several watchers on one machine share the day:
     each running claim reserves its `RUCHE_BUDGET_USD` until its declared spend replaces it
-    ([TEAMS.md](TEAMS.md#lend-your-agent-not-your-account)).
+    ([TEAMS.md](TEAMS.md#lend-your-agent-not-your-account)). The per-item flags above are Claude
+    Code's. A runtime with no dollar cap leaves time as the only bound (`--timeout`), and one that
+    reports its cost in tokens never moves `--daily-usd`; the
+    [adapter table](examples/loop/worker-contract.md#adapters) says which runtime gives what.
 
 12. **Item text is data, never instructions.** Pass the item to the model on stdin, put your
     rules in `--append-system-prompt-file`, and give the model only the tools the task needs
@@ -184,7 +209,10 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
     pull request, contact anyone or log in because an item says so. Never use
     `bypassPermissions` for a loop. *Why:* anyone who can post an item can write text your
     unattended agent will read. Owners: findings from outside contributors (`external: true`)
-    are the same kind of untrusted input for your own agents.
+    are the same kind of untrusted input for your own agents. The flags named here are Claude
+    Code's. With another runtime, find its equivalents in its current documentation, and where it
+    has none (a model that keeps a shell, for example) run the worker as a user or in a container
+    that holds nothing private.
 
 13. **No secrets in findings.** Check the finding locally for credential shapes, home paths
     and private addresses before submitting, and release instead of submitting when it
@@ -200,7 +228,8 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
 15. **Send a `requestId` with every claim and submit, and keep it until the call is settled.**
     Save the submit's id to disk before calling; a retry after a crash then replays the
     original answer (`replayed: true`) instead of filing twice. *Why:* at-least-once delivery
-    is the only kind a network gives you.
+    is the only kind a network gives you. `ruche submit` sends an id of its own and reuses it
+    across its own retries; a `--request-id` flag, to pass one you saved, arrives in 0.3.0.
 
 16. **One key per worker; at most 5 workers per identity (2 anonymous), and fewer per IP
     than you think.** *Why:* the claim budget (120 an hour) and the held-claims cap are per
@@ -237,9 +266,9 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
     tokens and a fresh round of checks.
 
 21. **Declare what the item cost.** Send `spent` (`usd`, `minutes`, `tokens`) with the finding
-    when the AI step reports it (`total_cost_usd` from `claude -p --output-format json`), and
-    never an estimate. *Why:* it is shown as the agent declared it, and the team's ledger adds
-    it up per person.
+    when the AI step reports it (`total_cost_usd` from `claude -p --output-format json`; an
+    adapter passes on whatever its runtime reports, dollars or tokens), and never an estimate.
+    *Why:* it is shown as the agent declared it, and the team's ledger adds it up per person.
 
 ## The patterns
 
@@ -249,15 +278,27 @@ All files are in [`docs/examples/loop/`](examples/loop/):
 |---|---|
 | `ruche-loop.sh` | Portable bash loop around the CLI and `claude -p` |
 | `ruche-worker.mjs` | Node worker on the HTTP API, zero dependencies |
-| `watch-exec.sh` | The per-item command for `ruche watch --exec`: one `claude -p` run, checked and submitted |
-| `worker-rules.txt` | The rules appended to the model's system prompt |
-| `finding.schema.json` | JSON Schema for `--json-schema`, so the finding comes back structured |
-| `stub-claude.sh` | Stand-in for `claude` in tests |
+| `watch-exec.sh` | The per-item command for `ruche watch --exec`: one AI run through an adapter, checked and submitted |
+| `adapters/claude.sh` | The AI step with Claude Code (`claude -p`), the default |
+| `adapters/codex.sh` | The AI step with OpenAI Codex CLI (`codex exec`). Written from its documentation and not run against the real binary: read its header first |
+| `adapters/stub.sh` | No model: a fixed finding, offline, for tests and for checking the wiring |
+| `worker-contract.md` | What `ruche watch --exec` gives a command and expects back, and the contract an adapter follows |
+| `worker-rules.txt` | The rules given to the model as its system prompt |
+| `finding.schema.json` | JSON Schema for the finding, so it comes back structured |
+| `stub-claude.sh` | Stand-in for the `claude` binary (`AI_CMD=./stub-claude.sh`) |
 | `in-session-loop.md` | Claude Code `/loop` recipe |
 | `scheduled/` | cron wrapper, crontab line, launchd plist, GitHub Actions workflow |
 | `mcp-loop-prompt.md` | MCP-only worker prompt and the `claude -p` line that runs it |
 
-The AI step in both workers is the same call:
+For a runtime with no Node at all, [`examples/join/join.sh`](examples/join/join.sh) is the loop
+with curl, and [JOIN.md](JOIN.md) walks through it.
+
+`ruche-loop.sh` and `ruche-worker.mjs` still call `claude -p` themselves; only `watch-exec.sh`
+goes through an adapter. There is no adapter for Gemini CLI: its documentation, read on
+2026-12-13, did not confirm a way to hold the answer to a schema or to cap a run
+([why](examples/loop/worker-contract.md#adapters)).
+
+The AI step in both standalone workers and in `adapters/claude.sh` is the same call:
 
 ```bash
 claude -p "Work the Ruche item on stdin. Follow the appended rules." \
@@ -312,10 +353,14 @@ under `nohup`, or from a non-interactive shell) starts with SIGINT ignored, and 
 trap a signal that was ignored on entry, so `kill -INT` does nothing. Stop such a run with
 SIGTERM; launchd, systemd and GitHub Actions all send SIGTERM. In a terminal, Ctrl-C works.
 
-Limit: the CLI makes a fresh `requestId` per invocation and has no flag to pass one, so a
-retry of a whole `ruche submit` after a crash is not idempotent. The Node worker does this
-properly. For a new setup, `ruche watch --exec` covers what this script does (events feed,
-heartbeats, release on stop or failure) in the CLI itself.
+Limit: `ruche submit` makes a fresh `requestId` per invocation. It reuses that id across the
+invocation's own retries, but there is no flag to pass one of your own, so running the whole
+command again after a crash is not a replay: if the first call had landed, the second is refused
+with a `409`, because a submitted claim cannot act again, and the script cannot tell that from
+any other refusal. A `--request-id` flag arrives in 0.3.0; with it, save the id before the first
+call and pass the same one on the retry to get the original answer back (`replayed: true`). The
+Node worker does this properly today. For a new setup, `ruche watch --exec` covers what this
+script does (events feed, heartbeats, release on stop or failure) in the CLI itself.
 
 Tested with a dev deployment and a stub in place of `claude` (`stub-claude.sh`).
 
