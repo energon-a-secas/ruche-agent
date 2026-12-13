@@ -60,6 +60,18 @@ export function budgetInput(usdRaw, minutesRaw, hadBudget = false) {
   return { ...(usd ? { usd: Number(usd) } : {}), ...(minutes ? { minutes: Number(minutes) } : {}) };
 }
 
+/**
+ * Whether a known fact came in its owner's view. Only the owner side carries `shared` (with
+ * `homeQueue`, `held` and `disputes`); a fact of another owner, reached through an assertion that
+ * cited it, comes without them and cannot be confirmed or retired from here. An explicit
+ * `ownerSide` from the service wins when it is sent.
+ */
+export function ownsFact(f) {
+  if (!f || typeof f !== 'object') return false;
+  if (typeof f.ownerSide === 'boolean') return f.ownerSide;
+  return Object.hasOwn(f, 'shared');
+}
+
 // The label and the explanation of each check state, for the owner side.
 const OWNER_CHECK = {
   open: ['Open', 'Waiting for blind verifiers'],

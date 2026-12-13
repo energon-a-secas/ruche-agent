@@ -8,7 +8,7 @@ import { initQueues, loadMe, pickInitialQueue, renderQueueList } from './queues.
 import { initOverview, loadOverview, renderOverview, refreshOverview, tickTimes } from './overview.js';
 import { initItemPanel, openItem, reloadItem, tickLeases } from './item.js';
 import { showKeys, showStanding } from './keys.js';
-import { initChecks, showReliability } from './checks.js';
+import { initChecks, refreshChecks, showReliability } from './checks.js';
 import { initKnown, showKnown } from './known.js';
 import { initLedger } from './ledger.js';
 
@@ -157,6 +157,8 @@ async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {
   try {
     await loadOverview(slug);
     renderOverview({ keepSheets: keepSheets && !changed });
+    // The same queue drawn again (after Save settings) keeps its sheets; reload what they show.
+    if (keepSheets && !changed) refreshChecks();
     if (focus) $('queueName').focus();
   } catch (e) {
     $('queueStatus').textContent = e.message;
@@ -166,11 +168,11 @@ async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {
 function startPolling() {
   setInterval(() => {
     if (document.visibilityState !== 'visible' || !state.signedIn) return;
-    refreshOverview();
+    refreshOverview({ poll: true });
     reloadItem({ quiet: true });
   }, POLL_MS);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.signedIn) refreshOverview();
+    if (document.visibilityState === 'visible' && state.signedIn) refreshOverview({ poll: true });
   });
   setInterval(tickLeases, 1000);
   setInterval(tickTimes, 30000);

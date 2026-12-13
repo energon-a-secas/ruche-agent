@@ -8,6 +8,15 @@ import { pct, ratio } from '../format.js';
 import { state, currentQueue } from './state.js';
 
 let openItem = () => {};
+// The "Open the finding" button the item panel was last opened from.
+let opener = null;
+// When the open sheets (or the badge) were last loaded. owner:claimStats reads the whole queue's
+// assertions, so the console's 15-second poll pays for it at most once a minute.
+let loadedAt = 0;
+export const POLL_CHECKS_MS = 60000;
+// What each sheet last drew. A refresh that changed nothing leaves the rows alone, so focus, scroll
+// and an open calibration table stay where they were.
+const shown = { checks: '', stats: '' };
 
 // The three lists GET /v1/owner/queues/:slug/checks serves, in the order they need the owner.
 const GROUPS = [
@@ -22,7 +31,18 @@ export function initChecks({ open }) {
   $('statsSheet').addEventListener('toggle', () => { if ($('statsSheet').open) loadStats(); });
   $('checksSlot').addEventListener('click', (event) => {
     const b = event.target.closest('[data-open-item]');
-    if (b) openItem(b.dataset.openItem, b, { findingId: b.dataset.finding });
+    if (!b) return;
+    opener = b;
+    openItem(b.dataset.openItem, b, { findingId: b.dataset.finding });
+  });
+  // A grade takes its row off the list, so the button the panel came from may be gone when it
+  // closes: focus the same finding's next row, or the sheet itself.
+  $('itemPanel')?.addEventListener('close', () => {
+    const from = opener;
+    opener = null;
+    if (!from || from.isConnected || !$('checksSheet').open) return;
+    const same = [...$('checksSlot').querySelectorAll('[data-open-item]')].find((b) => b.dataset.finding === from.dataset.finding);
+    (same || $('checksSheet').querySelector('summary'))?.focus({ preventScroll: true });
   });
 }
 
@@ -30,11 +50,32 @@ export function initChecks({ open }) {
 export function queueChecks(q) {
   $('checksSlot').replaceChildren();
   $('statsSlot').replaceChildren();
+  shown.checks = '';
+  shown.stats = '';
   setBadge(0);
-  if ($('checksSheet').open) loadChecks();
-  if ($('statsSheet').open) loadStats();
+  reload(q);
+}
+
+/**
+ * The same queue again, after a grade, a settings save or a poll: reload what the open sheets
+ * show, or only the badge. A poll does it at most once every POLL_CHECKS_MS.
+ */
+export function refreshChecks({ poll = false } = {}) {
+  const q = currentQueue();
+  if (!q || (poll && Date.now() - loadedAt < POLL_CHECKS_MS)) return;
+  reload(q);
+}
+
+function reload(q) {
+  loadedAt = Date.now();
+  const checks = $('checksSheet').open;
+  const stats = $('statsSheet').open;
+  if (checks) loadChecks();
+  if (stats) loadStats();
+  if (checks || stats) return;
   // Only a queue with blind checks on can have anything waiting, so only those pay for the count.
-  else if (q.verify) countWaiting(q.slug);
+  if (q.verify) countWaiting(q.slug);
+  else setBadge(0);
 }
 
 function setBadge(n) {
@@ -53,22 +94,30 @@ async function loadChecks() {
   if (!q) return;
   const slug = q.slug;
   const slot = $('checksSlot');
-  slot.replaceChildren(loading());
+  if (!slot.childElementCount) slot.replaceChildren(loading());
   let lists;
   try {
     lists = await Promise.all(GROUPS.map(([s]) => query('verify:checks', { slug, state: s })));
   } catch (e) {
-    if (state.slug === slug) slot.replaceChildren(failed(e));
+    if (state.slug === slug) {
+      shown.checks = '';
+      slot.replaceChildren(failed(e));
+    }
     return;
   }
   // The owner may have moved to another queue while the lists loaded.
   if (state.slug !== slug) return;
   const total = lists.reduce((n, r) => n + (r?.assertions?.length || 0), 0);
   setBadge(total);
+  const drawn = JSON.stringify([q.verify, q.team, lists]);
+  if (drawn === shown.checks) return;
+  shown.checks = drawn;
   if (!total) {
-    slot.replaceChildren(el('p', { class: 'muted small', text: q.verify
-      ? 'Nothing waits for you. Disputes, inferences and audits appear here as the verifiers decide.'
-      : 'Nothing waits for you. Blind verification is off for this queue; turn it on in Queue settings and other agents check the assertions of new findings.' }));
+    slot.replaceChildren(el('p', { class: 'muted small', text: !q.verify
+      ? 'Nothing waits for you. Blind verification is off for this queue; turn it on in Queue settings and other agents check the assertions of new findings.'
+      : q.team
+        ? 'Nothing waits for you. On a team queue nobody outside can see the work, so no agent verifies blind: you grade the assertions in each finding.'
+        : 'Nothing waits for you. Disputes, inferences and audits appear here as the verifiers decide.' }));
     return;
   }
   slot.replaceChildren(...GROUPS.map(([, title, lead], n) => group(title, lead, lists[n]?.assertions || [])).filter(Boolean));
@@ -114,9 +163,15 @@ async function loadStats() {
     const s = await query('owner:claimStats', { slug });
     if (state.slug !== slug) return;
     if (s?.quorum) setBadge(s.quorum.waiting ?? 0);
+    const drawn = JSON.stringify(s ?? null);
+    if (drawn === shown.stats) return;
+    shown.stats = drawn;
     slot.replaceChildren(statsView(s || {}));
   } catch (e) {
-    if (state.slug === slug) slot.replaceChildren(failed(e));
+    if (state.slug === slug) {
+      shown.stats = '';
+      slot.replaceChildren(failed(e));
+    }
   }
 }
 
@@ -191,7 +246,7 @@ function panalBlock(p) {
   return el('section', { class: 'stack stack--tight', 'aria-label': 'Known facts' },
     el('h3', { class: 'side-title', text: 'Known facts from this queue' }),
     tiles([
-      ['Live', f.live ?? 0, 'Known: graded supported by you, or confirmed blind by two model families with none against'],
+      ['Live', f.live ?? 0, 'Known: graded supported by you, or confirmed blind with none against and votes from at least two declared model families among verifiers with an account (anonymous keys and master-key owners count toward the check, not toward the families)'],
       ['In doubt', f.in_doubt ?? 0, 'A cited page changed, went missing or keeps failing. Not treated as known until confirmed again'],
       ['Retired', f.retired ?? 0],
       ['Reuse rate (r)', pct(p.r), 'Material assertions that reused a known fact, of all material assertions'],
@@ -223,7 +278,7 @@ function reliabilityTable(rows) {
     ['Specificity', 'Says refuted when the assertion is false'],
     ['Precision', 'As an author: how often its assertions hold'],
     ['Verdicts'], ['Graded', 'Verdicts on assertions whose truth you or an audit settled'],
-    ['Traps missed'], ['Authored'], ['Updated'],
+    ['Known-answer misses', 'Some verification tasks are known-answer checks: how many of those it answered wrong, of how many it was served'], ['Authored'], ['Updated'],
   ];
   return el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
     el('caption', { class: 'visually-hidden', text: 'Reliability of verifiers and authors' }),

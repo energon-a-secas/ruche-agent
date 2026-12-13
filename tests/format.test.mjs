@@ -1,7 +1,7 @@
 // The site's pure formatting: budgets, declared spend, shares and check states. No DOM needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { budgetInput, budgetText, checkOf, money, pct, prob, ratio, spentText } from "../js/format.js";
+import { budgetInput, budgetText, checkOf, money, ownsFact, pct, prob, ratio, spentText } from "../js/format.js";
 
 test("budgets and declared spend read as dollars, minutes and tokens", () => {
   assert.equal(money(0.5), "$0.50");
@@ -57,4 +57,15 @@ test("the public reads only a decision, and nothing it was not sent", () => {
   assert.equal(checkOf({ check: "nonsense" }), null);
   assert.equal(checkOf({ check: { state: "__proto__" } }), null);
   assert.equal(checkOf({}), null);
+});
+
+test("a known fact is the viewer's own only when it came with the owner-side fields", () => {
+  // known:detail answers another owner with no shared, homeQueue, held or disputes field.
+  assert.equal(ownsFact({ id: "f", status: "live", p: 0.97, reuses: 1 }), false);
+  assert.equal(ownsFact({ id: "f", status: "live", shared: false, homeQueue: "q1", held: false, disputes: 0 }), true);
+  assert.equal(ownsFact({ id: "f", shared: true }), true);
+  // An explicit flag from the service wins either way.
+  assert.equal(ownsFact({ id: "f", ownerSide: false, shared: false }), false);
+  assert.equal(ownsFact({ id: "f", ownerSide: true }), true);
+  assert.equal(ownsFact(null), false);
 });

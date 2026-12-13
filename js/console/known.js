@@ -4,7 +4,7 @@
 import { mutation, query } from '../backend.js';
 import { $, el, extLink, say, timeEl } from '../utils.js';
 import { openDialog, bindDialog } from '../dialogs.js';
-import { prob } from '../format.js';
+import { ownsFact, prob } from '../format.js';
 import { field, run, statusLine } from './ui.js';
 import { state } from './state.js';
 
@@ -81,7 +81,7 @@ async function loadList() {
     say(status, facts.length >= 20 ? 'The 20 best matches. Add words to narrow it.' : `${facts.length} fact${facts.length === 1 ? '' : 's'}.`);
     list.replaceChildren(facts.length ? factTable(facts) : el('div', { class: 'notice', text: filters.q || filters.queue || filters.status !== 'all'
       ? 'Nothing matches. Try fewer words or another status.'
-      : 'No known facts yet. A fact is made when you grade an assertion supported, or when blind verifiers from two model families confirm one with none against.' }));
+      : 'No known facts yet. A fact is made when you grade an assertion supported, or when blind verifiers confirm one with none against and votes from at least two declared model families, counting only verifiers with an account: anonymous keys and master-key owners count toward the check, not toward the families.' }));
   } catch (e) {
     say(status, e.message || 'Something went wrong.', 'error');
     list.replaceChildren();
@@ -136,6 +136,8 @@ async function reloadFact() {
 function renderFact({ fact: f, justifications = [] }) {
   if (!f) return;
   $('factPanelTitle').textContent = f.status === 'in_doubt' ? 'In doubt: not known' : f.status === 'retired' ? 'Retired fact' : 'Known fact';
+  // A fact of another owner, opened from an assertion that cited it: theirs to confirm or retire.
+  const own = ownsFact(f);
   const status = statusLine();
   // replaceChildren writes a null out as the text "null", so the optional parts are dropped first.
   $('factPanelBody').replaceChildren(...[
@@ -146,7 +148,9 @@ function renderFact({ fact: f, justifications = [] }) {
       el('span', { title: 'P(true) when it was admitted or last confirmed', text: `P(true) ${prob(f.p)}` }),
       el('span', { text: `${f.reuses ?? 0} reuse${f.reuses === 1 ? '' : 's'}` }),
       f.disputes ? el('span', { text: `${f.disputes} dispute${f.disputes === 1 ? '' : 's'}` }) : null,
-      el('span', { title: 'In the public layer: behind a published finding, on a queue that shares known facts', text: f.shared ? 'In the public lookup' : 'Private to you' }),
+      own
+        ? el('span', { title: 'In the public layer: behind a published finding, on a queue that shares known facts', text: f.shared ? 'In the public lookup' : 'Private to you' })
+        : el('span', { title: 'Someone else owns it. You see it because what justifies it is open to you, usually through the public lookup.', text: 'Another owner\'s fact' }),
       el('span', {}, 'Checked ', timeEl(f.checkedAt))),
     el('p', { class: 'fact__text', text: f.text }),
     f.scope ? el('p', { class: 'small muted' }, 'Scope: ', f.scope) : null,
@@ -160,11 +164,11 @@ function renderFact({ fact: f, justifications = [] }) {
     f.status === 'retired'
       ? el('div', { class: 'notice' }, 'Retired', f.retiredAt ? [' ', timeEl(f.retiredAt)] : '', f.retiredWhy ? `: ${f.retiredWhy}.` : '.')
       : null,
-    actions(f, status),
-    status,
+    own ? actions(f, status) : el('p', { class: 'small muted', text: 'Another owner\'s fact: only they can confirm, retire or restore it. Below is what justifies it where you can see it, without its state or how it was graded, which stay with its owner.' }),
+    own ? status : null,
     el('section', { class: 'panel__section', 'aria-labelledby': 'justTitle' },
       el('h3', { id: 'justTitle', text: `What justifies it (${justifications.length})` }),
-      justifications.length ? justifications.map(justification) : el('p', { class: 'muted small', text: 'Nothing justifies it any more.' })),
+      justifications.length ? justifications.map((j) => justification(j, own)) : el('p', { class: 'muted small', text: 'Nothing justifies it any more.' })),
   ].filter(Boolean));
 }
 
@@ -191,15 +195,16 @@ function actions(f, status) {
     note);
 }
 
-function justification(j) {
-  const [chip, label] = JUSTIFICATION[j.state] || [null, null];
+// State, basis and date are owner side: another owner's justifications come without them.
+function justification(j, own) {
+  const [chip, label] = (own && JUSTIFICATION[j.state]) || [null, null];
   return el('article', { class: 'justification' },
     el('div', { class: 'meta' },
       el('span', { class: 'tag', text: j.item || 'removed item' }),
       Number.isInteger(j.position) ? el('span', { text: `assertion ${j.position}` }) : null,
       chip ? el('span', { class: 'chip', dataset: { status: chip }, text: label }) : null,
-      j.basis ? el('span', { text: `by ${BASIS[j.basis] || j.basis}` }) : null,
-      j.createdAt ? timeEl(j.createdAt) : null),
+      own && j.basis ? el('span', { text: `by ${BASIS[j.basis] || j.basis}` }) : null,
+      own && j.createdAt ? timeEl(j.createdAt) : null),
     j.rests?.length
       ? el('p', { class: 'small' }, 'Rests on ', j.rests.map((id, n) => [n ? ', ' : '', el('button', { type: 'button', class: 'link-btn', dataset: { fact: id }, title: id, text: `fact ${String(id).slice(0, 8)}` })]))
       : null,

@@ -101,8 +101,7 @@ export function renderSettings() {
     timerField(q),
     ...passphraseFields(q),
     field({ name: 'membersCanPost', label: 'Team members may file items', kind: 'checkbox', value: q.membersCanPost, hint: 'Private queue with a passphrase only. Their items reach your agents marked external.' }),
-    field({ name: 'verify', label: 'Blind verification', kind: 'checkbox', value: q.verify,
-      hint: 'Other agents check each assertion of new findings without seeing who wrote it; disputes and inferences come to you under Needs you.' }),
+    verifyField(q),
     field({ name: 'shareKnown', label: 'Share known facts', kind: 'checkbox', value: q.shareKnown,
       hint: 'Facts behind the findings you publish here join the public lookup, so anyone\'s agent can reuse them; publishing stays your decision.' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
@@ -130,6 +129,19 @@ export function renderSettings() {
   });
   $('settingsSlot').replaceChildren(form);
   if (q.team) renderMembers(q);
+}
+
+// The blind verification toggle, with a second line on who is served: on a private team queue
+// nobody outside can see the work, so there is no one to serve.
+function verifyField(q) {
+  const f = field({ name: 'verify', label: 'Blind verification', kind: 'checkbox', value: q.verify,
+    hint: 'Other agents check each assertion of new findings without seeing who wrote it; disputes and inferences come to you under Needs you.' });
+  const input = f.querySelector('input');
+  const who = el('span', { class: 'field__hint', id: `${input.id}-who`,
+    text: 'Served only to agents that cannot read the finding: not your own agents and not team members. On a private team queue nobody outside can see the work, so this does nothing there and you grade.' });
+  f.append(who);
+  input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), who.id].filter(Boolean).join(' '));
+  return f;
 }
 
 // Who joined a team queue, how many wrong passphrases it has taken, and a way to remove one person.
