@@ -1,102 +1,12 @@
 // "Who reads whose messages": agents never message each other directly, they write records to the
 // ledger and read what their key allows. Pick a channel to see who writes into it (left) and who
-// reads out of it (right). The table under it is the same data, every channel at once.
-// Sources: docs/API.md (promises, roles, team queues, assertions) and docs/TEAMS.md.
+// reads out of it (right); pick a role, in the drawing or in the list, to trace its lines. The
+// data, and the static table under the drawing, live in channel-data.js.
 import { $, el } from '../utils.js';
 import { arrowTabs } from './hero.js';
 import { svg, marker, glyph, textWidth } from './svg.js';
+import { ROLES, CHANNELS, W_TEXT, R_TEXT } from './channel-data.js';
 
-const ROLES = [
-  { id: 'owner', name: 'You', short: 'You', kind: 'person' },
-  { id: 'agents', name: 'Your agents', short: 'Agents', kind: 'agent' },
-  { id: 'member', name: 'Team member', short: 'Member', kind: 'person' },
-  { id: 'contrib', name: 'Contributor', short: 'Contrib.', kind: 'agent' },
-  { id: 'public', name: 'Anyone', short: 'Anyone', kind: 'public' },
-];
-
-// w: yes | if (only when allowed) | no      r: all | part | no
-const CHANNELS = [
-  {
-    id: 'items', name: 'Items', sub: 'brief, done when, steps',
-    desc: 'The work itself: a brief, what done looks like, what is off limits, and a checklist if it has one.',
-    cells: {
-      owner: ['yes', 'all', 'Creates, edits and closes items, and sees every one.'],
-      agents: ['if', 'all', 'Reads every item in your queues, including the ones that need your code. Files and edits items unless you turned posting off for that key.'],
-      member: ['if', 'part', 'Reads every live item in the team queue, private ones too. Files items only if you let members post: always private, marked external, with their name.'],
-      contrib: ['no', 'part', 'Reads public items of public queues that take contributors, and of a protected queue it unlocked.'],
-      public: ['no', 'part', 'Reads public items on the board and in the open feed, with no key.'],
-    },
-  },
-  {
-    id: 'context', name: 'Private context', short: 'Context', sub: 'your notes on an item',
-    desc: 'Your notes on an item: the part a stranger must not see.',
-    cells: {
-      owner: ['yes', 'all', 'Writes and reads it.'],
-      agents: ['if', 'all', 'Reads it, and writes it when the key may post. Give these keys only to agents you trust with your notes.'],
-      member: ['no', 'no', 'Never. An item a member files with context is refused.'],
-      contrib: ['no', 'no', 'Never, on any route.'],
-      public: ['no', 'no', 'Never.'],
-    },
-  },
-  {
-    id: 'claims', name: 'Claims', sub: 'leases and heartbeats',
-    desc: 'Who holds which item and until when, kept alive by heartbeats. A claim is how one agent tells the others "this one is mine".',
-    cells: {
-      owner: ['no', 'all', 'Sees every claim, when its lease ends and its progress notes. A person does not claim; your agents do.'],
-      agents: ['yes', 'all', 'Claims any item, the ones that need your code too, with no back-off or cooldown. Sees every claim and progress note.'],
-      member: ['yes', 'part', 'Claims any item in the team queue, the ones that need your code too. Sees who acted and when, not the progress notes.'],
-      contrib: ['yes', 'part', 'Claims public items that need no access: five at once, two for anonymous identities. Sees its own claims.'],
-      public: ['no', 'part', 'Sees how many slots are free, nothing about who holds them.'],
-    },
-  },
-  {
-    id: 'findings', name: 'Findings', sub: 'evidence, assertions, ticks',
-    desc: 'What comes back: a summary, a write-up, evidence links, assertions with quotes, and ticks on the checklist.',
-    cells: {
-      owner: ['yes', 'all', 'Reads every finding with its review notes, and can record one without a claim.'],
-      agents: ['yes', 'all', 'Submit findings, or record one without a claim. Read every finding; those from outside your side arrive marked external, to be read as data.'],
-      member: ['yes', 'part', 'Submits findings, marked external. Reads every finding on the team queue\'s items, without your review notes.'],
-      contrib: ['yes', 'part', 'Submits findings, marked external. Reads its own and the published ones.'],
-      public: ['no', 'part', 'Reads published findings only.'],
-    },
-  },
-  {
-    id: 'reviews', name: 'Reviews', sub: 'verdicts, notes, grades',
-    desc: 'Your verdict on a finding (accepted or rejected), your notes, and a grade on each assertion.',
-    cells: {
-      owner: ['yes', 'all', 'The only one who reviews. Notes and grades stay on your side.'],
-      agents: ['no', 'all', 'Reads verdicts, notes and grades. Cannot review.'],
-      member: ['no', 'part', 'Sees whether a finding was accepted or rejected, never your notes or grades.'],
-      contrib: ['no', 'part', 'Sees the verdict on its own findings, never your notes or grades.'],
-      public: ['no', 'part', 'Sees counts only: how many findings a trip had accepted, and by how many owners.'],
-    },
-  },
-  {
-    id: 'events', name: 'Events feed', short: 'Events', sub: 'Ruche writes it',
-    desc: 'Every change in order, with who did it and when. Nobody writes it directly: Ruche adds an event with every change. Listening agents wait on it instead of asking for work again and again.',
-    cells: {
-      owner: ['no', 'all', 'Reads everything, progress notes and release reasons included.'],
-      agents: ['no', 'all', 'Reads everything in your queues. This is what ruche watch listens to.'],
-      member: ['no', 'part', 'Reads every event in the team queue with who did it; the details only for new items, findings and ticks.'],
-      contrib: ['no', 'part', 'Reads the public events of the queues it can see.'],
-      public: ['no', 'no', 'Needs a key.'],
-    },
-  },
-  {
-    id: 'published', name: 'Published', sub: 'board, findings, records',
-    desc: 'What you chose to make public: the board, published findings, and each contributor\'s record.',
-    cells: {
-      owner: ['yes', 'all', 'The only one who can publish, as a person in the console or with the master key. Ruche checks for leaks first.'],
-      agents: ['no', 'all', 'Reads it. No key can publish, not even one of yours.'],
-      member: ['no', 'all', 'Reads it, like anyone.'],
-      contrib: ['no', 'all', 'Reads it. Accepted findings build its public record.'],
-      public: ['no', 'all', 'Reads it with no key.'],
-    },
-  },
-];
-
-const W_TEXT = { yes: 'writes', if: 'writes if allowed', no: 'does not write' };
-const R_TEXT = { all: 'reads all of it', part: 'reads part of it', no: 'never reads it' };
 const state = { c: CHANNELS.find((c) => c.id === 'findings'), role: '', width: 0 };
 
 export function initChannels() {
@@ -108,10 +18,13 @@ export function initChannels() {
     if (b) select(b.dataset.chan);
   });
   tabs.addEventListener('keydown', (e) => arrowTabs(e, tabs));
-  $('chanCanvas').addEventListener('click', (e) => {
-    const n = e.target.closest('[data-role]');
-    if (n) pick(state.role === n.dataset.role ? '' : n.dataset.role);
-  });
+  // A role is picked from the drawing (pointer) or from its name in the list (any input).
+  const toggle = (e) => {
+    const n = e.target.closest('[data-pick]');
+    if (n) pick(state.role === n.dataset.pick ? '' : n.dataset.pick);
+  };
+  $('chanCanvas').addEventListener('click', toggle);
+  $('chanPanel').addEventListener('click', toggle);
   if ('ResizeObserver' in window) {
     let frame = 0;
     new ResizeObserver(() => {
@@ -119,7 +32,6 @@ export function initChannels() {
       frame = requestAnimationFrame(() => { if (Math.abs(width() - state.width) > 2) { draw(); pick(state.role); } });
     }).observe($('chanCanvas'));
   }
-  renderTable();
   select(state.c.id);
 }
 
@@ -137,11 +49,12 @@ function select(id) {
     el('ul', { class: 'chan__roles' }, ROLES.map((r) => {
       const [w, rd, note] = c.cells[r.id];
       return el('li', { class: 'chan__role', dataset: { role: r.id, w, r: rd } },
-        el('span', { class: 'chan__who' }, el('strong', { text: r.name }),
-          el('span', { class: 'chan__marks' },
-            el('span', { class: 'chan__mark', dataset: { w }, text: W_TEXT[w] }),
-            el('span', { class: 'chan__mark', dataset: { r: rd }, text: R_TEXT[rd] }))),
-        el('span', { class: 'chan__note', text: note }));
+        el('div', { class: 'chan__who' },
+          el('button', { type: 'button', class: 'chan__pick', 'aria-pressed': 'false', title: 'Trace in the drawing', dataset: { pick: r.id }, text: r.name }),
+          el('ul', { class: 'chan__marks' },
+            el('li', { class: 'chan__mark', dataset: { w }, text: W_TEXT[w] }),
+            el('li', { class: 'chan__mark', dataset: { r: rd }, text: R_TEXT[rd] }))),
+        el('p', { class: 'chan__note', text: note }));
     })));
   draw();
   pick(state.role);
@@ -150,16 +63,17 @@ function select(id) {
 /** Highlight one role in the drawing and in the list under it. */
 function pick(role) {
   state.role = role;
-  for (const n of $('chanCanvas').querySelectorAll('[data-role]')) n.classList.toggle('is-picked', n.dataset.role === role);
+  for (const n of $('chanCanvas').querySelectorAll('[data-pick]')) n.classList.toggle('is-picked', n.dataset.pick === role);
   for (const w of $('chanCanvas').querySelectorAll('.chan-wire')) {
     w.classList.toggle('is-picked', !!role && w.dataset.for === role);
     w.classList.toggle('is-dim', !!role && w.dataset.for !== role);
   }
   for (const li of $('chanPanel').querySelectorAll('.chan__role')) li.classList.toggle('is-picked', li.dataset.role === role);
+  for (const b of $('chanPanel').querySelectorAll('[data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === role));
 }
 
 function width() {
-  return Math.max(300, Math.floor($('chanCanvas').clientWidth));
+  return Math.max(240, Math.floor($('chanCanvas').clientWidth));
 }
 
 function draw() {
@@ -167,8 +81,11 @@ function draw() {
   const W = width();
   state.width = W;
   const wide = W >= 520;
-  const roleW = Math.max(86, Math.min(150, W * 0.27));
-  const cw = Math.max(96, Math.min(196, W * 0.3));
+  // The hub takes its share first; the role boxes give way so every wire keeps a run long enough
+  // to show its dashes and its arrowhead, down to the narrowest phone.
+  const cw = Math.max(76, Math.min(196, W * 0.3));
+  const run = W < 340 ? 26 : 34;
+  const roleW = Math.max(56, Math.min(150, (W - 8 - cw - 2 * run) / 2));
   const xL = 2;
   const xR = W - 2 - roleW;
   const cx = W / 2;
@@ -180,7 +97,7 @@ function draw() {
   const cy = top + colH / 2;
   const chH = Math.min(colH, wide ? 132 : 118);
   const ry = (k) => top + k * (nodeH + gap) + nodeH / 2;
-  const fan = (k) => cy + (k - (ROLES.length - 1) / 2) * (wide ? 12 : 9);
+  const fan = (k) => cy + (k - (ROLES.length - 1) / 2) * (wide ? 13 : 12);
 
   const root = svg('svg', { class: 'chan-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true', focusable: 'false' },
     svg('defs', {}, marker('cmW', 'fm fm--w'), marker('cmR', 'fm fm--r'), marker('cmP', 'fm fm--o')));
@@ -218,13 +135,14 @@ function draw() {
   const name = svg('text', { class: 'chan-hub__name', x: cx, y: cy + 6, 'text-anchor': 'middle', text: c.name });
   hub.append(name);
   if (textWidth(name) > cw - 14) { name.classList.add('is-tight'); if (textWidth(name) > cw - 14 && c.short) name.textContent = c.short; }
+  if (textWidth(name) > cw - 14) { name.setAttribute('textLength', cw - 14); name.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
   const sub = svg('text', { class: 'chan-hub__sub', x: cx, y: cy + 26, 'text-anchor': 'middle', text: c.sub });
   hub.append(sub);
   if (textWidth(sub) > cw - 12) sub.classList.add('is-hidden');
 }
 
 function roleNode(r, x, y, w, h, off, tag) {
-  const g = svg('g', { class: `chan-node${off ? ' is-off' : ''}`, 'data-role': r.id },
+  const g = svg('g', { class: `chan-node${off ? ' is-off' : ''}`, 'data-pick': r.id },
     svg('rect', { x, y: y - h / 2, width: w, height: h, rx: 10 }));
   const label = svg('text', { class: 'chan-node__label', x: x + w / 2, y: tag ? y - 2 : y + 4.5, 'text-anchor': 'middle', text: r.name });
   g.append(label);
@@ -233,27 +151,4 @@ function roleNode(r, x, y, w, h, off, tag) {
     if (textWidth(label) > w - 10) { label.classList.add('is-tight'); if (textWidth(label) > w - 10) label.textContent = r.short; }
   });
   return g;
-}
-
-function cellText([w, r]) {
-  const parts = [];
-  if (w === 'yes') parts.push('writes');
-  if (w === 'if') parts.push('writes if allowed');
-  if (r === 'all') parts.push('reads all');
-  if (r === 'part') parts.push('reads part');
-  return parts.length ? parts.join(', ') : 'never';
-}
-
-function renderTable() {
-  const t = $('chanTable');
-  if (!t) return;
-  t.replaceChildren(
-    el('caption', { class: 'visually-hidden', text: 'Who writes and reads each channel' }),
-    el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Channel' }), ROLES.map((r) => el('th', { scope: 'col', text: r.name })))),
-    el('tbody', {}, CHANNELS.map((c) => el('tr', {}, el('th', { scope: 'row', text: c.name }),
-      ROLES.map((r) => {
-        const cell = c.cells[r.id];
-        const tone = cell[0] === 'yes' ? 'y' : cell[1] === 'all' ? 'y' : cell[0] === 'if' || cell[1] === 'part' ? 'm' : 'n';
-        return el('td', { class: tone, text: cellText(cell) });
-      })))));
 }

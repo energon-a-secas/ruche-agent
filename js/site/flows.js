@@ -7,7 +7,7 @@ import { VARIANTS } from './flow-data.js';
 import { svg, marker, glyph, textWidth, reducedMotion } from './svg.js';
 
 const STEP_MS = 3200;
-const state = { v: VARIANTS[0], i: -1, playing: false, timer: 0, width: 0, rows: [] };
+const state = { v: VARIANTS[0], i: -1, playing: false, timer: 0, width: 0, rows: [], short: new Set() };
 
 export function initFlows() {
   const tabs = $('variantTabs');
@@ -15,12 +15,18 @@ export function initFlows() {
   renderCards(tabs);
   tabs.addEventListener('click', (e) => {
     const b = e.target.closest('[data-variant]');
-    if (b) selectVariant(b.dataset.variant);
+    if (b) selectVariant(b.dataset.variant, { fromUser: true });
   });
   tabs.addEventListener('keydown', (e) => arrowTabs(e, tabs));
 
-  $('flowPrev').addEventListener('click', () => { stop(); setStep(state.i - 1, true); });
-  $('flowNext').addEventListener('click', () => { stop(); setStep(state.i + 1, true); });
+  // Back and Next use aria-disabled, not disabled, so a button keeps focus at either end.
+  const stepBy = (d) => (e) => {
+    if (e.currentTarget.getAttribute('aria-disabled') === 'true') return;
+    stop();
+    setStep(state.i + d, true);
+  };
+  $('flowPrev').addEventListener('click', stepBy(-1));
+  $('flowNext').addEventListener('click', stepBy(1));
   $('flowPlay').addEventListener('click', () => (state.playing ? stop() : play()));
   $('flowSteps').addEventListener('click', (e) => {
     const b = e.target.closest('[data-step]');
@@ -32,6 +38,7 @@ export function initFlows() {
   });
   $('variantPanel').addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select, [role="tab"]')) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === 'ArrowRight') { stop(); setStep(state.i + 1, true); e.preventDefault(); }
     if (e.key === 'ArrowLeft') { stop(); setStep(state.i - 1, true); e.preventDefault(); }
   });
@@ -55,15 +62,25 @@ export function initFlows() {
       .observe($('flowCanvas'));
   }
 
-  // #ways-team and the like open one variant, on load and from links on the page.
-  const fromHash = () => VARIANTS.find((x) => x.id === /^#ways-([a-z]+)$/.exec(location.hash)?.[1]);
+  // #ways-team and the like open one variant: on load, from links on the page (clicked twice
+  // too, when the address already says #ways-team), and on Back and Forward.
+  const fromHash = (hash) => VARIANTS.find((x) => x.id === /^#ways-([a-z]+)$/.exec(hash)?.[1]);
   window.addEventListener('hashchange', () => {
-    const v = fromHash();
+    const v = fromHash(location.hash);
     if (v) { selectVariant(v.id); $('ways').scrollIntoView(); }
   });
-  const start = fromHash();
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#ways-"]');
+    const v = a && fromHash(a.getAttribute('href'));
+    if (!v || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (location.hash !== `#ways-${v.id}`) history.pushState(null, '', `#ways-${v.id}`);
+    selectVariant(v.id);
+    $('ways').scrollIntoView();
+    $(`vtab-${v.id}`).focus({ preventScroll: true });
+  });
+  const start = fromHash(location.hash);
   selectVariant(start ? start.id : VARIANTS[0].id);
-  if (start) $('ways').scrollIntoView();
 }
 
 function renderCards(tabs) {
@@ -71,13 +88,16 @@ function renderCards(tabs) {
   tabs.replaceChildren(...groups.map((g) => el('div', { class: 'vcards__group' },
     el('p', { class: 'vcards__label', 'aria-hidden': 'true', text: `${g}s` }),
     el('div', { class: 'vcards__row' }, VARIANTS.filter((v) => v.group === g).map((v) =>
-      el('button', { type: 'button', role: 'tab', class: 'vcard', id: `vtab-${v.id}`, 'aria-controls': 'variantPanel', 'aria-selected': 'false', tabindex: '-1', dataset: { variant: v.id } },
-        el('span', { class: 'vcard__top' }, el('span', { class: 'vcard__group', text: v.group }), el('span', { class: 'vcard__badge', dataset: { badge: v.badge }, text: v.badge })),
-        el('strong', { class: 'vcard__name', text: v.name }),
-        el('span', { class: 'vcard__tag', text: v.tagline })))))));
+      el('button', { type: 'button', role: 'tab', class: 'vcard', id: `vtab-${v.id}`, 'aria-controls': 'variantPanel', 'aria-selected': 'false', tabindex: '-1',
+        'aria-labelledby': `vname-${v.id}`, 'aria-describedby': `vdesc-${v.id}`, dataset: { variant: v.id } },
+        el('span', { class: 'vcard__top', 'aria-hidden': 'true' }, el('span', { class: 'vcard__group', text: v.group }), el('span', { class: 'vcard__badge', dataset: { badge: v.badge }, text: v.badge })),
+        el('strong', { class: 'vcard__name', id: `vname-${v.id}`, text: v.name }),
+        el('span', { class: 'vcard__tag', id: `vdesc-${v.id}`, text: v.tagline })))))));
 }
 
-function selectVariant(id) {
+/** Show one variant. A pick by the reader also puts it in the address, so it can be shared;
+ *  the first draw leaves the address alone, or a plain #ways would lose its scroll. */
+function selectVariant(id, { fromUser = false } = {}) {
   const v = VARIANTS.find((x) => x.id === id) || VARIANTS[0];
   stop();
   state.v = v;
@@ -85,30 +105,47 @@ function selectVariant(id) {
     const on = b.dataset.variant === v.id;
     b.setAttribute('aria-selected', String(on));
     b.tabIndex = on ? 0 : -1;
+    if (on) showInRow(b);
   }
-  $('variantPanel').setAttribute('aria-labelledby', `vtab-${v.id}`);
-  if (location.hash.startsWith('#ways')) history.replaceState(null, '', `#ways-${v.id}`);
+  $('variantPanel').setAttribute('aria-labelledby', `vname-${v.id}`);
+  if (fromUser && /^#ways(-|$)/.test(location.hash)) history.replaceState(null, '', `#ways-${v.id}`);
 
   $('variantFacts').replaceChildren(...v.facts.map(([k, val]) => el('div', {}, el('dt', { text: k }), el('dd', { text: val }))));
   $('variantSetup').textContent = v.setup;
   $('variantSetupHead').textContent = v.group === 'Queue' ? 'Set it up' : 'Try it';
   $('flowSteps').replaceChildren(...v.steps.map((s, i) => el('li', { class: 'fstep', dataset: { kind: s.kind || '' } },
-    el('button', { type: 'button', class: 'fstep__btn', dataset: { step: i } },
+    el('button', { type: 'button', class: 'fstep__btn', 'aria-expanded': 'false', 'aria-controls': `fdet-${i}`, dataset: { step: i } },
       el('span', { class: 'fstep__n', 'aria-hidden': 'true', text: i + 1 }),
       el('span', { class: 'fstep__title' }, el('span', { class: 'visually-hidden', text: `Step ${i + 1}: ` }), s.title),
-      el('span', { class: 'fstep__route', text: route(v, s) })),
-    el('div', { class: 'fstep__detail', hidden: true },
+      el('span', { class: 'fstep__route' })),
+    el('div', { class: 'fstep__detail', id: `fdet-${i}`, hidden: true },
       el('p', { text: s.text }),
       s.code ? el('pre', { class: 'code' }, el('code', { text: s.code })) : null,
-      el('p', { class: 'fstep__seen' }, el('span', { class: 'fstep__seen-k', text: 'Who can read it' }),
-        el('span', { class: 'tags' }, s.seen.map((who) => el('span', { class: 'tag', text: who }))))))));
+      el('div', { class: 'fstep__seen' }, el('span', { class: 'fstep__seen-k', text: 'Who can read it' }),
+        el('ul', { class: 'tags' }, s.seen.map((who) => el('li', { class: 'tag', text: who }))))))));
   draw();
   setStep(-1, false);
 }
 
-/** "Contributor to Ruche", "Ruche to Anyone", "on Ruche", "outside Ruche". */
+/** In the phone layout the cards are a row you swipe: bring the chosen one into view, sideways only. */
+function showInRow(card) {
+  const row = card.parentElement;
+  if (!row || row.scrollWidth <= row.clientWidth + 1) return;
+  const r = row.getBoundingClientRect();
+  const c = card.getBoundingClientRect();
+  if (c.left >= r.left && c.right <= r.right) return;
+  row.scrollTo({ left: row.scrollLeft + c.left - r.left - 16, behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
+/** The step list says the same names the lane heads show, short ones included. */
+function updateRoutes() {
+  const v = state.v;
+  [...$('flowSteps').querySelectorAll('.fstep__route')].forEach((n, i) => { n.textContent = route(v, v.steps[i]); });
+}
+
+/** "Contributor to Ruche", "Ruche to Anyone", "at Planner", "You to Teammate, outside Ruche". */
 function route(v, s) {
-  const name = (id) => v.lanes.find((l) => l.id === id).label;
+  const name = (id) => { const l = v.lanes.find((x) => x.id === id); return state.short.has(id) ? l.short : l.label; };
   if (s.from === s.to) return `at ${name(s.from)}`;
   if (s.kind === 'oob') return `${name(s.from)} to ${name(s.to)}, outside Ruche`;
   return `${name(s.from)} to ${name(s.to)}`;
@@ -116,7 +153,7 @@ function route(v, s) {
 
 function canvasWidth() {
   const c = $('flowCanvas');
-  return Math.max(300, Math.floor(c.clientWidth));
+  return Math.max(240, Math.floor(c.clientWidth));
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
@@ -145,6 +182,7 @@ function draw() {
   $('flowCanvas').replaceChildren(root);
 
   // Lanes: the ledger is a column of comb, the others a thin line.
+  const labels = [];
   v.lanes.forEach((l, i) => {
     const x = lx[i];
     const isLedger = l.kind === 'ledger';
@@ -156,13 +194,15 @@ function draw() {
     const label = svg('text', { class: 'flow-head__label', x, y: 6 + (wide ? 42 : 39), 'text-anchor': 'middle', text: l.label });
     head.append(label);
     lanesG.append(head);
-    fit(label, hw - 6, l.short);
+    labels.push(label);
     if (wide) {
       const sub = svg('text', { class: 'flow-head__sub', x, y: 6 + 58, 'text-anchor': 'middle', text: l.sub });
       head.append(sub);
       fit(sub, hw - 8);
     }
   });
+  fitHeads(labels, hw - 6, v.lanes);
+  updateRoutes();
 
   state.rows = v.steps.map((s, i) => {
     const y = top0 + i * rowH + rowH / 2;
@@ -193,17 +233,29 @@ function draw() {
       const x2 = lx[b] - dir * (toLedger ? bw / 2 + 3 : 5);
       const cls = s.kind === 'oob' ? 'o' : s.kind === 'fail' ? 'f' : toLedger ? 'w' : 'r';
       const markerId = { w: 'fmW', r: 'fmR', o: 'fmO', f: 'fmF' }[cls];
-      g.append(svg('path', { class: `flow-arrow flow-arrow--${cls}`, d: `M${x1} ${y} H${x2}`, 'marker-end': `url(#${markerId})` }));
-      const label = svg('text', { class: 'flow-label', x: (x1 + x2) / 2, y: y - 9, 'text-anchor': 'middle', text: s.label });
-      g.append(label);
-      place(label, (x1 + x2) / 2, lx[a], dir, W);
-      if (s.kind === 'oob' && rowH >= 46) {
-        const note = svg('text', { class: 'flow-note', x: (x1 + x2) / 2, y: y + 16, 'text-anchor': 'middle', text: 'outside Ruche' });
-        g.append(note);
-        place(note, (x1 + x2) / 2, lx[a], dir, W);
+      const ledger = v.lanes.findIndex((l) => l.kind === 'ledger');
+      const passes = cls === 'o' && (ledger - a) * (ledger - b) < 0;
+      if (passes) {
+        // Outside Ruche: the arrow hops over the ledger column, and its words sit past it.
+        const lift = rowH / 2 - 5;
+        const arrow = svg('path', { class: `flow-arrow flow-arrow--${cls}`, d: `M${x1} ${y} C${x1 + dir * 24} ${y - lift} ${x2 - dir * 24} ${y - lift} ${x2} ${y}`, 'marker-end': `url(#${markerId})` });
+        g.append(arrow);
+        const edge = lx[ledger] + dir * (bw / 2 + 4);
+        const mid = (edge + x2) / 2;
+        const label = svg('text', { class: 'flow-label', x: mid, y: y + 4, 'text-anchor': 'middle', text: s.label });
+        const note = svg('text', { class: 'flow-note', x: mid, y: y + 17, 'text-anchor': 'middle', text: 'outside Ruche' });
+        g.append(label, note);
+        place(label, mid, edge, dir, W);
+        place(note, mid, edge, dir, W);
+        row.arc = arrow;
+      } else {
+        g.append(svg('path', { class: `flow-arrow flow-arrow--${cls}`, d: `M${x1} ${y} H${x2}`, 'marker-end': `url(#${markerId})` }));
+        const label = svg('text', { class: 'flow-label', x: (x1 + x2) / 2, y: y - 9, 'text-anchor': 'middle', text: s.label });
+        g.append(label);
+        place(label, (x1 + x2) / 2, lx[a], dir, W);
+        row.packet = { x1, x2, y, cls };
       }
       g.append(badge(lx[a], y, i));
-      row.packet = { x1, x2, y, cls };
     }
     return row;
   });
@@ -228,11 +280,19 @@ function place(node, mid, badgeX, dir, W) {
   node.setAttribute('x', c);
 }
 
-/** Shrink a lane title that does not fit its head, then fall back to its short name. */
-function fit(node, max, short) {
-  if (textWidth(node) <= max) return;
-  node.classList.add('is-tight');
-  if (short && textWidth(node) > max) node.textContent = short;
+/** Shrink a line that does not fit its head. */
+function fit(node, max) {
+  if (textWidth(node) > max) node.classList.add('is-tight');
+}
+
+/** Lane titles shrink together, so the row keeps one size; any still too wide takes its short name. */
+function fitHeads(labels, max, lanes) {
+  state.short = new Set();
+  if (!labels.some((n) => textWidth(n) > max)) return;
+  for (const n of labels) n.classList.add('is-tight');
+  labels.forEach((n, i) => {
+    if (lanes[i].short && textWidth(n) > max) { n.textContent = lanes[i].short; state.short.add(lanes[i].id); }
+  });
 }
 
 // ── Playing ─────────────────────────────────────────────────────────────────
@@ -247,12 +307,14 @@ function setStep(i, animate) {
   });
   [...$('flowSteps').children].forEach((li, k) => {
     const on = k === cur;
-    if (on) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    const b = li.querySelector('.fstep__btn');
+    if (on) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+    b.setAttribute('aria-expanded', String(on));
     li.classList.toggle('is-future', cur >= 0 && k > cur);
     li.querySelector('.fstep__detail').hidden = !on;
   });
-  $('flowPrev').disabled = cur < 0;
-  $('flowNext').disabled = cur >= n - 1;
+  $('flowPrev').setAttribute('aria-disabled', String(cur < 0));
+  $('flowNext').setAttribute('aria-disabled', String(cur >= n - 1));
   $('flowCount').textContent = cur < 0 ? `${n} steps. Press play, or pick one.` : `Step ${cur + 1} of ${n}`;
   syncPlay();
   if (animate) {
@@ -276,6 +338,10 @@ function pulse(row) {
     row.g.append(dot);
     try { anim.beginElement(); } catch { /* no SMIL: the highlight alone still shows the step */ }
     setTimeout(() => dot.remove(), 1100);
+  } else if (row.arc) {
+    row.arc.classList.remove('is-pulse');
+    void row.arc.getBBox();
+    row.arc.classList.add('is-pulse');
   } else if (row.self) {
     row.self.classList.remove('is-pulse');
     void row.self.getBBox();
@@ -304,5 +370,4 @@ function syncPlay() {
   if (!b) return;
   const atEnd = state.i >= state.v.steps.length - 1;
   b.textContent = state.playing ? 'Pause' : atEnd ? 'Replay' : state.i >= 0 ? 'Resume' : 'Play';
-  b.setAttribute('aria-pressed', String(state.playing));
 }
