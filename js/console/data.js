@@ -1,0 +1,473 @@
+// Your data: take it out as one open file, and delete it for good.
+// Export pages the service's ruche-export/1 parts and puts ONE file together in this browser, in
+// the layout `ruche export` writes: { format, version, generatedAt, owner, queues, parts }.
+// Deleting is armed twice (the confirmation typed, then a second press) and answers with a receipt
+// of hashes, numbers and dates. None of it shows unless the deployment's health check lists the
+// feature, so the console never offers what the service it talks to cannot do.
+import { health, keyMode, notServed, ownerData, RuchError } from '../backend.js';
+import { $, el, say, timeEl, absTime } from '../utils.js';
+import { statusLine } from './ui.js';
+import { state, offered, serves } from './state.js';
+
+export const FORMAT = 'ruche-export/1';
+// The parts the service pages per queue (?queue=<slug>); every other part is account wide.
+export const QUEUE_PARTS = ['items', 'findings', 'assertions', 'events', 'claims', 'rounds', 'ledger'];
+export const ACCOUNT_PHRASE = 'erase my account';
+// Pages of 200 rows: a part that has not finished after this many is not going to.
+const MAX_PAGES = 5000;
+// The API's edge takes a fixed number of requests a minute from one address, and a long export can
+// outrun it. A page refused as rate_limited is asked for again after a wait, in seconds; when the
+// waits run out the export stops and says so.
+export const pace = {
+  waits: [15, 30, 60, 60, 60],
+  sleep: (seconds) => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); }),
+};
+
+let hooks = { queueErased: async () => {}, accountErased: () => {} };
+
+export function initData(h = {}) {
+  hooks = { ...hooks, ...h };
+}
+
+/** Read what the deployment serves into state.health. Never throws: unreachable reads as nothing. */
+export async function loadFeatures({ fresh = false } = {}) {
+  state.health = await health({ fresh });
+  return state.health;
+}
+
+/**
+ * Parts of the console that need a feature carry data-needs="<feature id>" in console.html. Hide
+ * the ones this deployment answered it does not serve, so they do not open on an error.
+ */
+export function applyFeatures() {
+  document.querySelectorAll('[data-needs]').forEach((n) => { n.hidden = !offered(n.dataset.needs); });
+}
+
+// ── Export ────────────────────────────────────────────────────────────────────
+
+async function readPage(args, onProgress) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ownerData.exportPart(args);
+    } catch (e) {
+      if (e?.code !== 'rate_limited' || attempt >= pace.waits.length) throw e;
+      const wait = Number.isFinite(e.retryAfter) ? Math.min(e.retryAfter, 120) : pace.waits[attempt];
+      onProgress?.({ part: args.part, queue: args.queue, wait });
+      await pace.sleep(wait);
+    }
+  }
+}
+
+async function readPart(part, queue, onProgress) {
+  const rows = [];
+  const seen = new Set();
+  let cursor = null;
+  for (let page = 0; ; page++) {
+    if (page >= MAX_PAGES) throw new RuchError('too_large', `The ${part} part did not finish after ${MAX_PAGES} pages; nothing was saved.`);
+    const r = await readPage({ part, queue, cursor }, onProgress);
+    if (!Array.isArray(r?.rows)) throw new RuchError('bad_export', `The ${part} part came back without rows; nothing was saved.`);
+    rows.push(...r.rows);
+    onProgress?.({ part, queue, rows: rows.length });
+    if (r.cursor === null || r.cursor === undefined || r.cursor === '') return rows;
+    // A cursor seen twice would page for ever. A whole file or none: never a silent half.
+    if (seen.has(r.cursor)) throw new RuchError('bad_export', `The ${part} part sent the same page twice; nothing was saved.`);
+    seen.add(r.cursor);
+    cursor = r.cursor;
+  }
+}
+
+// Rows of several queues share one list in the file, so each row says which queue it came from
+// when the service did not already say so.
+const fromQueue = (rows, slug) => rows.map((row) => (row && typeof row === 'object' && !Array.isArray(row) && !Object.hasOwn(row, 'queue') ? { ...row, queue: slug } : row));
+
+/**
+ * Everything the service exports, or one queue of it, as the object the file holds. slug: only that
+ * queue (its row of the "queues" part and its own parts; nothing account wide).
+ */
+export async function collectExport({ slug = null, onProgress } = {}) {
+  const manifest = await ownerData.exportManifest();
+  if (manifest?.format !== FORMAT) {
+    throw new RuchError('bad_export', `This page reads ${FORMAT} and the service sent ${manifest?.format ? String(manifest.format) : 'no format'}; nothing was saved.`);
+  }
+  const listed = Array.isArray(manifest.queues) ? manifest.queues : [];
+  const queues = slug ? listed.filter((q) => q?.slug === slug) : listed;
+  if (slug && !queues.length) throw new RuchError('not_found', `The export does not list the queue ${slug}; nothing was saved.`);
+  const parts = {};
+  for (const part of Array.isArray(manifest.parts) ? manifest.parts : []) {
+    if (QUEUE_PARTS.includes(part)) {
+      parts[part] = [];
+      for (const q of queues) parts[part].push(...fromQueue(await readPart(part, q.slug, onProgress), q.slug));
+    } else if (!slug) {
+      parts[part] = await readPart(part, null, onProgress);
+    } else if (part === 'queues') {
+      parts[part] = (await readPart(part, null, onProgress)).filter((row) => row?.slug === slug);
+    }
+  }
+  // The key order is the file's layout: keep it.
+  return { format: manifest.format, version: manifest.version, generatedAt: manifest.generatedAt, owner: manifest.owner, queues, parts };
+}
+
+const rowCount = (file) => Object.values(file.parts).reduce((n, rows) => n + rows.length, 0);
+
+function sizeText(bytes) {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} KB`;
+  return `${Math.round(bytes / (1024 * 102.4)) / 10} MB`;
+}
+
+const day = (ms) => new Date(Number.isFinite(ms) ? ms : Date.now()).toISOString().slice(0, 10);
+
+/** A link that saves `text` as a file. The caller revokes link.href when it drops the link. */
+function fileLink(name, text, type, label) {
+  const blob = new Blob([text], { type });
+  const a = el('a', { class: 'btn btn--primary btn--sm', download: name, text: `${label} (${sizeText(blob.size)})` });
+  a.href = URL.createObjectURL(blob);
+  return a;
+}
+
+function exportControl({ slug = null, action, about }) {
+  const status = statusLine();
+  const slot = el('div', { class: 'toolbar', hidden: true });
+  const go = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: action });
+  let link = null;
+  // The live region speaks when the part changes and at most once a second in between.
+  let told = { key: '', at: 0 };
+  const progress = ({ part, queue, rows, wait }) => {
+    const of = `${part}${queue ? ` of ${queue}` : ''}`;
+    if (wait) {
+      told = { key: '', at: 0 };
+      return say(status, `The API asked this page to slow down while reading ${of}. Waiting ${wait} seconds, then carrying on from the same place.`);
+    }
+    const now = Date.now();
+    if (of === told.key && now - told.at < 1000) return undefined;
+    told = { key: of, at: now };
+    return say(status, `Reading ${of}: ${rows} row${rows === 1 ? '' : 's'} so far.`);
+  };
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    if (link) URL.revokeObjectURL(link.href);
+    link = null;
+    slot.hidden = true;
+    slot.replaceChildren();
+    say(status, 'Reading the list of what there is.');
+    try {
+      const file = await collectExport({ slug, onProgress: progress });
+      const name = `ruche-export-${slug || 'all'}-${day(file.generatedAt)}.json`;
+      link = fileLink(name, `${JSON.stringify(file, null, 2)}\n`, 'application/json', `Save ${name}`);
+      slot.replaceChildren(link);
+      slot.hidden = false;
+      const n = rowCount(file);
+      say(status, `Ready: ${n} row${n === 1 ? '' : 's'} from ${file.queues.length} queue${file.queues.length === 1 ? '' : 's'}, put together in this browser. If the download did not start, use the link.`);
+      link.click();
+      link.focus();
+    } catch (e) {
+      say(status, notServed(e) ? 'This deployment does not serve export yet.' : e.message || 'The export failed; nothing was saved.', 'error');
+    } finally {
+      go.disabled = false;
+    }
+  });
+  return el('div', { class: 'stack stack--tight' }, el('p', { class: 'small', text: about }), el('div', { class: 'toolbar' }, go), slot, status);
+}
+
+// ── Delete for good ───────────────────────────────────────────────────────────
+
+/**
+ * A deletion armed twice. The button stays off until `phrase` is typed exactly; the first press
+ * arms it and says what the second will do; the second press runs `go`. Typing again, Cancel and
+ * Escape all disarm. There is no form around it on purpose: Enter in the field does nothing, so
+ * two quick Enters there cannot delete anything.
+ */
+function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warning, go, done }) {
+  const status = statusLine();
+  const input = el('input', { class: 'input', id: `${id}Confirm`, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': `${id}What` });
+  const fire = el('button', { type: 'button', class: 'btn btn--sm btn--danger-quiet', text: action, disabled: true });
+  const cancel = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Cancel', hidden: true });
+  const typed = () => input.value.trim() === phrase;
+  const disarm = () => {
+    delete fire.dataset.armed;
+    fire.className = 'btn btn--sm btn--danger-quiet';
+    fire.textContent = action;
+    cancel.hidden = true;
+  };
+  input.addEventListener('input', () => {
+    if (fire.dataset.armed) {
+      disarm();
+      say(status, 'Disarmed. Nothing was deleted.');
+    }
+    fire.disabled = !typed();
+  });
+  const stop = () => {
+    disarm();
+    input.value = '';
+    fire.disabled = true;
+    say(status, 'Cancelled. Nothing was deleted.');
+    input.focus();
+  };
+  cancel.addEventListener('click', stop);
+  // Two presses means two decisions: a held Enter key repeats, and the second click of a double
+  // click arrives on its own. Neither counts as the second press.
+  fire.addEventListener('keydown', (event) => { if (event.repeat) event.preventDefault(); });
+  fire.addEventListener('click', async (event) => {
+    if (!typed()) return;
+    if (fire.dataset.armed && event.detail > 1) return;
+    if (!fire.dataset.armed) {
+      fire.dataset.armed = '1';
+      fire.className = 'btn btn--sm btn--danger';
+      fire.textContent = confirm;
+      cancel.hidden = false;
+      say(status, warning, 'warn');
+      return;
+    }
+    const controls = [input, fire, cancel];
+    controls.forEach((c) => { c.disabled = true; });
+    say(status, 'Deleting.');
+    try {
+      const out = await go(input.value.trim());
+      await done(out?.receipt ?? null);
+    } catch (e) {
+      controls.forEach((c) => { c.disabled = false; });
+      disarm();
+      say(status, notServed(e) ? 'This deployment does not serve deletion yet. Nothing was deleted.' : `${e.message || 'The request failed.'} Nothing was deleted.`, 'error');
+    }
+  });
+  const zone = el('div', { class: 'danger-zone stack stack--tight', role: 'group', 'aria-labelledby': `${id}Title` },
+    el('h4', { class: 'danger-zone__title', id: `${id}Title`, text: title }),
+    el('div', { class: 'stack stack--tight', id: `${id}What` }, what),
+    el('div', { class: 'field' }, el('label', { for: `${id}Confirm` }, typeLabel, ' ', el('code', { text: phrase })), input),
+    el('div', { class: 'toolbar' }, fire, cancel),
+    status);
+  zone.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && fire.dataset.armed) stop();
+  });
+  return zone;
+}
+
+function eraseQueueControl(q) {
+  const items = state.overview?.queue?.slug === q.slug && Number.isFinite(state.overview?.total) ? state.overview.total : null;
+  return armedDelete({
+    id: 'eraseQueue',
+    title: 'Delete this queue for good',
+    what: [
+      el('p', { class: 'small' }, 'Deletes ', el('strong', { text: q.name }), items === null ? '' : ` and its ${items} item${items === 1 ? '' : 's'}`,
+        ', with every finding and assertion on them, their claims, checklist rounds and ledger rows, and the queue\'s event log.'),
+      el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
+        ' The queue stops answering at once, for you and for every agent, and its rows are removed in the background. Ruche keeps no copy: export the queue first if you want any of it.'),
+      el('p', { class: 'small muted', text: 'What stays is a receipt: a hash of the queue\'s id, where its event chain ended, dates and counts. No text and no ids.' }),
+    ],
+    phrase: q.slug,
+    typeLabel: 'To arm, type the queue\'s address:',
+    action: 'Delete for good',
+    confirm: `Confirm: delete ${q.slug} for good`,
+    warning: `Armed. Press again to delete ${q.slug} and everything in it. This cannot be undone.`,
+    go: (confirm) => ownerData.eraseQueue({ queueId: q.id, slug: q.slug, confirm }),
+    done: async (receipt) => {
+      state.erased = { what: `The queue ${q.slug}`, receipt };
+      await hooks.queueErased(q, receipt);
+    },
+  });
+}
+
+function eraseAccountControl() {
+  return armedDelete({
+    id: 'eraseAccount',
+    title: 'Delete my owner account',
+    what: [
+      el('p', { class: 'small', text: 'Deletes every queue you own with everything in it, as Delete for good does for one queue; then your keys, the standing you hold on contributors, your reliability numbers and your private known facts.' }),
+      el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
+        keyMode()
+          ? ' The master key in this tab stops working with the rest, so this page closes on the receipt: save it there. Ruche keeps no copy of anything: export everything first if you want any of it.'
+          : ' Your Neorgon sign-in is not part of Ruche and stays as it is. Ruche keeps no copy of anything: export everything first if you want any of it.'),
+    ],
+    phrase: ACCOUNT_PHRASE,
+    typeLabel: 'To arm, type:',
+    action: 'Delete my owner account',
+    confirm: 'Confirm: delete my owner account for good',
+    warning: 'Armed. Press again to delete your owner account and every queue in it. This cannot be undone.',
+    go: (confirm) => ownerData.eraseAccount({ confirm }),
+    done: (receipt) => hooks.accountErased(receipt),
+  });
+}
+
+/** What Queue settings shows under the form, or null when the deployment serves neither. */
+export function queueData(q) {
+  const out = serves('export');
+  const gone = serves('erase');
+  if (!q || (!out && !gone)) return null;
+  return el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'queueDataTitle' },
+    el('h3', { class: 'data-block__title', id: 'queueDataTitle', text: 'Your data in this queue' }),
+    out ? exportControl({
+      slug: q.slug,
+      action: 'Export this queue',
+      about: `One JSON file in the open ${FORMAT} format: this queue's settings, its items with their private context, findings with your review notes, assertions, claims, checklist rounds, the ledger, and the event log with its hash chain. No key hashes, passphrase hashes or salts are in it.`,
+    }) : null,
+    gone ? eraseQueueControl(q) : null);
+}
+
+// ── Receipts ──────────────────────────────────────────────────────────────────
+
+const KIND = { queue: 'A queue', owner: 'The owner account', identity: 'A contributor identity' };
+const short = (hex) => (typeof hex === 'string' && hex.length > 12 ? `${hex.slice(0, 12)}...` : String(hex ?? ''));
+
+// counts is null until the rows are gone, then numbers by table. Drawn from whatever keys it has.
+function countsText(counts) {
+  if (counts === null || counts === undefined) return '';
+  if (typeof counts === 'number') return String(counts);
+  const parts = Object.entries(counts).filter(([, n]) => typeof n === 'number').map(([k, n]) => `${n} ${k}`);
+  return parts.length ? parts.join(', ') : 'nothing to remove';
+}
+
+/** One receipt in full, for the moment it is issued. */
+export function receiptCard(r, { title = 'Receipt' } = {}) {
+  if (!r) return el('p', { class: 'muted small', text: 'The service sent no receipt.' });
+  const row = (k, v) => el('div', {}, el('dt', { text: k }), el('dd', {}, v));
+  return el('dl', { class: 'receipt', 'aria-label': title },
+    row('Receipt', el('code', { text: String(r.id ?? '') })),
+    row('Deleted', KIND[r.kind] || String(r.kind ?? '')),
+    row('Subject (SHA-256)', el('code', { text: String(r.subject ?? '') })),
+    row('Event chain ended at', Number.isFinite(r.eventSeq) ? [`event ${r.eventSeq}, head `, el('code', { text: String(r.eventHead ?? '') })] : 'not recorded'),
+    row('Requested', r.requestedAt ? absTime(r.requestedAt) : 'not recorded'),
+    row('Finished', r.doneAt ? absTime(r.doneAt) : 'Not yet: the rows are being removed in the background.'),
+    row('Removed', r.doneAt ? countsText(r.counts) : 'Counted when it finishes.'));
+}
+
+function erasuresTable(list) {
+  if (!list.length) return el('p', { class: 'muted small', text: 'Nothing has been deleted from this account.' });
+  const head = ['Requested', 'Deleted', 'Subject (SHA-256)', 'Chain ended at', 'Finished', 'Removed'];
+  return el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
+    el('caption', { class: 'visually-hidden', text: 'Receipts of what was deleted, newest first' }),
+    el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col', text: h })))),
+    el('tbody', {}, list.map((r) => el('tr', {},
+      el('td', {}, timeEl(r.requestedAt)),
+      el('td', { text: KIND[r.kind] || String(r.kind ?? '') }),
+      el('td', { class: 'ref', title: String(r.subject ?? ''), text: short(r.subject) }),
+      el('td', { class: 'ref', title: String(r.eventHead ?? ''), text: Number.isFinite(r.eventSeq) ? `#${r.eventSeq} ${short(r.eventHead)}` : '' }),
+      el('td', {}, r.doneAt ? timeEl(r.doneAt) : el('span', { class: 'chip', dataset: { status: 'review' }, text: 'Deleting' })),
+      el('td', { text: r.doneAt ? countsText(r.counts) : '' }))))));
+}
+
+// ── The account view ──────────────────────────────────────────────────────────
+
+// What the erasures list last drew, so a poll that changed nothing leaves focus where it was;
+// whether a deletion is still running; and the list's own slot and live region.
+let shown = '';
+let pending = false;
+let erasures = null;
+
+function identityLine() {
+  const me = state.me;
+  const h = state.health;
+  const site = document.querySelector('meta[name="ruche-version"]')?.content?.trim() || '';
+  const service = !h ? '' : h.reachable
+    ? `The service answers as version ${h.version || 'unknown'}${h.protocol ? `, protocol ${h.protocol}` : ''}.`
+    : 'The service\'s health check could not be read just now.';
+  return el('p', { class: 'small' },
+    me?.label ? ['You are ', el('strong', { text: me.label }), me.keyless ? ', an owner with a master key and no account. ' : ', signed in with a Neorgon account. '] : null,
+    site ? `This console is version ${site}. ` : null,
+    service);
+}
+
+// The static note in console.html says neither is served, which is the safe thing to say before
+// the health check is read. Narrow it to what is missing, or put it away when nothing is.
+function nextNote() {
+  const note = $('dataNext');
+  if (!note) return;
+  const out = serves('export');
+  const gone = serves('erase');
+  note.hidden = out && gone;
+  if (state.health && !state.health.reachable) {
+    note.textContent = 'The service\'s health check could not be read, so this page cannot tell whether it serves export and deletion. Open this view again to retry.';
+  } else if (out !== gone) {
+    note.textContent = `${out ? 'Deleting a queue or your owner account for good' : 'Taking your data out as one file'} is not served by this deployment yet. It shows here once the service lists it in its health check.`;
+  } else if (!out) {
+    note.textContent = 'Taking your data out as one file, and deleting a queue or your owner account for good, are not served by this deployment yet. Both show here once the service lists them in its health check.';
+  }
+}
+
+async function erasuresSection() {
+  const slot = el('div', { id: 'erasuresSlot' });
+  const status = statusLine();
+  erasures = { slot, status };
+  const refresh = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Refresh' });
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    await loadErasures(slot, status);
+    if (status.dataset.tone !== 'error') say(status, 'Up to date.');
+    refresh.disabled = false;
+  });
+  shown = '';
+  await loadErasures(slot, status);
+  return el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'erasuresTitle' },
+    el('div', { class: 'section__header' },
+      el('h3', { class: 'data-block__title', id: 'erasuresTitle', text: 'What was deleted' }), refresh),
+    el('p', { class: 'small muted', text: 'One receipt for each deletion, newest first. A receipt holds hashes, numbers and dates only.' }),
+    slot, status);
+}
+
+async function loadErasures(slot, status) {
+  try {
+    const r = await ownerData.erasures();
+    const list = Array.isArray(r?.erasures) ? r.erasures : [];
+    pending = list.some((x) => !x.doneAt);
+    const drawn = JSON.stringify(list);
+    if (drawn !== shown || !slot.childElementCount) slot.replaceChildren(erasuresTable(list));
+    shown = drawn;
+    if (status.dataset.tone === 'error') say(status, '');
+  } catch (e) {
+    pending = false;
+    shown = '';
+    slot.replaceChildren();
+    say(status, notServed(e) ? 'This deployment does not serve deletion receipts yet.' : e.message || 'The receipts could not be loaded.', 'error');
+  }
+}
+
+export async function showData() {
+  const slot = $('dataSlot');
+  if (!slot) return;
+  slot.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
+  await loadFeatures();
+  applyFeatures();
+  nextNote();
+  const out = serves('export');
+  const gone = serves('erase');
+  const erased = state.erased;
+  const parts = [
+    identityLine(),
+    erased ? el('div', { class: 'notice stack stack--tight', id: 'erasedNotice', role: 'status', tabindex: '-1' },
+      el('strong', { text: `${erased.what} is deleted for good.` }),
+      el('p', { class: 'small', text: 'It no longer answers anywhere. Its rows are being removed in the background; this is the receipt.' }),
+      receiptCard(erased.receipt)) : null,
+    out ? el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'exportAllTitle' },
+      el('h3', { class: 'data-block__title', id: 'exportAllTitle', text: 'Take everything out' }),
+      exportControl({
+        action: 'Export everything',
+        about: `One JSON file in the open ${FORMAT} format with everything you put in: every queue with its items and their private context, findings with your review notes, assertions, claims, checklist rounds, ledgers and event logs with their hash chains; then the list of your keys, standing, reliability and known facts. No key hashes, passphrase hashes or salts are in it.`,
+      })) : null,
+    gone ? await erasuresSection() : null,
+    gone ? el('section', { class: 'data-block stack stack--tight', 'aria-label': 'Delete the owner account' }, eraseAccountControl()) : null,
+  ].filter(Boolean);
+  // The owner may have left the view while the receipts loaded.
+  if (state.view !== 'data') return;
+  slot.replaceChildren(...parts);
+  if (erased) $('erasedNotice')?.focus({ preventScroll: false });
+}
+
+/** The console's timer: while a deletion is still running, keep its receipt current. */
+export async function refreshData({ poll = false } = {}) {
+  if (state.view !== 'data' || !serves('erase') || (poll && !pending)) return;
+  if (erasures?.slot.isConnected) await loadErasures(erasures.slot, erasures.status);
+}
+
+/** The page the console closes on once the owner account is deleted: the receipt, and a way to keep it. */
+export function accountErasedPage(receipt, { hadKey = false } = {}) {
+  const save = receipt ? fileLink(`ruche-erasure-${day(receipt.requestedAt)}.json`, `${JSON.stringify({ format: 'ruche-erasure/1', receipt }, null, 2)}\n`, 'application/json', 'Save the receipt') : null;
+  const again = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Start again' });
+  again.addEventListener('click', () => location.reload());
+  return el('section', { class: 'notice stack stack--tight', id: 'accountErased', 'aria-labelledby': 'accountErasedTitle', tabindex: '-1' },
+    el('h2', { class: 'section__title', id: 'accountErasedTitle', text: 'Your owner account is deleted for good' }),
+    el('p', { text: hadKey
+      ? 'Your queues no longer answer anywhere and their rows are being removed in the background. The master key that was in this tab no longer works and has been forgotten.'
+      : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; Ruche holds nothing under it now.' }),
+    receiptCard(receipt),
+    el('p', { class: 'small muted', text: 'Keep this receipt if you want proof of the deletion: with the account gone, this page cannot show it to you again.' }),
+    el('div', { class: 'toolbar' }, save, again));
+}
