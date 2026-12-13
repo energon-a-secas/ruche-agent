@@ -71,6 +71,7 @@ function text() {
 /** Left and right move between tabs, as a tablist should. */
 export function arrowTabs(e, list) {
   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const tabs = [...list.querySelectorAll('[role="tab"]')];
   const i = tabs.indexOf(document.activeElement);
   if (i < 0) return;

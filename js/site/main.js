@@ -5,6 +5,8 @@ import { initPrompt, arrowTabs } from './hero.js';
 import { initQuests } from './quests.js';
 import { initConnect } from './connect.js';
 import { initHelp } from './help.js';
+import { initFlows } from './flows.js';
+import { initChannels } from './channels.js';
 
 function bindCopy() {
   document.addEventListener('click', async (e) => {
@@ -72,3 +74,24 @@ initPrompt();
 initQuests();
 initConnect();
 initHelp();
+initFlows();
+initChannels();
+holdAnchor();
+
+// The quest board fills in after load and pushes every section under it down, so a link to
+// #how or #ways-team would stop a screen short. Until the reader scrolls, keep the section the
+// address names at the top.
+function holdAnchor() {
+  const target = () => document.getElementById(location.hash.slice(1).replace(/^ways-[a-z]+$/, 'ways'));
+  if (!target() || !('ResizeObserver' in window)) return;
+  const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+  const ro = new ResizeObserver(() => {
+    const t = target();
+    if (!t) return;
+    try { t.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch { t.scrollIntoView(); }
+  });
+  const quit = () => { ro.disconnect(); for (const ev of events) removeEventListener(ev, quit); };
+  for (const ev of events) addEventListener(ev, quit, { passive: true });
+  ro.observe(document.body);
+  setTimeout(quit, 5000);
+}
