@@ -11,7 +11,7 @@ export const state = {
   slug: null,        // selected queue slug
   overview: null,    // owner:overview
   filter: null,      // status filter on the item table
-  view: 'queue',     // queue | keys | standing
+  view: 'queue',     // queue | keys | standing | known | reliability
   itemId: null,      // open item panel
   item: null,        // owner:item
   newKey: null,      // a key just minted, shown once

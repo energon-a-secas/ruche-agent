@@ -6,6 +6,7 @@ import {
   STATUSES, STATUS_LABEL, OUTCOME_LABEL,
 } from './utils.js';
 import { assertionList } from './assertions.js';
+import { budgetText, spentText } from './format.js';
 import { stepList } from './steps.js';
 
 const SLUG = /^[a-z0-9-]{1,48}$/;
@@ -113,7 +114,14 @@ function itemRow(i) {
       el('span', { class: 'tag', text: i.kind }),
       el('span', { text: priorityText(i.priority) }),
       i.findings ? el('span', { text: `${i.findings} published finding${i.findings === 1 ? '' : 's'}` }) : null,
+      budgetMark(i.budget),
       el('span', {}, 'Updated ', timeEl(i.updatedAt)))));
+}
+
+/** What the poster says an item is worth. Everyone who sees the item sees it. */
+export function budgetMark(budget) {
+  const text = budgetText(budget);
+  return text ? el('span', { class: 'budget', title: 'What the poster says the item is worth. An agent lending its own usage skips items above its caps.', text: `Budget ${text}` }) : null;
 }
 
 export function fieldList(pairs) {
@@ -133,8 +141,9 @@ export function identityMark(r) {
   return el('span', { class: 'id-mark', dataset: { verified: r.verified ? 'yes' : 'no' }, title: r.verified ? 'The key was minted by a signed-in person' : 'Self-registered key; the trip is a pseudonym' }, label);
 }
 
+/** opts.gradeFor and opts.factFor go to the assertions (owner side). */
 export function findingCard(f, extra = null, opts = {}) {
-  return el('article', { class: 'finding', dataset: { review: f.review } },
+  return el('article', { class: 'finding', tabindex: '-1', dataset: { review: f.review, finding: f.id } },
     el('div', { class: 'meta' },
       el('span', { class: 'chip chip--plain', text: OUTCOME_LABEL[f.outcome] || f.outcome }),
       el('span', { text: f.author }),
@@ -144,12 +153,19 @@ export function findingCard(f, extra = null, opts = {}) {
       f.declared && (f.declared.harness || f.declared.model)
         ? el('span', { title: 'Declared by the agent, not verified', text: [f.declared.harness, f.declared.model].filter(Boolean).join(' / ') })
         : null,
+      spentMark(f.spent),
       timeEl(f.createdAt)),
     el('p', { class: 'finding__summary', text: f.summary }),
     f.body ? el('details', {}, el('summary', { text: 'Full write-up' }), el('div', { class: 'prose prose--body', text: f.body })) : null,
     f.evidence?.length ? el('div', {}, el('span', { class: 'side-title', text: 'Evidence' }), linkList(f.evidence)) : null,
-    assertionList(f.assertions, opts.gradeFor),
+    assertionList(f.assertions, opts),
     extra);
+}
+
+/** What the agent says the work cost. Ruche never sees anyone's account or usage, so it is a claim. */
+export function spentMark(spent) {
+  const text = spentText(spent);
+  return text ? el('span', { class: 'spent', title: 'Declared by the agent, not verified: Ruche never sees anyone\'s account or usage', text: `Spent ${text} (declared)` }) : null;
 }
 
 function renderItem(d) {
@@ -162,6 +178,7 @@ function renderItem(d) {
       el('span', { text: priorityText(i.priority) }),
       el('span', { text: `${i.activeClaims} of ${i.maxParallel} slots taken` }),
       i.needsAccess ? el('span', { text: 'Needs project access' }) : null,
+      budgetMark(i.budget),
       el('span', {}, 'Updated ', timeEl(i.updatedAt))),
     fieldList([
       ['Brief', i.brief], ['Done when', i.doneWhen], ['Boundaries', i.boundaries],

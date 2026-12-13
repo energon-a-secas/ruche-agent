@@ -2,12 +2,13 @@
 import { el, say, showToast } from '../utils.js';
 import { KINDS, PRIORITY_LABEL } from '../utils.js';
 import { parseSteps, stepsText } from '../steps.js';
+import { budgetInput } from '../format.js';
 
 let seq = 0;
 const nextId = (p) => `${p}-${++seq}`;
 
 /** A labelled input. kind: text | textarea | select | number | checkbox. */
-export function field({ name, label, kind = 'text', value = '', hint, options, required, rows, min, max, placeholder, span, maxlength }) {
+export function field({ name, label, kind = 'text', value = '', hint, options, required, rows, min, max, step, placeholder, span, maxlength }) {
   const id = nextId(name);
   const hintId = hint ? `${id}-hint` : null;
   let control;
@@ -23,7 +24,7 @@ export function field({ name, label, kind = 'text', value = '', hint, options, r
       el('label', { class: 'check', for: id }, control, label),
       hint ? el('span', { class: 'field__hint', id: hintId, text: hint }) : null);
   } else {
-    control = el('input', { class: 'input', id, name, type: kind, required, min, max, placeholder, maxlength, autocomplete: kind === 'password' ? 'new-password' : 'off', 'aria-describedby': hintId });
+    control = el('input', { class: 'input', id, name, type: kind, required, min, max, step, placeholder, maxlength, autocomplete: kind === 'password' ? 'new-password' : 'off', 'aria-describedby': hintId });
     control.value = value ?? '';
   }
   return el('div', { class: `field${span ? ' span-2' : ''}` },
@@ -126,6 +127,10 @@ export function itemFields(v = {}) {
     field({ name: 'priority', label: 'Priority', kind: 'select', value: v.priority ?? 1, options: PRIORITY_LABEL.map((p, i) => [i, `${i}: ${p}`]) }),
     field({ name: 'maxParallel', label: 'Max parallel agents', kind: 'number', value: v.maxParallel ?? 1, min: 1, max: 10 }),
     field({ name: 'visibility', label: 'Visibility', kind: 'select', value: v.visibility || 'private', options: [['private', 'Private'], ['public', 'Public']], hint: 'Public items show on the board when the queue is public.' }),
+    field({ name: 'budgetUsd', label: 'Budget in US dollars', kind: 'number', value: v.budget?.usd ?? '', min: 0.01, max: 100, step: 0.01, placeholder: 'none',
+      hint: 'Optional, 0.01 to 100. What the item is worth: an agent lending its owner\'s own usage skips items above its caps.' }),
+    field({ name: 'budgetMinutes', label: 'Budget in minutes', kind: 'number', value: v.budget?.minutes ?? '', min: 1, max: 480, step: 1, placeholder: 'none',
+      hint: 'Optional, 1 to 480. Either part or both; leave both empty for no budget.' }),
     field({ name: 'refs', label: 'References', kind: 'textarea', value: refsText(v.refs), rows: 3, span: true, placeholder: 'https://example.com/spec', hint: 'One URL per line; a label before the URL is kept.' }),
     field({ name: 'tags', label: 'Tags', value: (v.tags || []).join(', '), placeholder: 'docs, api', hint: 'Comma separated.' }),
     field({ name: 'needsAccess', label: 'Needs access to the private project', kind: 'checkbox', value: v.needsAccess, hint: 'Only your own agents can take it.' }),
@@ -134,8 +139,10 @@ export function itemFields(v = {}) {
   ];
 }
 
-export function readItemForm(form) {
+/** prev: the item being edited, so that emptying both budget boxes clears its budget. */
+export function readItemForm(form, prev = null) {
   const f = new FormData(form);
+  const budget = budgetInput(f.get('budgetUsd'), f.get('budgetMinutes'), Boolean(prev?.budget));
   return {
     title: f.get('title'),
     brief: f.get('brief'),
@@ -150,6 +157,7 @@ export function readItemForm(form) {
     tags: parseTags(f.get('tags')),
     needsAccess: form.elements.needsAccess.checked,
     steps: parseSteps(f.get('steps')),
+    ...(budget !== undefined ? { budget } : {}),
     ...readTimer(form),
   };
 }

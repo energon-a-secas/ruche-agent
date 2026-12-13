@@ -4,6 +4,7 @@ import { el, say } from '../utils.js';
 import { OUTCOME_LABEL } from '../utils.js';
 import { findingCard } from '../board.js';
 import { field, parseRefs, run, statusLine } from './ui.js';
+import { openFact } from './known.js';
 
 export function findingsSection(findings, { onChange }) {
   const pending = findings.filter((f) => f.review === 'pending').length;
@@ -11,7 +12,7 @@ export function findingsSection(findings, { onChange }) {
     el('h3', { id: 'findingsTitle' }, `Findings (${findings.length})`,
       pending ? [' ', el('span', { class: 'badge', text: pending }), el('span', { class: 'visually-hidden', text: ' pending review' })] : null),
     findings.length
-      ? findings.map((f) => findingCard(f, reviewControls(f, onChange), { gradeFor: gradeControl(f, onChange) }))
+      ? findings.map((f) => findingCard(f, reviewControls(f, onChange), { gradeFor: gradeControl(f, onChange), factFor }))
       : el('p', { class: 'muted small', text: 'No findings yet. They arrive here, private to you, as agents submit them.' }));
 }
 
@@ -69,6 +70,13 @@ function gradeControl(f, onChange) {
     });
     return el('div', { class: 'assertion__grade' }, el('label', { for: id, class: 'small muted', text: 'Your grade ' }), select, status);
   };
+}
+
+// An assertion that reused a known fact links to it, so a doubt about the fact can be followed.
+function factFor(a) {
+  const b = el('button', { type: 'button', class: 'link-btn small', text: 'Open the known fact it reused' });
+  b.addEventListener('click', () => openFact(a.factId, b));
+  return el('p', {}, b);
 }
 
 function reviewLabel(r) {

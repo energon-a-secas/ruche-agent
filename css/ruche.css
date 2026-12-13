@@ -296,3 +296,43 @@ dialog.panel {
 .step__text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .step__note { margin: 0; opacity: 0.8; overflow-wrap: anywhere; }
 .round { display: grid; gap: 4px; margin-top: 10px; }
+
+/* Quorum phase 2: what blind verification decided (js/assertions.js). The label always says the
+   state in words; colour only repeats it. */
+.chip[data-check="open"] { --chip-ink: var(--st-open); }
+.chip[data-check="confirmed"] { --chip-ink: var(--st-done); }
+.chip[data-check="refuted"] { --chip-ink: var(--st-stuck); }
+.chip[data-check="disputed"], .chip[data-check="owner"], .chip[data-check="audit"] { --chip-ink: var(--st-review); }
+.chip[data-check="reused"] { --chip-ink: var(--st-in_progress); }
+.chip[data-check="graded"] { --chip-ink: var(--st-dropped); }
+.chip[data-verdict="supported"] { --chip-ink: var(--st-done); }
+.chip[data-verdict="refuted"] { --chip-ink: var(--st-stuck); }
+.chip[data-verdict="insufficient"] { --chip-ink: var(--st-dropped); }
+.assertion__scope, .assertion__votes { margin: 0; overflow-wrap: anywhere; }
+.verdicts > summary { cursor: pointer; color: var(--text-secondary); }
+.verdicts__list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.verdict { display: grid; gap: 4px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); }
+.verdict__note { margin: 0; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* "Needs you": assertion rows from several findings, so the per-finding number means nothing. */
+.check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.check-list .assertion { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-1); }
+.check-list .assertion::before { content: none; }
+
+/* Owner numbers: one tile per figure */
+.stat-tiles { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin: 0; }
+.stat-tiles > div { display: grid; gap: 2px; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-1); }
+.stat-tiles dt { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+.stat-tiles dd { margin: 0; font-size: var(--text-lg); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.data-table tfoot th, .data-table tfoot td { border-top: 1px solid var(--border-strong); font-weight: 600; }
+.data-table tbody th[scope="row"] { font-weight: 600; text-transform: none; letter-spacing: 0; font-size: var(--text-sm); background: none; }
+
+/* Known facts (js/console/known.js) */
+.fact__text { margin: 0; font-size: var(--text-lg); line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+.justification { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-1); }
+.leaves { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.leaf { display: grid; gap: 4px; }
+.leaf a { overflow-wrap: anywhere; }
+.leaf p { margin: 0; }
+summary .badge { margin-left: var(--space-2); }
+.nowrap { white-space: nowrap; }
