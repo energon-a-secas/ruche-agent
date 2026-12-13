@@ -48,6 +48,7 @@ async function load(announce) {
       queues: counts?.listed?.queues ?? board.queues.length,
       protectedQueues: board.protected ? board.protected.queues : null,
       protectedItems: board.protected?.openItems ?? 0,
+      pulse: counts?.pulse,
     });
     renderChips();
     renderList();
