@@ -483,8 +483,11 @@ ol.steps p { color: var(--text-2); font-size: 15px; }
 .chip[data-status="review"] { color: var(--warn); }
 .chip[data-status="stuck"], .chip[data-status="dropped"] { color: var(--bad); }
 .chip[data-status="done"] { color: var(--muted); }
-.finding { padding: 14px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); display: grid; gap: 8px; }
-.finding__summary { color: var(--text); }
+/* One column that may shrink: without the minmax a long link or a pre-wrapped write-up sets the
+   column's width and the card runs out of the drawer. */
+.finding { padding: 14px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.finding__summary { color: var(--text); overflow-wrap: anywhere; }
+.finding .links { overflow-wrap: anywhere; }
 .finding details summary { cursor: pointer; color: var(--text-2); font-size: 14px; }
 
 /* ── Toast ─────────────────────────────────────────────────────────────── */
