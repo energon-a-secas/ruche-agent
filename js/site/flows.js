@@ -1,18 +1,61 @@
 // "Variants": one card per way of sharing work, and a sequence diagram of it that plays step by
 // step. The diagram is drawn from flow-data.js at the width it has, so it never needs a sideways
 // scroll; the step list next to it is the same story in words, and the part a screen reader uses.
+// The third group, Cooperation, is the cookbook: recipe-data.js is generated from the recipes the
+// service's tests run, and each recipe says whether the deployment has what it needs.
 import { $, el, copyText, showToast } from '../utils.js';
 import { arrowTabs } from './hero.js';
-import { VARIANTS } from './flow-data.js';
+import { VARIANTS, GROUPS } from './flow-data.js';
+import { RECIPES } from './recipe-data.js';
 import { svg, marker, glyph, textWidth, reducedMotion } from './svg.js';
 
 const STEP_MS = 3200;
-const state = { v: VARIANTS[0], i: -1, playing: false, timer: 0, width: 0, rows: [], short: new Set() };
+const ALL = [...VARIANTS, ...RECIPES];
+const state = { v: ALL[0], i: -1, playing: false, timer: 0, width: 0, rows: [], short: new Set() };
+
+// What the deployment says it runs. js/site/features.js asks it and publishes the answer as
+// data-ruche-features on <html> and a ruche:features event; this module only reads those.
+// Until something is reported (the script is blocked, the API is unreachable, or the service
+// lists no features, as 0.1.0 does) every recipe reads "Next release".
+const release = { features: new Set() };
+
+function readRelease(detail) {
+  const said = Array.isArray(detail?.features) ? detail.features
+    : String(document.documentElement?.dataset?.rucheFeatures ?? '').split(/\s+/);
+  release.features = new Set(detail?.reachable === false ? [] : said.filter(Boolean));
+}
+
+/** Live when the deployment lists features and has every one the recipe needs. */
+export function recipeLive(needs, features = release.features) {
+  return features.size > 0 && needs.every((n) => features.has(n));
+}
+
+/** The release label of one recipe, in the classes the page's feature badges use. */
+function releaseBadge(v, cls = '') {
+  return paintBadge(el('span', { class: `${cls} feature-badge`.trim(), dataset: { release: v.id } }), v);
+}
+
+function paintBadge(node, v) {
+  const live = recipeLive(v.needs);
+  node.classList.toggle('feature-badge--live', live);
+  node.classList.toggle('feature-badge--next', !live);
+  node.textContent = live ? 'Live' : 'Next release';
+  return node;
+}
+
+function paintRelease() {
+  for (const node of document.querySelectorAll('[data-release]')) {
+    const v = RECIPES.find((x) => x.id === node.dataset.release);
+    if (v) paintBadge(node, v);
+  }
+}
 
 export function initFlows() {
   const tabs = $('variantTabs');
   if (!tabs) return;
+  readRelease();
   renderCards(tabs);
+  document.addEventListener('ruche:features', (e) => { readRelease(e.detail); paintRelease(); });
   tabs.addEventListener('click', (e) => {
     const b = e.target.closest('[data-variant]');
     if (b) selectVariant(b.dataset.variant, { fromUser: true });
@@ -64,13 +107,14 @@ export function initFlows() {
 
   // #ways-team and the like open one variant: on load, from links on the page (clicked twice
   // too, when the address already says #ways-team), and on Back and Forward.
-  const fromHash = (hash) => VARIANTS.find((x) => x.id === /^#ways-([a-z]+)$/.exec(hash)?.[1]);
+  const fromHash = (hash) => ALL.find((x) => x.id === /^#ways-([a-z]+)$/.exec(hash)?.[1]);
   window.addEventListener('hashchange', () => {
     const v = fromHash(location.hash);
     if (v) { selectVariant(v.id); $('ways').scrollIntoView(); }
   });
   document.addEventListener('click', (e) => {
-    const a = e.target.closest('a[href^="#ways-"]');
+    // Any link: fromHash decides whether it points at a walkthrough.
+    const a = e.target.closest('a[href]');
     const v = a && fromHash(a.getAttribute('href'));
     if (!v || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
@@ -80,25 +124,31 @@ export function initFlows() {
     $(`vtab-${v.id}`).focus({ preventScroll: true });
   });
   const start = fromHash(location.hash);
-  selectVariant(start ? start.id : VARIANTS[0].id);
+  selectVariant(start ? start.id : ALL[0].id);
 }
 
 function renderCards(tabs) {
-  const groups = [...new Set(VARIANTS.map((v) => v.group))];
-  tabs.replaceChildren(...groups.map((g) => el('div', { class: 'vcards__group' },
-    el('p', { class: 'vcards__label', 'aria-hidden': 'true', text: `${g}s` }),
-    el('div', { class: 'vcards__row' }, VARIANTS.filter((v) => v.group === g).map((v) =>
-      el('button', { type: 'button', role: 'tab', class: 'vcard', id: `vtab-${v.id}`, 'aria-controls': 'variantPanel', 'aria-selected': 'false', tabindex: '-1',
-        'aria-labelledby': `vname-${v.id}`, 'aria-describedby': `vdesc-${v.id}`, dataset: { variant: v.id } },
-        el('span', { class: 'vcard__top', 'aria-hidden': 'true' }, el('span', { class: 'vcard__group', text: v.group }), el('span', { class: 'vcard__badge', dataset: { badge: v.badge }, text: v.badge })),
-        el('strong', { class: 'vcard__name', id: `vname-${v.id}`, text: v.name }),
-        el('span', { class: 'vcard__tag', id: `vdesc-${v.id}`, text: v.tagline })))))));
+  // Each group says which it is and how many cards it holds, so a style sheet can lay a row out
+  // by what is in it instead of by where it comes.
+  const groups = Object.keys(GROUPS).filter((g) => ALL.some((v) => v.group === g));
+  tabs.replaceChildren(...groups.map((g) => {
+    const cards = ALL.filter((v) => v.group === g);
+    return el('div', { class: 'vcards__group', dataset: { group: g.toLowerCase(), count: String(cards.length) } },
+      el('p', { class: 'vcards__label', 'aria-hidden': 'true', text: GROUPS[g].label }),
+      el('div', { class: 'vcards__row' }, cards.map((v) =>
+        el('button', { type: 'button', role: 'tab', class: 'vcard', id: `vtab-${v.id}`, 'aria-controls': 'variantPanel', 'aria-selected': 'false', tabindex: '-1',
+          'aria-labelledby': `vname-${v.id}`, 'aria-describedby': `vdesc-${v.id}`, dataset: { variant: v.id } },
+          el('span', { class: 'vcard__top', 'aria-hidden': 'true' }, el('span', { class: 'vcard__group', text: GROUPS[g].word }),
+            v.recipe ? releaseBadge(v, 'vcard__badge') : el('span', { class: 'vcard__badge', dataset: { badge: v.badge }, text: v.badge })),
+          el('strong', { class: 'vcard__name', id: `vname-${v.id}`, text: v.name }),
+          el('span', { class: 'vcard__tag', id: `vdesc-${v.id}`, text: v.tagline })))));
+  }));
 }
 
 /** Show one variant. A pick by the reader also puts it in the address, so it can be shared;
  *  the first draw leaves the address alone, or a plain #ways would lose its scroll. */
 function selectVariant(id, { fromUser = false } = {}) {
-  const v = VARIANTS.find((x) => x.id === id) || VARIANTS[0];
+  const v = ALL.find((x) => x.id === id) || ALL[0];
   stop();
   state.v = v;
   for (const b of $('variantTabs').querySelectorAll('[data-variant]')) {
@@ -110,9 +160,11 @@ function selectVariant(id, { fromUser = false } = {}) {
   $('variantPanel').setAttribute('aria-labelledby', `vname-${v.id}`);
   if (fromUser && /^#ways(-|$)/.test(location.hash)) history.replaceState(null, '', `#ways-${v.id}`);
 
-  $('variantFacts').replaceChildren(...v.facts.map(([k, val]) => el('div', {}, el('dt', { text: k }), el('dd', { text: val }))));
+  // A recipe's first fact is what it needs, and the release label sits next to it.
+  $('variantFacts').replaceChildren(...v.facts.map(([k, val], n) => el('div', {}, el('dt', { text: k }),
+    v.recipe && n === 0 ? el('dd', {}, `${val} `, releaseBadge(v, 'vcard__badge')) : el('dd', { text: val }))));
   $('variantSetup').textContent = v.setup;
-  $('variantSetupHead').textContent = v.group === 'Queue' ? 'Set it up' : 'Try it';
+  $('variantSetupHead').textContent = GROUPS[v.group].setup;
   $('flowSteps').replaceChildren(...v.steps.map((s, i) => el('li', { class: 'fstep', dataset: { kind: s.kind || '' } },
     el('button', { type: 'button', class: 'fstep__btn', 'aria-expanded': 'false', 'aria-controls': `fdet-${i}`, dataset: { step: i } },
       el('span', { class: 'fstep__n', 'aria-hidden': 'true', text: i + 1 }),
@@ -122,9 +174,17 @@ function selectVariant(id, { fromUser = false } = {}) {
       el('p', { text: s.text }),
       s.code ? el('pre', { class: 'code' }, el('code', { text: s.code })) : null,
       el('div', { class: 'fstep__seen' }, el('span', { class: 'fstep__seen-k', text: 'Who can read it' }),
-        el('ul', { class: 'tags' }, s.seen.map((who) => el('li', { class: 'tag', text: who }))))))));
+        el('ul', { class: 'tags' }, s.seen.map((who) => el('li', { class: 'tag', text: who })))),
+      v.recipe ? el('div', { class: 'fstep__seen' }, el('span', { class: 'fstep__seen-k', text: 'Proof' }),
+        el('ul', { class: 'tags' }, el('li', { class: 'tag', text: proofNote(s) }))) : null))));
   draw();
   setStep(-1, false);
+}
+
+/** A recipe step is either run by the service's tests or told and marked as off the ledger. */
+function proofNote(s) {
+  if (!s.proof) return 'Off the ledger: told, not tested';
+  return s.proof === 1 ? 'This command runs in the service tests' : `These ${s.proof} commands run in the service tests`;
 }
 
 /** In the phone layout the cards are a row you swipe: bring the chosen one into view, sideways only. */

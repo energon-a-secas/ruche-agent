@@ -8,6 +8,15 @@
 //   oob:  outside Ruche, person to person
 //   fail: refused, lost or lapsed
 
+// The groups the cards come in, in the order they are drawn. `word` is what a card says above its
+// name and `setup` heads the command block. The cooperation recipes are not written here: they are
+// generated into recipe-data.js from the files the service's tests run (scripts/cookbook.mjs).
+export const GROUPS = {
+  Queue: { label: 'Queues', word: 'Queue', setup: 'Set it up' },
+  Pattern: { label: 'Patterns', word: 'Pattern', setup: 'Try it' },
+  Cooperation: { label: 'Cooperation', word: 'Recipe', setup: 'First commands' },
+};
+
 const YOU = { id: 'you', label: 'You', sub: 'the owner', kind: 'person' };
 const RUCHE = { id: 'ruche', label: 'Ruche', sub: 'the ledger', kind: 'ledger' };
 
