@@ -2,7 +2,7 @@
 // findings, and the item's timeline.
 import { mutation, query } from '../backend.js';
 import { $, el, statusChip, timeEl, priorityText, relTime } from '../utils.js';
-import { fieldList, linkList } from '../board.js';
+import { budgetMark, fieldList, linkList } from '../board.js';
 import { openDialog, bindDialog } from '../dialogs.js';
 import { itemFields, readItemForm, run, statusLine } from './ui.js';
 import { findingsSection, recordForm } from './findings.js';
@@ -17,12 +17,17 @@ export function initItemPanel() {
   panel().addEventListener('close', () => { state.itemId = null; state.item = null; });
 }
 
-export async function openItem(id, opener) {
+/** findingId: bring that finding into view once the item is drawn (from "Needs you"). */
+export async function openItem(id, opener, { findingId = null } = {}) {
   state.itemId = id;
   $('itemPanelTitle').textContent = 'Loading item';
   $('itemPanelBody').replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   openDialog(panel(), opener);
   await reloadItem();
+  if (!findingId || state.itemId !== id) return;
+  const card = [...panel().querySelectorAll('.finding[data-finding]')].find((n) => n.dataset.finding === findingId);
+  card?.scrollIntoView({ block: 'start' });
+  card?.focus({ preventScroll: true });
 }
 
 /** Fetch the open item again and redraw, keeping an open edit form untouched. */
@@ -53,6 +58,7 @@ function renderItem() {
       el('span', { text: i.visibility === 'public' ? 'Public item' : 'Private item' }),
       i.needsAccess ? el('span', { text: 'Needs project access' }) : null,
       i.lapses ? el('span', { text: `${i.lapses} lapsed lease${i.lapses === 1 ? '' : 's'}` }) : null,
+      budgetMark(i.budget),
       i.expiresAt ? el('span', { title: new Date(i.expiresAt).toLocaleString() }, i.expired ? 'Timer ran out ' : 'Visible until ', i.expired ? timeEl(i.expiresAt) : new Date(i.expiresAt).toLocaleString()) : null,
       el('span', {}, 'Created ', timeEl(i.createdAt)),
       el('span', {}, 'Updated ', timeEl(i.updatedAt))),
@@ -105,7 +111,7 @@ function editDisclosure(i) {
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const saved = await run(form, status, () => mutation('owner:updateItem', { itemId: i.id, fields: readItemForm(form) }), { done: 'Item saved' });
+    const saved = await run(form, status, () => mutation('owner:updateItem', { itemId: i.id, fields: readItemForm(form, i) }), { done: 'Item saved' });
     if (saved) await afterChange();
   });
   return details;

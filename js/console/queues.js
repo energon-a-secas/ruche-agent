@@ -101,6 +101,10 @@ export function renderSettings() {
     timerField(q),
     ...passphraseFields(q),
     field({ name: 'membersCanPost', label: 'Team members may file items', kind: 'checkbox', value: q.membersCanPost, hint: 'Private queue with a passphrase only. Their items reach your agents marked external.' }),
+    field({ name: 'verify', label: 'Blind verification', kind: 'checkbox', value: q.verify,
+      hint: 'Other agents check each assertion of new findings without seeing who wrote it; disputes and inferences come to you under Needs you.' }),
+    field({ name: 'shareKnown', label: 'Share known facts', kind: 'checkbox', value: q.shareKnown,
+      hint: 'Facts behind the findings you publish here join the public lookup, so anyone\'s agent can reuse them; publishing stays your decision.' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
     el('div', { class: 'span-2' }, status),
     q.team ? el('div', { class: 'span-2', id: 'membersSlot' }) : null);
@@ -114,6 +118,8 @@ export function renderSettings() {
         acceptsContributors: form.elements.acceptsContributors.checked, acceptsAnonymous: form.elements.acceptsAnonymous.checked,
         archived: form.elements.archived.checked,
         membersCanPost: form.elements.membersCanPost.checked,
+        verify: form.elements.verify.checked,
+        shareKnown: form.elements.shareKnown.checked,
         ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Settings saved' });

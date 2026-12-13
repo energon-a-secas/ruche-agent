@@ -8,9 +8,17 @@ import { initQueues, loadMe, pickInitialQueue, renderQueueList } from './queues.
 import { initOverview, loadOverview, renderOverview, refreshOverview, tickTimes } from './overview.js';
 import { initItemPanel, openItem, reloadItem, tickLeases } from './item.js';
 import { showKeys, showStanding } from './keys.js';
+import { initChecks, showReliability } from './checks.js';
+import { initKnown, showKnown } from './known.js';
+import { initLedger } from './ledger.js';
 
 const POLL_MS = 15000;
-const VIEWS = { queue: 'queueView', keys: 'keysView', standing: 'standingView', empty: 'emptyView' };
+const VIEWS = {
+  queue: 'queueView', keys: 'keysView', standing: 'standingView', known: 'knownView', reliability: 'reliabilityView', empty: 'emptyView',
+};
+// The heading each account view moves focus to when picked from the side.
+const TITLES = { keys: 'keysTitle', standing: 'standingTitle', known: 'knownTitle', reliability: 'reliabilityTitle' };
+const SHOW = { keys: showKeys, standing: showStanding, known: showKnown, reliability: showReliability };
 
 function gate(...children) {
   $('console').hidden = true;
@@ -28,6 +36,9 @@ export async function startConsole() {
   initQueues({ select: selectQueue });
   initOverview({ open: openItem });
   initItemPanel();
+  initChecks({ open: openItem });
+  initKnown();
+  initLedger();
   $('console').addEventListener('click', (event) => {
     const b = event.target.closest('[data-view]');
     if (b) showView(b.dataset.view, { focus: true });
@@ -133,9 +144,8 @@ export function showView(view, { focus = false } = {}) {
   for (const [name, id] of Object.entries(VIEWS)) $(id).hidden = name !== view;
   document.querySelectorAll('.side-btn[data-view]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === view)));
   renderQueueList();
-  if (view === 'keys') showKeys();
-  if (view === 'standing') showStanding();
-  if (focus) $(view === 'keys' ? 'keysTitle' : view === 'standing' ? 'standingTitle' : 'queueName')?.focus();
+  SHOW[view]?.();
+  if (focus) $(TITLES[view] || 'queueName')?.focus();
 }
 
 async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {

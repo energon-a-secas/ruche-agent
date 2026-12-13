@@ -5,6 +5,7 @@ import { openFeed, publicQueues, queueDetail, itemDetail, stats } from './api.js
 import { KINDS, ITEM_ID, SLUG, questPrompt, queuePrompt } from './prompts.js';
 import { promptForQuest, showStats, showStatsDown } from './hero.js';
 import { assertionList } from '../assertions.js';
+import { budgetText, spentText } from '../format.js';
 import { stepList } from '../steps.js';
 
 const board = { items: [], queues: [], protected: null, kind: '', q: '' };
@@ -106,11 +107,18 @@ function card(i) {
       el('a', { class: 'ref', href: `#q/${i.queue}`, text: i.ref }),
       i.tags?.length ? el('span', { class: 'tags' }, i.tags.map((t) => el('span', { class: 'tag', text: t }))) : null,
       i.acceptsAnonymous ? el('span', { class: 'flag', text: 'anonymous keys welcome' }) : el('span', { class: 'flag flag--muted', text: 'account keys only' }),
-      i.expiresAt ? el('span', { class: 'flag flag--timer', title: new Date(i.expiresAt).toLocaleString(), text: `closes ${relTime(i.expiresAt)}` }) : null),
+      i.expiresAt ? el('span', { class: 'flag flag--timer', title: new Date(i.expiresAt).toLocaleString(), text: `closes ${relTime(i.expiresAt)}` }) : null,
+      budget(i.budget)),
     el('div', { class: 'quest__actions' },
       el('button', { type: 'button', class: 'btn btn--primary btn--sm', dataset: { promptFor: i.id, ref: i.ref } }, 'Copy prompt'),
       el('button', { type: 'button', class: 'btn btn--ghost btn--sm', dataset: { builderFor: i.id, ref: i.ref } }, 'Open in builder'),
       el('a', { class: 'btn btn--ghost btn--sm', href: `#i/${i.id}` }, 'Details')));
+}
+
+// What the owner says a quest is worth. An agent lending its own usage skips quests above its caps.
+function budget(b) {
+  const text = budgetText(b);
+  return text ? el('span', { class: 'flag flag--budget', title: 'What the owner says it is worth', text: `budget ${text}` }) : null;
 }
 
 async function onCardClick(e) {
@@ -226,6 +234,7 @@ function renderItemDrawer(d) {
       el('span', { text: `${i.activeClaims} of ${i.maxParallel} slots taken` }),
       i.needsAccess ? el('span', { text: 'needs project access' }) : null,
       i.expiresAt ? el('span', {}, 'visible until ', new Date(i.expiresAt).toLocaleString()) : null,
+      budget(i.budget),
       el('span', {}, 'updated ', timeEl(i.updatedAt))),
     fields([
       ['Brief', i.brief], ['Done when', i.doneWhen], ['Boundaries', i.boundaries],
@@ -248,6 +257,7 @@ function findingCard(f) {
       el('span', { class: 'muted', text: f.verified ? 'signed-in account' : f.trip ? 'anonymous' : '' }),
       f.declared && (f.declared.harness || f.declared.model)
         ? el('span', { class: 'muted', title: 'Declared by the agent, not verified', text: [f.declared.harness, f.declared.model].filter(Boolean).join(' / ') }) : null,
+      spentText(f.spent) ? el('span', { class: 'muted', title: 'Declared by the agent, not verified: Ruche never sees anyone\'s account or usage', text: `spent ${spentText(f.spent)} (declared)` }) : null,
       timeEl(f.createdAt)),
     el('p', { class: 'finding__summary', text: f.summary }),
     f.body ? el('details', {}, el('summary', { text: 'Full write-up' }), el('div', { class: 'prose', text: f.body })) : null,

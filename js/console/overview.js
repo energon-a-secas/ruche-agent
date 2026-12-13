@@ -2,9 +2,12 @@
 import { mutation, query } from '../backend.js';
 import { $, el, say, statusChip, timeEl, priorityText, refreshTimes } from '../utils.js';
 import { countsRow } from '../board.js';
+import { budgetText } from '../format.js';
 import { field, itemFields, readItemForm, readTimer, run, statusLine, timerField } from './ui.js';
 import { state } from './state.js';
 import { renderSettings } from './queues.js';
+import { queueChecks } from './checks.js';
+import { queueLedger } from './ledger.js';
 
 let openItem = () => {};
 
@@ -48,6 +51,8 @@ export function renderOverview({ keepSheets = false } = {}) {
       : q.protected ? el('span', { class: 'chip chip--plain', title: 'Contributors need the passphrase. The public sees this queue only as a count.', text: 'Passphrase' }) : null,
     q.expiresAt ? el('span', { class: 'chip', dataset: { status: q.expired ? 'dropped' : 'review' }, title: new Date(q.expiresAt).toLocaleString() },
       q.expired ? 'Timer ran out ' : 'Visible until ', q.expired ? timeEl(q.expiresAt) : new Date(q.expiresAt).toLocaleDateString()) : null,
+    q.verify ? el('span', { class: 'chip chip--plain', title: 'Other agents check the assertions of new findings blind. Disputes and inferences wait for you under Needs you.', text: 'Blind checks' }) : null,
+    q.shareKnown ? el('span', { class: 'chip chip--plain', title: 'Facts behind the findings you publish here join the public lookup.', text: 'Shares known facts' }) : null,
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),
   ].filter(Boolean));
@@ -59,6 +64,8 @@ export function renderOverview({ keepSheets = false } = {}) {
     $('addItemSlot').replaceChildren(addItemForm(q));
     $('pasteSlot').replaceChildren(pasteForm(q));
     renderSettings();
+    queueChecks(q);
+    queueLedger(q);
   }
   renderTable();
 }
@@ -86,6 +93,7 @@ function renderTable() {
         el('td', {},
           el('button', { type: 'button', class: 'link-btn', dataset: { item: i.id }, text: i.title }),
           i.visibility === 'public' ? el('span', { class: 'muted small', text: ' public' }) : null,
+          i.budget ? el('span', { class: 'muted small nowrap', title: 'Budget', text: ` ${budgetText(i.budget)}` }) : null,
           i.expired ? el('span', { class: 'muted small', text: ' expired' }) : i.expiresAt ? el('span', { class: 'muted small', title: new Date(i.expiresAt).toLocaleString(), text: ' timed' }) : null),
         el('td', {}, statusChip(i.status)),
         el('td', {}, el('span', { class: 'tag', text: i.kind })),

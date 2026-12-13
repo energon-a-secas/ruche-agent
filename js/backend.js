@@ -59,7 +59,7 @@ export function toError(e) {
 }
 
 export async function query(name, args = {}) {
-  if (keyMode() && name.startsWith('owner:')) return ownerHttp(name, args);
+  if (viaKey(name)) return ownerHttp(name, args);
   const client = await getClient();
   try {
     return await client.query(name, args);
@@ -69,7 +69,7 @@ export async function query(name, args = {}) {
 }
 
 export async function mutation(name, args = {}) {
-  if (keyMode() && name.startsWith('owner:')) return ownerHttp(name, args);
+  if (viaKey(name)) return ownerHttp(name, args);
   const client = await getClient();
   try {
     return await client.mutation(name, args);
@@ -80,7 +80,9 @@ export async function mutation(name, args = {}) {
 
 // ── Key mode: an owner holding a master key instead of an account ─────────────
 // The key lives in sessionStorage for this tab only (never localStorage) and the console talks
-// to the API's /v1/owner/* routes instead of Convex. Every owner:* call maps to one route.
+// to the API's /v1/owner/* routes instead of Convex. Every console function the owner calls
+// (owner:*, verify:*, known:*, ledger:*) maps to one route; one with no route fails loudly rather
+// than reaching Convex without a token.
 
 const MASTER = 'ruche:master';
 
@@ -117,6 +119,13 @@ export async function api(method, path, body, key = '') {
 }
 
 const enc = encodeURIComponent;
+// A query string from the parts that are set; '' when none are.
+const qs = (parts) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(parts)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
 const ROUTES = {
   'owner:me': () => ['GET', '/v1/owner/me', null, (r) => r],
   'owner:createQueue': (a) => ['POST', '/v1/owner/queues', a.fields, (r) => r.queue],
@@ -133,10 +142,24 @@ const ROUTES = {
   'owner:createKey': (a) => ['POST', '/v1/owner/keys', a, (r) => r],
   'owner:revokeKey': (a) => ['POST', `/v1/owner/keys/${enc(a.keyId)}/revoke`, {}, (r) => r],
   'owner:standing': () => ['GET', '/v1/owner/standing', null, (r) => r.standing],
+  'owner:members': (a) => ['GET', `/v1/owner/queues/${enc(a.queueId)}/members`, null, (r) => r],
+  'owner:removeMember': (a) => ['POST', `/v1/owner/queues/${enc(a.queueId)}/members/remove`, { who: a.who }, (r) => r],
+  'owner:claimStats': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}/claims`, null, (r) => r],
+  // Quorum phase 2, Panal and lending. The answers have the same shape as the Convex functions'.
+  'verify:checks': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}/checks${qs({ state: a.state })}`, null, (r) => r],
+  'verify:reliability': () => ['GET', '/v1/owner/reliability', null, (r) => r],
+  'known:list': (a) => ['GET', `/v1/owner/known${qs({ q: a.q, status: a.status, queue: a.queue })}`, null, (r) => r],
+  'known:detail': (a) => ['GET', `/v1/owner/known/${enc(a.id)}`, null, (r) => r],
+  'known:update': (a) => ['PATCH', `/v1/owner/known/${enc(a.id)}`, a.fields, (r) => r],
+  'ledger:forQueue': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}/ledger`, null, (r) => r],
 };
 
+function viaKey(name) {
+  return keyMode() && (Object.hasOwn(ROUTES, name) || /^(owner|verify|known|ledger):/.test(name));
+}
+
 async function ownerHttp(name, args) {
-  const route = ROUTES[name];
+  const route = Object.hasOwn(ROUTES, name) ? ROUTES[name] : null;
   if (!route) throw new RuchError('unsupported', `${name} is not available with a master key`);
   const [method, path, body, pick] = route(args || {});
   const r = await api(method, path, body, masterKey());

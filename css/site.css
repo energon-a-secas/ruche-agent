@@ -271,6 +271,7 @@ a.ref:hover { color: var(--honey-2); }
 .flag { color: var(--ok); }
 .flag--muted { color: var(--muted); }
 .flag--timer { color: var(--warn); }
+.flag--budget { color: var(--text-2); font-family: var(--mono); }
 .quest__actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
 .empty { grid-column: 1 / -1; padding: 28px; text-align: center; color: var(--text-2); border: 1px dashed var(--line-2); border-radius: var(--radius); background: var(--surface); }
 .empty strong { color: var(--text); }
@@ -484,6 +485,11 @@ a.ref:hover { color: var(--honey-2); }
 .assertion__text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .assertion__quote { display: block; margin-top: 2px; font-size: 0.9em; opacity: 0.8; font-style: italic; overflow-wrap: anywhere; }
 .assertion__grade { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.assertion__scope { margin: 0; overflow-wrap: anywhere; }
+/* Blind verification on a published finding: the public only ever sees confirmed or refuted. */
+.chip[data-check] { cursor: default; padding: 2px 10px; font-size: 12.5px; }
+.chip[data-check="confirmed"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.chip[data-check="refuted"] { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 
 /* Standing checklists (js/steps.js) */
 .steps { display: grid; gap: 8px; margin: 12px 0; }

@@ -104,6 +104,8 @@
           <ul class="side-nav" aria-labelledby="accountTitle">
             <li><button type="button" class="side-btn" data-view="keys"><span>Keys</span></button></li>
             <li><button type="button" class="side-btn" data-view="standing"><span>Standing</span></button></li>
+            <li><button type="button" class="side-btn" data-view="known"><span>Known facts</span></button></li>
+            <li><button type="button" class="side-btn" data-view="reliability"><span>Reliability</span></button></li>
           </ul>
         </div>
       </aside>
@@ -119,6 +121,10 @@
         <p class="status-line" id="queueStatus" role="status" aria-live="polite"></p>
         <div id="countsSlot"></div>
         <div class="stack stack--tight">
+          <details class="sheet" id="checksSheet">
+            <summary>Needs you <span class="badge" id="checksBadge" hidden></span></summary>
+            <div class="sheet__inner" id="checksSlot"></div>
+          </details>
           <details class="sheet" id="addItemSheet">
             <summary>Add item</summary>
             <div class="sheet__inner" id="addItemSlot"></div>
@@ -130,6 +136,14 @@
           <details class="sheet" id="settingsSheet">
             <summary>Queue settings</summary>
             <div class="sheet__inner" id="settingsSlot"></div>
+          </details>
+          <details class="sheet" id="statsSheet">
+            <summary>Assertions and checks</summary>
+            <div class="sheet__inner" id="statsSlot"></div>
+          </details>
+          <details class="sheet" id="ledgerSheet">
+            <summary>Team ledger</summary>
+            <div class="sheet__inner" id="ledgerSlot"></div>
           </details>
         </div>
         <div id="itemsSlot"></div>
@@ -150,6 +164,18 @@
         <p class="section__lead">How outside contributors have done on your queues: findings you accepted or rejected, and leases they let lapse.</p>
         <div id="standingSlot"></div>
       </section>
+
+      <section class="stack" id="knownView" aria-labelledby="knownTitle" hidden>
+        <h2 class="section__title" id="knownTitle" tabindex="-1">Known facts</h2>
+        <p class="section__lead">Facts your queues established: assertions you graded supported, or that blind verifiers from two model families confirmed with none against. Ruche re-reads their pages; when a quote disappears or a page goes missing, the fact goes in doubt and is not treated as known until it is confirmed again.</p>
+        <div id="knownSlot"></div>
+      </section>
+
+      <section class="stack" id="reliabilityView" aria-labelledby="reliabilityTitle" hidden>
+        <h2 class="section__title" id="reliabilityTitle" tabindex="-1">Reliability</h2>
+        <p class="section__lead">How far each verifier and author on your queues can be trusted, estimated from your grades, audits and traps. Sensitivity is how often a verifier says supported when an assertion is true, specificity how often it says refuted when one is false, precision how often an author's assertions hold.</p>
+        <div id="reliabilitySlot"></div>
+      </section>
     </div>
   </main>
 
@@ -159,6 +185,14 @@
       <button type="button" class="btn btn--secondary btn--sm" data-dialog-close>Close</button>
     </div>
     <div class="panel__body" id="itemPanelBody"></div>
+  </dialog>
+
+  <dialog class="panel" id="factPanel" aria-labelledby="factPanelTitle">
+    <div class="panel__head">
+      <h2 id="factPanelTitle">Known fact</h2>
+      <button type="button" class="btn btn--secondary btn--sm" data-dialog-close>Close</button>
+    </div>
+    <div class="panel__body" id="factPanelBody"></div>
   </dialog>
 
   <footer class="neo-footer" data-footer-mode="minimal">
