@@ -139,7 +139,7 @@ Owners without an account (a master key; never give it to an agent):
   ruche review <findingId> accept|reject|publish|grade [--confirm] [--note "..."]
                [--grade 0=supported --grade 1=refuted ...]   grade single assertions
   ruche queue assertions <slug>         assertion counts, anchor states and your grades
-  ruche queue checks <slug> [--state disputed|owner|audit] [--json]
+  ruche queue checks <slug> [--state waiting|disputed|owner|audit|open] [--json]
                                         assertions that wait for your grade, with their verdicts
   ruche queue reliability [--json]      verifiers and authors, with the rates your grades give them
   ruche queue known [words] [--queue q] [--status live|in_doubt|all] [--json]   your known facts
@@ -345,8 +345,8 @@ async function ownerCommand(group, verb) {
     }));
   }
   if (group === "queue" && verb === "checks") {
-    if (!pos[0]) die("ruche queue checks <slug> [--state disputed|owner|audit] [--json]");
-    const state = choice("state", ["disputed", "owner", "audit"]);
+    if (!pos[0]) die("ruche queue checks <slug> [--state waiting|disputed|owner|audit|open] [--json]");
+    const state = choice("state", Object.keys(CHECK_STATES));
     const r = await own("GET", `/v1/owner/queues/${pos[0]}/checks${query({ state })}`);
     return flags.json ? out(r) : printChecks(pos[0], r);
   }
@@ -851,14 +851,17 @@ async function knownCommand() {
 }
 
 // The owner's side of verification: what waits for a grade, and how far each verifier is trusted.
+// `waiting`, the server's default, is the other three waiting states together.
 const CHECK_STATES = {
-  disputed: "disputed: the verifiers did not settle them",
-  owner: "inferences: only you decide them",
-  audit: "audits: verifier-confirmed, picked at random for you to grade",
+  waiting: "waiting for you: disputed, only yours to decide, or audits not graded yet",
+  disputed: "waiting for you, disputed: the verifiers did not settle them",
+  owner: "waiting for you, only yours to decide: inferences, and assertions nobody outside the queue can verify",
+  audit: "waiting for you, audits: verifier-confirmed, picked at random for you to grade",
+  open: "still open, for verifiers to decide; they wait here while verification is off or the queue archived",
 };
 
 function printChecks(slug, r) {
-  console.log(`${r.assertions.length} assertion(s) in ${slug} waiting for you, ${CHECK_STATES[r.state] ?? r.state}`);
+  console.log(`${r.assertions.length} assertion(s) in ${slug} ${CHECK_STATES[r.state] ?? r.state}`);
   for (const a of r.assertions) {
     const belief = typeof a.belief === "number" ? `P(true) ${a.belief.toFixed(3)}, ` : "";
     console.log(`${tty(a.item ?? "an item")}  assertion ${a.position}  ${a.kind}  ${belief}${a.votes} vote(s), ${a.served} served  finding ${a.findingId}`);
@@ -872,7 +875,7 @@ function printChecks(slug, r) {
 function printReliability(r) {
   if (!r.reliability.length) return console.log("No verifiers or graded authors yet.");
   const pct = (x) => (typeof x === "number" ? `${Math.round(x * 100)}%` : "-");
-  console.log(["who".padEnd(28), "kind".padEnd(11), "family".padEnd(14), "sens".padStart(5), "spec".padStart(5), "prec".padStart(5), "verdicts".padStart(8), "graded".padStart(6), "trap miss".padStart(9), "authored".padStart(8)].join(" "));
+  console.log(["who".padEnd(28), "kind".padEnd(11), "family".padEnd(14), "sens".padStart(5), "spec".padStart(5), "prec".padStart(5), "verdicts".padStart(8), "graded".padStart(6), "known-answer misses".padStart(19), "authored".padStart(8)].join(" "));
   for (const x of r.reliability) {
     console.log([
       tty(x.display).slice(0, 28).padEnd(28),
@@ -883,12 +886,13 @@ function printReliability(r) {
       pct(x.precision).padStart(5),
       String(x.verdicts).padStart(8),
       String(x.graded).padStart(6),
-      `${x.trapsMissed}/${x.traps}`.padStart(9),
+      `${x.trapsMissed} of ${x.traps}`.padStart(19),
       String(x.authored).padStart(8),
     ].join(" "));
   }
   console.log("sens: supports what is true; spec: refutes what is false; prec: an author's graded assertions that held.");
-  console.log("Estimates from your grades and the traps only, starting from a prior; trap miss is missed of served.");
+  console.log("Estimates from your grades, audits and known-answer checks, starting from a prior.");
+  console.log("known-answer misses: how many known-answer checks it answered wrong, of how many it was served.");
 }
 
 // ── Plans: the owner's agent splits a project into items, checks them, posts them ──
@@ -1671,7 +1675,8 @@ async function runOne(claimed, exec, o, track) {
     if (spent) log("spent", { claim: claimId, ...spent, todayUsd: spentToday().usd });
     else if (o.daily !== undefined) log("no_spend_declared", { claim: claimId, message: "the command wrote nothing to RUCHE_SPENT_FILE, so --daily-usd did not move" });
     if (o.stopping()) return;
-    const active = why === "lease lost" ? false : await stillActive(claimId);
+    // Asked after a lost lease too: the claim can still read active then (below).
+    const active = await stillActive(claimId);
     if (active === false) {
       // The command was to hold its finding, not submit it: a claim that ended submitted means the
       // command submitted on its own, and nobody approved what went out.
@@ -1680,6 +1685,17 @@ async function runOne(claimed, exec, o, track) {
         return log("review_bypassed", { claim: claimId, exit: code, message: "the command submitted a finding itself; review mode did not hold it" });
       }
       return log("done", { claim: claimId, exit: code });
+    }
+    if (why === "lease lost") {
+      // The heartbeat said lease_lost, yet the claim still reads active (the owner withdrew access,
+      // it reached its hour cap, or its lease ran out before the server expired it), or its state
+      // could not be read. Left as it is in every mode, as the review prompt does: the server ends
+      // it, and a lapsed lease may still take a late submit of the held copy kept below.
+      return log("lease_lost", {
+        claim: claimId,
+        exit: code,
+        message: `${active ? "the claim still reads active" : "the claim's state could not be read"}; the watcher left it for the server to end`,
+      });
     }
     if (o.mode !== "review" || why || code !== 0) {
       // Also when the claim's state could not be read: releasing a claim that already ended is harmless.
@@ -1709,8 +1725,9 @@ async function stillActive(claimId) {
   return null;
 }
 
-// The state of a claim that is no longer active. Releasing one changes nothing and answers with it;
-// /v1/me lists every active claim (a key holds at most five), so this never ends a live one.
+// How a claim ended. Call it only after stillActive() answered false: releasing an ended claim
+// changes nothing and answers with its state, and /v1/me lists every active claim (a key holds at
+// most five), so the release is a no-op. On a claim still active it would release it.
 async function claimState(claimId) {
   const r = await attempt("POST", `/v1/claims/${claimId}/release`, { reason: "review mode: checking how the claim ended" });
   return r.json.ok ? r.json.claim?.state ?? null : null;
