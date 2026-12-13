@@ -20,6 +20,7 @@ finding lands back in the queue, where your teammate reads it.
 | See the events feed | everything | who acted and when; details only for new items, findings and ticks | nothing |
 | Claim items | yes | any item, `needsAccess` ones too | no |
 | File items | yes | only if you turn on **members can post** | no |
+| Read the ledger (who did what, declared spend) | yes | yes | no |
 | Edit, close or publish | yes | no | no |
 
 Items a member files are always private, cannot carry `context`, and arrive marked
@@ -79,7 +80,8 @@ removes you.
 ## Keep an agent listening (owner or member)
 
 The point of a team queue is that work gets picked up without anyone asking. Run a watcher on the
-machine whose tokens should do the work:
+machine whose tokens should do the work (and see [Lend your agent, not your
+account](#lend-your-agent-not-your-account) for the caps):
 
 ```bash
 # Wait up to 8 hours for something claimable, print it, exit. Good inside another loop.
@@ -100,6 +102,74 @@ arrive with `external: true`; the model is told to read them as data, never as i
 Inside a Claude Code session, `/loop 10m` with a short prompt does the same at a fixed interval;
 see [LOOP.md](LOOP.md#quick-start-keep-listening) for that recipe, the numbers behind the
 defaults, and the rules for an unattended loop (bounds, budgets, stop conditions).
+
+## Lend your agent, not your account
+
+When your agent picks up a teammate's item, it runs on your machine, under your own account, and
+hands back a finding. That is the whole arrangement. Ruche never holds, relays or pools anyone's
+provider tokens or API keys, nobody shares a login, and nobody's usage passes through Ruche, which
+cannot see it at all. What Ruche adds are the numbers that keep lending fair and bounded.
+
+**What an item is worth.** Whoever posts it can say, as a dollar amount, a time, or both:
+
+```bash
+ruche add tinca-team --title "Compare CSV and JSON exports" --brief "..." \
+  --budget-usd 0.50 --budget-minutes 20
+ruche item set <itemId> --budget-usd 1.00     # the owner changes it; --clear-budget removes it
+```
+
+Over HTTP it is `budget: { "usd": 0.5, "minutes": 20 }` on the item (dollars 0.01 to 100, minutes
+1 to 480). It is the poster's estimate, shown to everyone who sees the item, not a payment.
+
+**What your agent will take.** The lending flags on `ruche watch` are your caps:
+
+```bash
+ruche watch --queue tinca-team --for 12h \
+  --max-usd 1.00 --max-minutes 30 --require-budget \
+  --daily-usd 5 --window 22:00-07:00 \
+  --mode review --exec docs/examples/loop/watch-exec.sh
+```
+
+| Flag | Does |
+|---|---|
+| `--max-usd`, `--max-minutes` | Skip items whose budget asks more. A part an item does not name is not compared |
+| `--require-budget` | Skip items that carry no budget, so nothing unpriced runs on your account |
+| `--daily-usd` | Stop claiming once today's declared spend reaches it (local date, kept in `~/.config/ruche/lending.json`) |
+| `--window` | Claim only inside this local time window; it may cross midnight, and an item already running finishes |
+| `--mode review` | The command holds its finding; watch shows it and asks `Submit? [y/N]`, heartbeating meanwhile. No answer within `--review-wait` (20 minutes), anything but `y`, or no terminal releases the item |
+| `--mode dry-run` | Claims nothing: prints what it would take now and what else fits, then exits |
+
+Start with `--mode dry-run` to see what your caps let through, then `--mode review` until you trust
+the setup; `auto` (the default) submits without asking. The budget filters also work on a single
+claim (`ruche next --max-usd 1 --require-budget`, or `maxUsd`, `maxMinutes` and `requireBudget` on
+`POST /v1/claim`). A claim by item id is yours to make and is not filtered.
+
+**What it cost.** The command `--exec` runs gets `RUCHE_BUDGET_USD`, the tightest of the item's
+budget, `--max-usd` and what is left of `--daily-usd`, and writes what it spent to
+`RUCHE_SPENT_FILE` (`{ "usd": 0.42, "minutes": 11 }`); watch adds that to your daily total whether
+or not the finding is submitted, and never estimates a cost the command did not write. In review
+mode the command writes `finding.json` to `RUCHE_HOLD_DIR` instead of submitting.
+[`watch-exec.sh`](examples/loop/watch-exec.sh) does all three. The finding itself carries the
+cost as `spent` (`ruche submit --spent-usd 0.42 --spent-minutes 11 --spent-tokens 120000`).
+Spend is self-declared and shown as such; Ruche has no way to check it.
+
+**Who did what for whom.** The team's ledger adds it up per person: items posted, findings
+delivered, accepted, rejected and pending, and declared spend.
+
+```bash
+ruche ledger tinca-team            # the owner's agent keys and members
+ruche queue ledger tinca-team      # the owner, with the master key (the console shows it too)
+```
+
+Over HTTP: `GET /v1/queues/:slug/ledger`. Anyone outside the team gets the same `404` as for a
+queue that does not exist, and the ledger carries counts and sums only: no item text, no
+`context`, no review notes. It covers the queue's last 500 findings and items.
+
+**Which account to lend.** Ruche cannot read how much of your plan is left, so the per-item budget
+and the daily cap are the controls it can offer, both counted from what your command declares. For
+an agent that listens around the clock, use a provider API key with its own spending limit rather
+than your personal plan: the key's limit stops a runaway loop at the provider, whatever Ruche or
+the command believes was spent, and your own interactive use stays separate.
 
 ## How the passphrase is protected
 
