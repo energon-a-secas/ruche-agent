@@ -11,14 +11,16 @@ import { showKeys, showStanding } from './keys.js';
 import { initChecks, refreshChecks, showReliability } from './checks.js';
 import { initKnown, showKnown } from './known.js';
 import { initLedger } from './ledger.js';
+import { initActivity } from './activity.js';
+import { accountErasedPage, applyFeatures, initData, loadFeatures, refreshData, showData } from './data.js';
 
 const POLL_MS = 15000;
 const VIEWS = {
-  queue: 'queueView', keys: 'keysView', standing: 'standingView', known: 'knownView', reliability: 'reliabilityView', empty: 'emptyView',
+  queue: 'queueView', keys: 'keysView', standing: 'standingView', known: 'knownView', reliability: 'reliabilityView', data: 'dataView', empty: 'emptyView',
 };
 // The heading each account view moves focus to when picked from the side.
-const TITLES = { keys: 'keysTitle', standing: 'standingTitle', known: 'knownTitle', reliability: 'reliabilityTitle' };
-const SHOW = { keys: showKeys, standing: showStanding, known: showKnown, reliability: showReliability };
+const TITLES = { keys: 'keysTitle', standing: 'standingTitle', known: 'knownTitle', reliability: 'reliabilityTitle', data: 'dataTitle' };
+const SHOW = { keys: showKeys, standing: showStanding, known: showKnown, reliability: showReliability, data: showData };
 
 function gate(...children) {
   $('console').hidden = true;
@@ -39,6 +41,8 @@ export async function startConsole() {
   initChecks({ open: openItem });
   initKnown();
   initLedger();
+  initActivity({ open: openItem });
+  initData({ queueErased, accountErased });
   $('console').addEventListener('click', (event) => {
     const b = event.target.closest('[data-view]');
     if (b) showView(b.dataset.view, { focus: true });
@@ -102,7 +106,7 @@ function signedOutGate() {
 }
 
 async function onAuth(signedIn, label) {
-  if (state.keyMode) return;
+  if (state.keyMode || state.closed) return;
   state.signedIn = signedIn;
   state.label = label || '';
   if (!signedIn) {
@@ -119,6 +123,8 @@ async function onAuth(signedIn, label) {
 }
 
 async function openConsole() {
+  // What this deployment serves decides what the console offers; the read never throws.
+  const features = loadFeatures();
   try {
     await loadMe();
   } catch (e) {
@@ -132,6 +138,8 @@ async function openConsole() {
     gate(el('div', { class: 'notice notice--error', text: e.message }));
     return;
   }
+  await features;
+  applyFeatures();
   $('gate').hidden = true;
   $('console').hidden = false;
   const slug = state.slug || pickInitialQueue();
@@ -139,7 +147,41 @@ async function openConsole() {
   else showView('empty');
 }
 
+// A queue was deleted for good: it is gone from every list, and its receipt is under Your data.
+async function queueErased(q) {
+  if (state.slug === q.slug) {
+    state.slug = null;
+    state.overview = null;
+    state.filter = null;
+    rememberQueue('');
+  }
+  try {
+    await loadMe();
+  } catch { /* the list catches up on the next load */ }
+  showView('data', { focus: true });
+}
+
+// The owner account was deleted for good: nothing is left to manage, and a master key no longer
+// works. The console closes on the receipt.
+function accountErased(receipt) {
+  const hadKey = state.keyMode;
+  if (hadKey) forgetMaster();
+  // Closed for good: a later sign-in event must not draw the console over the receipt.
+  state.closed = true;
+  state.keyMode = false;
+  state.signedIn = false;
+  state.me = null;
+  state.slug = null;
+  state.overview = null;
+  rememberQueue('');
+  document.getElementById('forgetKey')?.closest('li')?.remove();
+  gate(accountErasedPage(receipt, { hadKey }));
+  $('accountErased')?.focus();
+}
+
 export function showView(view, { focus = false } = {}) {
+  // A deletion's receipt is shown once, on the view it lands on.
+  if (view !== 'data') state.erased = null;
   state.view = view;
   for (const [name, id] of Object.entries(VIEWS)) $(id).hidden = name !== view;
   document.querySelectorAll('.side-btn[data-view]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === view)));
@@ -170,6 +212,7 @@ function startPolling() {
     if (document.visibilityState !== 'visible' || !state.signedIn) return;
     refreshOverview({ poll: true });
     reloadItem({ quiet: true });
+    refreshData({ poll: true });
   }, POLL_MS);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.signedIn) refreshOverview({ poll: true });

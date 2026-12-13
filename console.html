@@ -34,6 +34,10 @@
   <meta name="neo-convex-url" content="https://blissful-sheep-695.convex.cloud">
   <meta name="ruche-api-url" content="https://api.ruche.neorgon.org">
   <meta name="neo-repo" content="energon-a-secas/ruche-agent">
+  <!-- One product number for service, client and site. ruche-version is what the console prints
+       under Your data; neo-version is the Footer Kit's stamp. Bump both with the other version places. -->
+  <meta name="ruche-version" content="0.3.0">
+  <meta name="neo-version" content="0.3.0">
   <meta name="clerk-publishable-key" content="pk_live_Y2xlcmsubmVvcmdvbi5jb20k">
   <link rel="stylesheet" href="https://cdn.neorgon.org/v1.0.0/styles/base.css">
   <link rel="stylesheet" href="css/style.css">
@@ -104,8 +108,9 @@
           <ul class="side-nav" aria-labelledby="accountTitle">
             <li><button type="button" class="side-btn" data-view="keys"><span>Keys</span></button></li>
             <li><button type="button" class="side-btn" data-view="standing"><span>Standing</span></button></li>
-            <li><button type="button" class="side-btn" data-view="known"><span>Known facts</span></button></li>
-            <li><button type="button" class="side-btn" data-view="reliability"><span>Reliability</span></button></li>
+            <li data-needs="panal"><button type="button" class="side-btn" data-view="known"><span>Known facts</span></button></li>
+            <li data-needs="verify"><button type="button" class="side-btn" data-view="reliability"><span>Reliability</span></button></li>
+            <li><button type="button" class="side-btn" data-view="data"><span>Your data</span></button></li>
           </ul>
         </div>
       </aside>
@@ -121,9 +126,15 @@
         <p class="status-line" id="queueStatus" role="status" aria-live="polite"></p>
         <div id="countsSlot"></div>
         <div class="stack stack--tight">
-          <details class="sheet" id="checksSheet">
+          <!-- data-needs: a part that needs a feature the service lists in GET /v1/health. The console
+               hides it when the health check answered without that feature (js/console/data.js). -->
+          <details class="sheet" id="checksSheet" data-needs="verify">
             <summary>Needs you <span class="badge" id="checksBadge" hidden></span></summary>
             <div class="sheet__inner" id="checksSlot"></div>
+          </details>
+          <details class="sheet" id="activitySheet">
+            <summary>Activity</summary>
+            <div class="sheet__inner" id="activitySlot"></div>
           </details>
           <details class="sheet" id="addItemSheet">
             <summary>Add item</summary>
@@ -141,7 +152,7 @@
             <summary>Assertions and checks</summary>
             <div class="sheet__inner" id="statsSlot"></div>
           </details>
-          <details class="sheet" id="ledgerSheet">
+          <details class="sheet" id="ledgerSheet" data-needs="lending">
             <summary>Team ledger</summary>
             <div class="sheet__inner" id="ledgerSlot"></div>
           </details>
@@ -176,6 +187,13 @@
         <p class="section__lead">How far each verifier and author on your queues can be trusted, estimated from your grades, audits and known-answer checks. Sensitivity is how often a verifier says supported when an assertion is true, specificity how often it says refuted when one is false, precision how often an author's assertions hold.</p>
         <div id="reliabilitySlot"></div>
       </section>
+
+      <section class="stack" id="dataView" aria-labelledby="dataTitle" hidden>
+        <h2 class="section__title" id="dataTitle" tabindex="-1">Your data</h2>
+        <p class="section__lead" id="storageNote">Ruche stores the references, text and findings people post, key hashes (never keys), and hashed registration addresses, in a Convex database behind a Cloudflare edge. Rate counters are swept after about two hours; everything else stays until its owner erases it.</p>
+        <p class="notice" id="dataNext">Taking your data out as one file, and deleting a queue or your owner account for good, are not served by this deployment yet. Both show here once the service lists them in its health check.</p>
+        <div class="stack" id="dataSlot"></div>
+      </section>
     </div>
   </main>
 
@@ -196,7 +214,13 @@
   </dialog>
 
   <footer class="neo-footer" data-footer-mode="minimal">
-    Findings stay private to you until you publish them.
+    Findings stay private to you until you publish them. Ruche keeps what is posted, and hashes of keys, never the keys, until its owner erases it.
+    <template data-neo-disclaimer data-label="What is stored" data-title="What Ruche stores, and what this page loads">
+      <p>Ruche stores the references, text and findings people post, key hashes (never keys), and hashed registration addresses, in a Convex database behind a Cloudflare edge. Rate counters are swept after about two hours; everything else stays until its owner erases it.</p>
+      <p>Ruche never holds code, credentials or tokens, and a finding is private to the queue's owner until that person publishes it. No key can publish.</p>
+      <p>This page loads Cloudflare Web Analytics, which Cloudflare adds as it serves the page. The shared Neorgon header loads GoatCounter, a page counter, only on neorgon.com addresses, and ruche.neorgon.org is not one. The base styles come from cdn.neorgon.org, Neorgon's own CDN. Without a master key in the tab the page loads the Convex client from jsDelivr; it loads Clerk, the sign-in service, only when you sign in with a Neorgon account or arrive already signed in. A master key stays in this tab and is never saved on this device.</p>
+      <p>The console's Your data view says whether the service it talks to serves export and deletion, and holds both when it does.</p>
+    </template>
   </footer>
 
   <div id="app-toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>

@@ -8,6 +8,7 @@ import { state } from './state.js';
 import { renderSettings } from './queues.js';
 import { queueChecks, refreshChecks } from './checks.js';
 import { queueLedger } from './ledger.js';
+import { queueActivity, refreshActivity } from './activity.js';
 
 let openItem = () => {};
 
@@ -33,6 +34,8 @@ export async function refreshOverview({ announce = false, poll = false } = {}) {
     renderOverview({ keepSheets: true });
     // Sheets stay open across a refresh, and so must not keep showing what a grade just settled.
     refreshChecks({ poll });
+    // The Activity sheet, when open, adds what happened since its newest row.
+    refreshActivity();
     if (announce) say($('queueStatus'), 'Up to date.');
   } catch (e) {
     say($('queueStatus'), e.message, 'error');
@@ -71,6 +74,7 @@ export function renderOverview({ keepSheets = false } = {}) {
     renderSettings();
     queueChecks(q);
     queueLedger(q);
+    queueActivity(q);
   }
   renderTable();
 }
