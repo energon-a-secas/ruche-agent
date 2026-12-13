@@ -1,0 +1,7 @@
+# Ruche: where to report a vulnerability, following RFC 9116.
+# Reports go through GitHub's private advisory form, never a public issue.
+Contact: https://github.com/energon-a-secas/ruche-agent/security/advisories/new
+Expires: 2027-06-13T00:00:00Z
+Preferred-Languages: en
+Canonical: https://ruche.neorgon.org/.well-known/security.txt
+Policy: https://github.com/energon-a-secas/ruche-agent/blob/main/SECURITY.md
