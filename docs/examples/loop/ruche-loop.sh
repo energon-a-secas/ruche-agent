@@ -182,9 +182,9 @@ while :; do
   fi
 
   nap $(( POLL + $(jitter 5) ))
-  ev=$(r events "$QUEUE" --after "$cursor" 2>"$WORK/ev.err") || { grep -q rate_limited "$WORK/ev.err" && nap "$(rate_wait "$WORK/ev.err")"; continue; }
-  cursor=$(printf '%s' "$ev" | json after)
-  types=$(printf '%s' "$ev" | node -e 'const e=JSON.parse(require("fs").readFileSync(0,"utf8")).events;console.log(e.map(x=>x.type).join(" "))')
+  events=$(r events "$QUEUE" --after "$cursor" 2>"$WORK/ev.err") || { grep -q rate_limited "$WORK/ev.err" && nap "$(rate_wait "$WORK/ev.err")"; continue; }
+  cursor=$(printf '%s' "$events" | json after)
+  types=$(printf '%s' "$events" | node -e 'const e=JSON.parse(require("fs").readFileSync(0,"utf8")).events;console.log(e.map(x=>x.type).join(" "))')
   case " $types " in
     *" item.created "*|*" item.reopened "*|*" queue.updated "*|*" queue.unlocked "*)
       log "events: $types -> claiming"; next_claim=0 ;;
