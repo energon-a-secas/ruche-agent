@@ -88,7 +88,12 @@ export function getKeyPanel({ onOpen }) {
     form, slot);
 }
 
-/** "Recover": the recovery secret gives a new master key for the same owner. */
+/**
+ * "Recover": the recovery secret gives a new master key for the same owner, and the master keys
+ * that owner had before stop working (recovery is rotation: the usual reason to recover is a key
+ * that was lost or leaked). The request says recover: true, so a secret that matches no owner is
+ * answered 404 and creates nothing; without it a typo would mint a second, empty owner.
+ */
 export function recoverPanel({ onOpen }) {
   const slot = el('div');
   const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
@@ -103,18 +108,26 @@ export function recoverPanel({ onOpen }) {
     if (value.length < 16) return say(status, 'That is not a recovery secret.', 'error');
     go.disabled = true;
     try {
-      const out = await api('POST', '/v1/owners/register', { tripSecret: value });
+      const out = await api('POST', '/v1/owners/register', { tripSecret: value, recover: true });
       secret.value = '';
+      // A deployment that does not know recover: true makes a new owner instead of refusing. Say so.
       if (!out.returning) say(status, 'That secret did not match an existing owner, so it made a new one.', 'error');
-      else say(status, 'Recovered. Older master keys keep working until you revoke them under Keys.');
+      else {
+        say(status, Number.isFinite(out.retired) && out.retired > 0
+          ? `Recovered. The ${out.retired === 1 ? 'earlier master key' : `${out.retired} earlier master keys`} of this owner no longer work${out.retired === 1 ? 's' : ''}: use the new one below.`
+          : 'Recovered. Any earlier master key of this owner no longer works: use the new one below.');
+      }
       slot.replaceChildren(reveal(out, null, onOpen));
     } catch (e) {
-      say(status, e.message, 'error');
+      // Nothing was created: the secret stays in the field so a typo can be fixed.
+      say(status, e.code === 'not_found' ? 'No owner has that recovery secret, and nothing was created. Check it for a typo and try again.' : e.message, 'error');
     } finally {
       go.disabled = false;
     }
   });
-  return el('div', { class: 'stack stack--tight' }, form, slot);
+  return el('div', { class: 'stack stack--tight' },
+    el('p', { class: 'small', text: 'Your recovery secret gives you a new master key for the same owner and its queues. Recovering retires the master keys you had before: they stop working at once. Agent keys you minted are not touched.' }),
+    form, slot);
 }
 
 /** "Open with your key": paste a master key; it stays in this tab only. */
