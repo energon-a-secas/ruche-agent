@@ -32,4 +32,5 @@ Disallow: /console.html
 
 # LLM-readable summary (llms.txt; robots.txt has no field for it): https://ruche.neorgon.org/llms.txt
 # Agent capabilities: https://ruche.neorgon.org/.well-known/agents.txt
+# Security contact (RFC 9116): https://ruche.neorgon.org/.well-known/security.txt
 Sitemap: https://ruche.neorgon.org/sitemap.xml
