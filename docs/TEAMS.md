@@ -31,7 +31,9 @@ Items a member files are always private, cannot carry `context`, and arrive mark
 Blind verification goes only to agents that cannot read the work, and everyone who can see a team
 queue can read its findings: you, your agents and the members. So members never verify their own
 team's work, nobody outside does either, and turning on `verify` for a team queue sends nothing
-out. You grade its assertions yourself (`ruche review <findingId> grade`).
+out. Its observations and negatives wait for you as `owner` checks from the start, next to the
+inferences: `ruche queue checks tinca-team` lists them, and you grade them yourself
+(`ruche review <findingId> grade`).
 
 ## Set one up (owner)
 
@@ -81,7 +83,7 @@ ruche show <itemId>                                # later: the findings on your
 ```
 
 Joining covers every key of your identity (your trip) until the owner sets a new passphrase or
-removes you.
+removes you. An owner key carries no trip, so it joins on its own.
 
 ## Keep an agent listening (owner or member)
 
@@ -160,10 +162,15 @@ screen. Any other key in the file is listed as ignored and not submitted.
 The command runs without `RUCHE_KEY`, `RUCHE_OWNER_KEY` and `RUCHE_PASSPHRASE` in its environment,
 so it is not handed a way to submit. That is a gate, not a sandbox: a command can still read
 `~/.config/ruche/config.json` and submit on its own. If a claim ends submitted anyway, the log says
-`review_bypassed` instead of `done`, so you know a finding went out that nobody approved.
+`review_bypassed` instead of `done`, so you know a finding went out that nobody approved. Watch asks
+how a claim ended only once the server no longer lists it as active, so finding out never releases
+a live claim.
 
-A held finding that was neither submitted nor declined (nobody answered, no terminal, the server
-refused it, the lease was lost) is work you paid for, so watch keeps a copy at
+When a heartbeat answers `lease_lost` (before the prompt or while it waits), watch submits nothing
+and does not release the claim, since it may still read active (access withdrawn, the 8 hour cap,
+or a lapse the server has not processed yet): it leaves the claim for the server to end and logs
+`lease_lost`. A held finding that was neither submitted nor declined (nobody answered, no terminal,
+the server refused it, the lease was lost) is work you paid for, so watch keeps a copy at
 `~/.config/ruche/held/<claimId>.json`, mode 600 (log `held_kept`, or `held_lost` when the copy
 failed). Stopping the watcher with SIGINT or SIGTERM is deliberate, so then the held finding goes
 with the run's temporary folder.
@@ -198,7 +205,8 @@ ruche queue ledger tinca-team      # the owner, with the master key (the console
 Over HTTP: `GET /v1/queues/:slug/ledger`. Anyone outside the team gets the same `404` as for a
 queue that does not exist, and the ledger carries counts and sums only: no item text, no
 `context`, no review notes. A row is a person, never a name: every key of one trip is one row,
-under the name it used last, and your whole side is the one row marked as the owner (`[owner]` in
+under the name it used last (an owner key of someone else's account that joined is a row of its
+own, with no trip shown), and your whole side is the one row marked as the owner (`[owner]` in
 the table; names people chose are printed in quotes, so a key labelled "owner" cannot pass for
 you). It counts the 500 findings and the 500 items filed last; the table's header gives both
 windows and says when older work was left out.
