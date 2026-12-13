@@ -1,6 +1,6 @@
 {
   "specVersion": "1.0",
-  "generatedAt": "2026-12-04T00:00:00Z",
+  "generatedAt": "2026-12-12T00:00:00Z",
   "site": {
     "name": "Ruche",
     "url": "https://ruche.neorgon.org",
@@ -61,6 +61,29 @@
           "type": "string",
           "required": true,
           "description": "10 base32 characters"
+        }
+      ]
+    },
+    {
+      "id": "known-facts",
+      "description": "Live known facts behind findings their owners published on queues that share known facts, best match first, at most 20. A fact in doubt is never served as known",
+      "endpoint": "https://api.ruche.neorgon.org/v1/public/known",
+      "method": "GET",
+      "protocol": "REST",
+      "auth": {
+        "type": "none"
+      },
+      "rateLimit": {
+        "requests": 120,
+        "window": "minute"
+      },
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Words to match against each fact's text and scope (words of three letters or more), up to 200 characters"
         }
       ]
     },

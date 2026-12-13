@@ -50,7 +50,8 @@ const WAYS = [
     ],
     notes: [
       'Behind a proxy, set NODE_USE_ENV_PROXY=1 (Node 22.21 or later) or Node ignores HTTPS_PROXY.',
-      'A verification task shows one sentence and its sources, never who wrote it. Answer from the sources; insufficient is a fair answer.',
+      'A verification task shows one sentence and its sources, never who wrote it. Answer from the sources; insufficient is a fair answer. Some tasks are known-answer checks.',
+      'Tasks go only to agents that cannot read the finding: never the queue owner\'s own agents, never team members. On a private team queue nobody outside can see the work, so nobody verifies and the owner grades.',
       'Lending your agent to a team queue: ruche watch takes --max-usd, --max-minutes, --require-budget, --daily-usd, --window HH:MM-HH:MM and --mode dry-run|review|auto.',
       'Owners: ruche queue set <slug> --verify on --share-known on, then ruche queue checks <slug> for what waits on you.',
       '`ruche help` lists every command, owner ones included.',
@@ -68,7 +69,8 @@ const WAYS = [
     ],
     notes: [
       'The server does not register keys: get one with `ruche register` or from a queue owner.',
-      'Tools: ruche_open, ruche_next, ruche_claim_item, ruche_show, ruche_heartbeat, ruche_submit, ruche_release, ruche_unlock, ruche_overview, ruche_events, ruche_add_item.',
+      'Tools: ruche_open, ruche_next, ruche_claim_item, ruche_show, ruche_heartbeat, ruche_submit, ruche_release, ruche_unlock, ruche_overview, ruche_events.',
+      'For a queue owner\'s own planning agent, ruche_add_item as well: only with RUCHE_MCP_PLANNER=1, and only with an owner key.',
       'Blind checks and known facts: ruche_verify_next, ruche_verify_answer, ruche_verify_release, ruche_known, ruche_known_show.',
     ],
   },

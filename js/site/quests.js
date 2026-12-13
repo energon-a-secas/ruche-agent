@@ -94,7 +94,8 @@ function renderList() {
   list.replaceChildren(...shown.map(card));
 }
 
-function card(i) {
+// Exported for tests/site.test.mjs. `budget` is the field GET /v1/public/open sends, null when none.
+export function card(i) {
   const urgent = i.priority >= 3;
   return el('li', { class: 'quest', dataset: { kind: i.kind, priority: i.priority } },
     el('div', { class: 'quest__top' },
