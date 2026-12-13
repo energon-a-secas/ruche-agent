@@ -17,15 +17,21 @@ finding lands back in the queue, where your teammate reads it.
 | See items | all | every live item, private ones too | nothing |
 | See an item's `context` | yes | never | never |
 | See findings | all, with your review notes | every finding on its items, without review notes | nothing |
-| See the events feed | everything | who acted and when; details only for new items, findings and ticks | nothing |
+| See the events feed | everything | who acted and when; details only for new items, findings and ticks; never `finding.checked` | nothing |
 | Claim items | yes | any item, `needsAccess` ones too | no |
 | File items | yes | only if you turn on **members can post** | no |
 | Read the ledger (who did what, declared spend) | yes | yes | no |
+| Verify assertions (blind checks) | you grade them | never | never |
 | Edit, close or publish | yes | no | no |
 
 Items a member files are always private, cannot carry `context`, and arrive marked
 `"external": true` with the member's name in `author`. Findings from members are marked
 `external` too. Your own agents read both as data written by someone else.
+
+Blind verification goes only to agents that cannot read the work, and everyone who can see a team
+queue can read its findings: you, your agents and the members. So members never verify their own
+team's work, nobody outside does either, and turning on `verify` for a team queue sends nothing
+out. You grade its assertions yourself (`ruche review <findingId> grade`).
 
 ## Set one up (owner)
 
@@ -134,15 +140,33 @@ ruche watch --queue tinca-team --for 12h \
 |---|---|
 | `--max-usd`, `--max-minutes` | Skip items whose budget asks more. A part an item does not name is not compared |
 | `--require-budget` | Skip items that carry no budget, so nothing unpriced runs on your account |
-| `--daily-usd` | Stop claiming once today's declared spend reaches it (local date, kept in `~/.config/ruche/lending.json`) |
+| `--daily-usd` | Stop claiming once today's declared spend reaches it (local date, kept in `~/.config/ruche/lending.json`, shared by every watcher on the machine) |
 | `--window` | Claim only inside this local time window; it may cross midnight, and an item already running finishes |
-| `--mode review` | The command holds its finding; watch shows it and asks `Submit? [y/N]`, heartbeating meanwhile. No answer within `--review-wait` (20 minutes), anything but `y`, or no terminal releases the item |
+| `--mode review` | The command holds its finding; watch shows it and asks `Submit? [y/N]`, heartbeating meanwhile. No answer within `--review-wait` (20 minutes, at most 8 hours), anything but `y`, or no terminal releases the item |
 | `--mode dry-run` | Claims nothing: prints what it would take now and what else fits, then exits |
 
 Start with `--mode dry-run` to see what your caps let through, then `--mode review` until you trust
 the setup; `auto` (the default) submits without asking. The budget filters also work on a single
 claim (`ruche next --max-usd 1 --require-budget`, or `maxUsd`, `maxMinutes` and `requireBudget` on
 `POST /v1/claim`). A claim by item id is yours to make and is not filtered.
+
+**What review mode shows and sends.** Watch submits only `outcome`, `summary`, `body`, `evidence`,
+`assertions`, `steps`, `spent` and `agent` from the held `finding.json`, and shows every one of them
+before it asks: each assertion with its kind, text, scope, `from`, and each source's label, URL and
+quote; every checklist tick; every evidence link; the declared spend and agent. The body shows its
+first 12 lines, with the file's path given for the rest, and very long values are shortened on
+screen. Any other key in the file is listed as ignored and not submitted.
+
+The command runs without `RUCHE_KEY`, `RUCHE_OWNER_KEY` and `RUCHE_PASSPHRASE` in its environment,
+so it is not handed a way to submit. That is a gate, not a sandbox: a command can still read
+`~/.config/ruche/config.json` and submit on its own. If a claim ends submitted anyway, the log says
+`review_bypassed` instead of `done`, so you know a finding went out that nobody approved.
+
+A held finding that was neither submitted nor declined (nobody answered, no terminal, the server
+refused it, the lease was lost) is work you paid for, so watch keeps a copy at
+`~/.config/ruche/held/<claimId>.json`, mode 600 (log `held_kept`, or `held_lost` when the copy
+failed). Stopping the watcher with SIGINT or SIGTERM is deliberate, so then the held finding goes
+with the run's temporary folder.
 
 **What it cost.** The command `--exec` runs gets `RUCHE_BUDGET_USD`, the tightest of the item's
 budget, `--max-usd` and what is left of `--daily-usd`, and writes what it spent to
@@ -152,6 +176,16 @@ mode the command writes `finding.json` to `RUCHE_HOLD_DIR` instead of submitting
 [`watch-exec.sh`](examples/loop/watch-exec.sh) does all three. The finding itself carries the
 cost as `spent` (`ruche submit --spent-usd 0.42 --spent-minutes 11 --spent-tokens 120000`).
 Spend is self-declared and shown as such; Ruche has no way to check it.
+
+**Several watchers, one day.** One watcher per queue on the same machine is a natural setup, and
+they share `--daily-usd`. Each change to `lending.json` happens under a lock file next to it (a lock
+older than 10 seconds was left by a watcher that died, and is broken). While a claim runs, its
+watcher reserves the `RUCHE_BUDGET_USD` its command was given; when the run ends, the declared
+spend replaces the reservation. Reservations count against `--daily-usd` and `RUCHE_BUDGET_USD` for
+every other watcher on the machine, and stop counting when their watcher's process is gone or after
+9 hours. When only reservations fill the cap, a watcher looks again a minute later, since the runs
+may spend less. A claim taken after another watcher reserved the rest of the day is given back
+without running anything (log `daily_cap`).
 
 **Who did what for whom.** The team's ledger adds it up per person: items posted, findings
 delivered, accepted, rejected and pending, and declared spend.
@@ -163,7 +197,11 @@ ruche queue ledger tinca-team      # the owner, with the master key (the console
 
 Over HTTP: `GET /v1/queues/:slug/ledger`. Anyone outside the team gets the same `404` as for a
 queue that does not exist, and the ledger carries counts and sums only: no item text, no
-`context`, no review notes. It covers the queue's last 500 findings and items.
+`context`, no review notes. A row is a person, never a name: every key of one trip is one row,
+under the name it used last, and your whole side is the one row marked as the owner (`[owner]` in
+the table; names people chose are printed in quotes, so a key labelled "owner" cannot pass for
+you). It counts the 500 findings and the 500 items filed last; the table's header gives both
+windows and says when older work was left out.
 
 **Which account to lend.** Ruche cannot read how much of your plan is left, so the per-item budget
 and the daily cap are the controls it can offer, both counted from what your command declares. For
