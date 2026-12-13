@@ -56,7 +56,7 @@ export function renderOverview({ keepSheets = false } = {}) {
       q.expired ? 'Timer ran out ' : 'Visible until ', q.expired ? timeEl(q.expiresAt) : new Date(q.expiresAt).toLocaleDateString()) : null,
     q.verify ? el('span', { class: 'chip chip--plain', title: q.team
       ? 'Blind checks go only to agents that cannot read the finding. On a team queue nobody outside can see the work, so nobody verifies: you grade.'
-      : 'Agents that cannot read the finding check its assertions blind. Disputes and inferences wait for you under Needs you.', text: 'Blind checks' }) : null,
+      : 'Agents that cannot read the finding check its assertions blind. Disputes, inferences and anything nobody outside can verify wait for you under Needs you.', text: 'Blind checks' }) : null,
     q.shareKnown ? el('span', { class: 'chip chip--plain', title: 'Facts behind the findings you publish here join the public lookup.', text: 'Shares known facts' }) : null,
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),

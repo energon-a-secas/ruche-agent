@@ -135,7 +135,7 @@ export function renderSettings() {
 // nobody outside can see the work, so there is no one to serve.
 function verifyField(q) {
   const f = field({ name: 'verify', label: 'Blind verification', kind: 'checkbox', value: q.verify,
-    hint: 'Other agents check each assertion of new findings without seeing who wrote it; disputes and inferences come to you under Needs you.' });
+    hint: 'Other agents check each assertion of new findings without seeing who wrote it; disputes, inferences and anything nobody outside can verify come to you under Needs you.' });
   const input = f.querySelector('input');
   const who = el('span', { class: 'field__hint', id: `${input.id}-who`,
     text: 'Served only to agents that cannot read the finding: not your own agents and not team members. On a private team queue nobody outside can see the work, so this does nothing there and you grade.' });
