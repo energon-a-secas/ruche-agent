@@ -21,7 +21,7 @@ const shown = { checks: '', stats: '' };
 // The three lists GET /v1/owner/queues/:slug/checks serves, in the order they need the owner.
 const GROUPS = [
   ['disputed', 'Disputed', 'The verifiers did not agree. Read the finding and grade the assertion.'],
-  ['owner', 'Inferences', 'Conclusions drawn from other assertions. Only you decide these.'],
+  ['owner', 'For you to decide', 'Inferences, and assertions nobody outside the queue can verify: the queue or the item is closed to outsiders, or the finding is published. Only you decide these.'],
   ['audit', 'Audits', 'Picked at random from what verifiers confirmed. Your grades are what check the stated 95%.'],
 ];
 
@@ -117,7 +117,7 @@ async function loadChecks() {
       ? 'Nothing waits for you. Blind verification is off for this queue; turn it on in Queue settings and other agents check the assertions of new findings.'
       : q.team
         ? 'Nothing waits for you. On a team queue nobody outside can see the work, so no agent verifies blind: you grade the assertions in each finding.'
-        : 'Nothing waits for you. Disputes, inferences and audits appear here as the verifiers decide.' }));
+        : 'Nothing waits for you. Disputes and audits appear here as the verifiers decide; inferences, and assertions nobody outside the queue can verify, come straight to you.' }));
     return;
   }
   slot.replaceChildren(...GROUPS.map(([, title, lead], n) => group(title, lead, lists[n]?.assertions || [])).filter(Boolean));
@@ -206,8 +206,8 @@ function quorumBlock(q) {
   return el('section', { class: 'stack stack--tight', 'aria-label': 'Blind verification' },
     el('h3', { class: 'side-title', text: `Blind verification: ${q.enabled ? 'on' : 'off'}` }),
     tiles([
-      ['Waiting for you', q.waiting ?? 0, 'Disputed assertions, inferences and audits you have not graded yet'],
-      ['Owner load', pct(q.ownerLoad), 'Share of material assertions routed to you: inferences, disputes and audits'],
+      ['Waiting for you', q.waiting ?? 0, 'Disputed assertions, audits, inferences and assertions nobody outside the queue can verify, not graded yet'],
+      ['Owner load', pct(q.ownerLoad), 'Share of material assertions routed to you: inferences, disputes, audits and what nobody outside the queue can verify'],
       ['Verifications per assertion', ratio(q.verificationsPerMaterial), 'Tasks served per material assertion'],
       ['Votes per assertion', ratio(q.votesPerMaterial), 'Verdicts that counted, per material assertion'],
       ['Material assertions', q.material ?? 0, 'Checked, and not resting on a known fact'],
@@ -215,7 +215,7 @@ function quorumBlock(q) {
       ['Confirmed', c.confirmed ?? 0],
       ['Refuted', c.refuted ?? 0],
       ['Disputed', c.disputed ?? 0],
-      ['Inferences for you', c.owner ?? 0, 'Inferences go to you, not to verifiers'],
+      ['For you to decide', c.owner ?? 0, 'Inferences, and assertions nobody outside the queue can verify, go to you, not to verifiers'],
       ['Reused a known fact', c.reused ?? 0, 'Not checked again: they rest on a live fact'],
       ['Graded', c.graded ?? 0, 'Settled by your grade'],
       ['Audits', `${audits.pending ?? 0} pending, ${audits.graded ?? 0} graded`, `${audits.marked ?? 0} marked so far`],

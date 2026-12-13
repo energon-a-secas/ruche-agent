@@ -33,7 +33,7 @@ const buttons = (root) => root.querySelectorAll("button").map((b) => b.textConte
 // ── The "Needs you" sheet after a grade, a settings save and a poll ──────────
 
 const queue = { id: "queue1", slug: "q1", name: "Q1", visibility: "public", verify: true, team: false };
-const api = { disputed: [], waiting: 0, verify: true };
+const api = { disputed: [], owner: [], waiting: 0, verify: true };
 const disputedRow = {
   position: 2, item: "q1#3", itemId: "item1", findingId: "finding1", kind: "observation",
   text: "The flag defaults to off", check: "disputed", belief: 0.6, votes: 3, served: 4,
@@ -43,6 +43,7 @@ env.routes = (path) => {
     return { ok: true, queue: { ...queue, verify: api.verify }, counts: {}, items: [], total: 0, updatedAt: 1 };
   }
   if (path === "/v1/owner/queues/q1/checks?state=disputed") return { ok: true, assertions: api.disputed };
+  if (path === "/v1/owner/queues/q1/checks?state=owner") return { ok: true, assertions: api.owner };
   if (path.startsWith("/v1/owner/queues/q1/checks?state=")) return { ok: true, assertions: [] };
   if (path === "/v1/owner/queues/q1/claims") return { ok: true, quorum: { enabled: api.verify, waiting: api.waiting } };
   return undefined;
@@ -95,6 +96,24 @@ test("a refresh that changed nothing leaves the rows, and focus on them, alone",
   await settle();
   assert.equal(checksSlot.querySelector("[data-open-item]"), button);
   assert.equal(document.activeElement, button);
+});
+
+test("the owner list is named for what it holds: inferences and what nobody outside can verify", async () => {
+  api.owner = [{
+    position: 0, item: "q1#4", itemId: "item2", findingId: "finding2", kind: "observation",
+    text: "The cache keeps entries for a day", check: "owner", belief: 0.7, votes: 0, served: 0,
+  }];
+  try {
+    await overview.refreshOverview();
+    await settle();
+    assert.match(checksSlot.textContent, /For you to decide \(1\)/);
+    assert.match(checksSlot.textContent, /assertions nobody outside the queue can verify/);
+    assert.doesNotMatch(checksSlot.textContent, /Inferences \(/);
+  } finally {
+    api.owner = [];
+    await overview.refreshOverview();
+    await settle();
+  }
 });
 
 test("the poll reloads Needs you at most once a minute, and raises the badge for new disputes", async () => {
