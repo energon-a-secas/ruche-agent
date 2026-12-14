@@ -84,6 +84,8 @@ function addForgetButton() {
   const btn = el('button', { type: 'button', class: 'side-btn', id: 'forgetKey' }, el('span', { text: 'Forget key' }));
   btn.addEventListener('click', () => {
     forgetMaster();
+    // The last queue's address is kept on the device, not in the tab: it goes with the key.
+    rememberQueue('');
     location.reload();
   });
   document.querySelector('[aria-labelledby="accountTitle"]')?.append(el('li', {}, btn));

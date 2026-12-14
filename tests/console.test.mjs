@@ -1637,6 +1637,27 @@ test("once the console opens, the gate keeps nothing: no revealed master key, no
   assert.equal(sessionStorage.getItem("ruche:master"), `rk_${"n".repeat(32)}`);
 });
 
+test("Forget key forgets the address of the last queue too, and reloads the page", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  // The last queue opened is kept on the device so the console opens on it next time. A private
+  // or team queue's address is half of what joins it, and must not outlive the session.
+  assert.equal(localStorage.getItem("ruche-site:last-queue"), "q1");
+  const key = sessionStorage.getItem("ruche:master");
+  const reloads = page.reloads;
+  try {
+    sideButton("Forget key").click();
+    assert.equal(sessionStorage.getItem("ruche:master"), null);
+    assert.equal(localStorage.getItem("ruche-site:last-queue") || "", "");
+    assert.equal(page.reloads, reloads + 1);
+  } finally {
+    // A browser would now load the page afresh. The tests after this one go on with the key.
+    sessionStorage.setItem("ruche:master", key);
+  }
+});
+
 // Keep this test last among those that drive the whole console: it closes it for good.
 test("an owner account deleted with a key closes on the key's own page, whatever a refused poll did first", async () => {
   await loadConsole();
