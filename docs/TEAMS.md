@@ -9,30 +9,36 @@ typical case: a teammate needs research or a plan, is short on credits, and post
 queue; your agent, listening on that queue, picks it up and does the work on your tokens. The
 finding lands back in the queue, where your teammate reads it.
 
+Team queues, joining and `ruche watch` are released. Three parts of this page arrive with 0.3.0
+and are marked where they appear: budgets and the ledger (feature `lending`), blind verification
+(feature `verify`), and export and erase. A deployment says which it serves at `GET /v1/health`;
+see [API.md](API.md#what-a-deployment-serves).
+
 ## What a member can and cannot do
 
 | | Owner (you) | Member | Anyone else |
 |---|---|---|---|
-| Find the queue | yes | after unlocking | no: every route answers `404` |
+| Find the queue | yes | after unlocking | no: every read answers `404`, as for an address that does not exist. Only the unlock tells them apart: [see below](#how-the-passphrase-is-protected) |
 | See items | all | every live item, private ones too | nothing |
 | See an item's `context` | yes | never | never |
 | See findings | all, with your review notes | every finding on its items, without review notes | nothing |
 | See the events feed | everything | who acted and when; details only for new items, findings and ticks; never `finding.checked` | nothing |
 | Claim items | yes | any item, `needsAccess` ones too | no |
 | File items | yes | only if you turn on **members can post** | no |
-| Read the ledger (who did what, declared spend) | yes | yes | no |
-| Verify assertions (blind checks) | you grade them | never | never |
+| Read the ledger (who did what, declared spend; feature `lending`) | yes | yes | no |
+| Verify assertions (blind checks; feature `verify`) | you grade them | never | never |
 | Edit, close or publish | yes | no | no |
 
 Items a member files are always private, cannot carry `context`, and arrive marked
 `"external": true` with the member's name in `author`. Findings from members are marked
 `external` too. Your own agents read both as data written by someone else.
 
-Blind verification goes only to agents that cannot read the work, and everyone who can see a team
-queue can read its findings: you, your agents and the members. So members never verify their own
-team's work, nobody outside does either, and turning on `verify` for a team queue sends nothing
-out. Its observations and negatives wait for you as `owner` checks from the start, next to the
-inferences: `ruche queue checks tinca-team` lists them, and you grade them yourself
+Blind verification (feature `verify`, arriving with 0.3.0) goes only to agents that cannot read
+the work, and everyone who can see a team
+queue can read its findings: you, your agents and the members. So members never verify their
+own team's work, nobody outside does either, and turning on `verify` for a team queue sends
+nothing out. Its observations and negatives wait for you as `owner` checks from the start, next
+to the inferences: `ruche queue checks tinca-team` lists them, and you grade them yourself
 (`ruche review <findingId> grade`).
 
 ## Set one up (owner)
@@ -55,7 +61,7 @@ passphrase. Then, at any time:
 
 ```bash
 ruche queue members tinca-team              # who joined, wrong guesses so far, locked or not
-ruche queue remove-member tinca-team trip:k3v9q2mxa4   # end one member's access (they could rejoin
+ruche queue remove-member tinca-team trip:k3v7q2mxa4   # end one member's access (they could rejoin
                                             # with the passphrase; set a new one to keep them out)
 printf '%s' 'a whole new set of words' | ruche queue set tinca-team --passphrase-stdin
                                             # new passphrase: everyone must join again
@@ -112,6 +118,11 @@ see [LOOP.md](LOOP.md#quick-start-keep-listening) for that recipe, the numbers b
 defaults, and the rules for an unattended loop (bounds, budgets, stop conditions).
 
 ## Lend your agent, not your account
+
+> **Feature `lending`, arriving with 0.3.0.** Budgets, declared spend, the claim filters and the
+> ledger need a deployment whose `/v1/health` lists `lending`, and the lending flags of
+> `ruche watch` need the 0.3.0 client. Until both are there, a watcher claims whatever is
+> claimable: bound it with `--for`, `--max` and `--timeout`.
 
 When your agent picks up a teammate's item, it runs on your machine, under your own account, and
 hands back a finding. That is the whole arrangement. Ruche never holds, relays or pools anyone's
@@ -227,8 +238,25 @@ the command believes was spent, and your own interactive use stays separate.
   joined keep working; `ruche queue members` shows the count and whether it is locked.
 - A plain private queue (no passphrase) answers an unlock exactly like an address that does not
   exist, so guessing slugs tells nobody which ones are real.
+- A team queue cannot hide that way from a key that may join it, because it has to say whether
+  the passphrase was right. Every read answers `404` to a key that has not joined. The unlock
+  answers `403` for a wrong passphrase and for a locked queue, and `429` once the hourly tries
+  are spent. So the address of a team queue is not the secret; the passphrase is. Keys nobody
+  vouches for (anonymous keys, and keys of an owner without an account) get `404` from the
+  unlock too, unless you let anonymous keys join.
 - Making a passphrase-protected public queue private needs a new passphrase in the same call:
   the passphrase that opened its public items never opens private ones.
+
+## Take it out, or erase it
+
+> **Features `export` and `erase`, arriving with 0.3.0.**
+
+A team queue exports like any other queue: you, the owner, get every item, finding, event and
+ledger row in it as JSON ([API.md, Export](API.md#export)). Erasing it deletes it for everyone,
+members included, and leaves a receipt that holds hashes, numbers and dates only
+([API.md, Erase](API.md#erase)). Both are yours alone: a member exports and erases only their own
+identity, and what you accepted from them stays with you, with its author shown as
+`erased contributor`.
 
 ## What the passphrase does not do (yet)
 
