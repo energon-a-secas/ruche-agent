@@ -44,21 +44,34 @@ async function lookup(raw) {
     return;
   }
   if (mine !== asked) return;
-  $('knownList').replaceChildren(...facts.map(factCard));
-  status.textContent = facts.length
-    ? `${facts.length} known fact${facts.length === 1 ? '' : 's'}${q ? ', best match first' : ''}.`
+  // The answer is somebody else's data. A row that is not a fact is left out, and a row that
+  // cannot be drawn does not take the others, or the status line, with it.
+  const cards = [];
+  for (const f of Array.isArray(facts) ? facts : []) {
+    if (!f || typeof f !== 'object' || typeof f.text !== 'string') continue;
+    try { cards.push(factCard(f)); } catch { /* left out */ }
+  }
+  $('knownList').replaceChildren(...cards);
+  status.textContent = cards.length
+    ? `${cards.length} known fact${cards.length === 1 ? '' : 's'}${q ? ', best match first' : ''}.`
     : q ? 'Nothing known matches those words.' : 'No published facts yet.';
 }
+
+/** `checkedAt` as the contract sends it, epoch milliseconds, or null for anything a calendar
+ *  cannot hold (a word, an object, a number out of range): timeEl() throws on those, so such a
+ *  fact shows no date instead. */
+const when = (ms) => (typeof ms === 'number' && ms > 0 && Number.isFinite(new Date(ms).getTime()) ? ms : null);
 
 // Exported for tests/site.test.mjs. The shape is the fact object of docs/API.md.
 export function factCard(f) {
   const reuses = Number.isInteger(f.reuses) && f.reuses > 0 ? f.reuses : 0;
+  const at = when(f.checkedAt);
   return el('li', { class: 'fact' },
     el('p', { class: 'fact__text', text: String(f.text ?? '') }),
     f.scope ? el('p', { class: 'fact__scope' }, 'Holds for: ', String(f.scope)) : null,
     el('div', { class: 'meta' },
       f.kind ? el('span', { class: 'tag', text: String(f.kind) }) : null,
       f.status === 'in_doubt' ? el('span', { class: 'flag flag--timer', text: 'in doubt' }) : null,
-      f.checkedAt ? el('span', {}, 'evidence confirmed ', timeEl(f.checkedAt)) : null,
+      at ? el('span', {}, 'evidence confirmed ', timeEl(at)) : null,
       reuses ? el('span', { text: `relied on ${reuses} time${reuses === 1 ? '' : 's'}` }) : null));
 }

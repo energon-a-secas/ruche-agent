@@ -142,7 +142,8 @@ const next = {
   "/": EDGE,
   "/v1/public/stats": { ...STATS, pulse: { working: 3, claims24h: 14, findings24h: 9, accepted7d: 5 } },
 };
-const knownRoute = (path) => (path.startsWith("/v1/public/known?") ? { ok: true, facts: FACTS } : undefined);
+let knownAnswer = FACTS;
+const knownRoute = (path) => (path.startsWith("/v1/public/known?") ? { ok: true, facts: knownAnswer } : undefined);
 let deployment = old;
 let down = false;
 const env = installDom({
@@ -185,15 +186,22 @@ const features = await import("../js/site/features.js");
 await features.ready;
 const { initConnect } = await import("../js/site/connect.js");
 const { initQuests, card } = await import("../js/site/quests.js");
-const { showPulse, showStatsDown } = await import("../js/site/hero.js");
+const { showPulse, showStatsDown, initPrompt } = await import("../js/site/hero.js");
+const { contributePrompt } = await import("../js/site/prompts.js");
 const { initKnown, factCard } = await import("../js/site/known.js");
 const { initHelp } = await import("../js/site/help.js");
+const promptAtMount = document.getElementById("promptText").firstChild;
+initPrompt();
+// The prompt box is a live region: drawing the words it already holds would read them out again.
+const promptRewrittenOnLoad = document.getElementById("promptText").firstChild !== promptAtMount;
 initQuests();
 initKnown();
 initConnect();
 initHelp();
 await settle();
 const afterLoad = env.calls.length;
+// How the probe's result line stood once the page's own first read was in, before any press.
+const probeAtLoad = { live: document.getElementById("probeResult").getAttribute("aria-live"), text: document.getElementById("probeResult").textContent };
 
 const $ = (id) => document.getElementById(id);
 const tab = (way) => $("connectTabs").querySelector(`[data-way="${way}"]`);
@@ -299,9 +307,14 @@ test("every in-page link lands on an id, and the nav and footer follow the contr
   const links = still.querySelectorAll("a").map((a) => a.getAttribute("href"));
   const inPage = links.filter((h) => h?.startsWith("#"));
   assert.ok(inPage.length >= 12, "the page has in-page links to check");
-  // #ways-<variant> opens one walkthrough: flows.js answers it for the ids in flow-data.js.
-  const variant = (h) => ids.has("ways") && VARIANTS.some((v) => h === `#ways-${v.id}`);
-  for (const h of inPage) assert.ok(ids.has(h.slice(1)) || variant(h), `${h} has no element with that id`);
+  // Every one lands on an element of the markup, so it goes somewhere with script off too.
+  // #ways-<variant> opens one walkthrough when flows.js answers it; without script it lands on
+  // the alias the Variants section keeps for it, which must name a variant that exists.
+  for (const h of inPage) assert.ok(ids.has(h.slice(1)), `${h} has no element with that id in the markup`);
+  for (const id of ids) {
+    if (id.startsWith("ways-")) assert.ok(VARIANTS.some((v) => id === `ways-${v.id}`) && still.querySelector("#ways").querySelector(`#${id}`), `#${id} is the alias of a variant, inside the Variants section`);
+  }
+  assert.ok(inPage.includes("#ways-team"), "Quick start still links the team queue walkthrough");
 
   const nav = still.querySelector("nav").querySelectorAll("a");
   assert.deepEqual(nav.map((a) => a.getAttribute("href")), ["#quests", "#start", "#ways", "#how", "#lend", "#connect", "#help", "/protocol/"]);
@@ -345,6 +358,24 @@ test("the page says what Ruche stores and how to reach a person, with no name an
   assert.equal(html.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi), null, "no email address");
 });
 
+test("the erase paragraph says everything that stays after an erase, not the receipt alone", () => {
+  const erase = still.querySelector("#stores").querySelectorAll("p").find((p) => p.dataset.feature === "erase");
+  assert.ok(erase, "the storage note has its erase paragraph, marked as a 0.3.0 capability");
+  const text = erase.textContent.replace(/\s+/g, " ");
+  assert.match(text, /Everything else stays until its owner erases it: one queue, or the whole account\./);
+  assert.match(text, /An anonymous identity can erase itself too\./);
+  // The four things that stay, in the wording every page and document follows.
+  for (const part of [
+    "a receipt of hashes, numbers and dates",
+    "lines already written in another owner's event log, which keep the name they were written with and any progress note until that owner erases the queue",
+    "findings an owner already accepted, which stay with that owner under \"erased contributor\"",
+    "items the identity filed in a team queue, which stay with their text under no name",
+  ]) assert.ok(text.includes(part), `it stays: ${part}`);
+  // A receipt is not all that remains, and nothing else is listed as staying.
+  assert.equal(/What remains is a receipt/.test(text), false, "it no longer says only a receipt remains");
+  assert.equal(/\bround|\bchecklist|\btick/i.test(text), false, "closed rounds and checklist ticks are not listed as staying");
+});
+
 test("the page says who can publish, and what recovery does to older keys, as docs/API.md does", () => {
   // Promise 4 and 8 of the contract: no agent key can publish; the owner can, signed in or with
   // the master key. A line saying no key at all can is wrong about the master key.
@@ -367,12 +398,98 @@ test("the page says who can publish, and what recovery does to older keys, as do
   assert.equal(/keep working until you revoke/i.test($("helpList").textContent), false);
 });
 
+test("the back-off is told as the service runs it: a release waits 1 minute, a lapse 1 then 5, a third lapse parks the quest", () => {
+  // A release always waits one minute. A lapse waits 1 minute, then 5, and the third lapse parks
+  // the quest as stuck until its owner reopens it, which clears the wait: the 30 minute step of
+  // the table never holds a claim back. So nowhere does the page give "1, 5, 30" as the wait.
+  const wrong = /1, 5,? (?:and |then )?30/;
+  assert.equal(wrong.test(html), false, "index.html does not give 1, 5, 30 as the wait");
+  const drawn = still.querySelector("#how").querySelectorAll("text").map((t) => t.textContent);
+  const arc = drawn.find((t) => t.startsWith("release"));
+  assert.match(arc, /1 min/, "the quest states drawing gives a release its one minute");
+  assert.match(arc, /5 after a 2nd lapse/);
+  const lapse = drawn.find((t) => t.startsWith("no heartbeat"));
+  assert.match(lapse, /backs off 1 min, then 5; a 3rd lapse parks it/, "the lease timeline says what a lapse costs");
+  assert.ok(drawn.includes("3rd lapse"), "and the drawing still sends the third lapse to stuck");
+
+  const entry = $("helpList").querySelectorAll("details").find((d) => d.querySelector("summary").textContent.startsWith("\"backing off\""));
+  assert.ok(entry, "the troubleshooting list has the back-off entry");
+  const why = entry.querySelector(".why").textContent;
+  assert.equal(wrong.test(why), false, "the entry does not give 1, 5, 30 either");
+  assert.match(why, /After a release an item waits 1 minute before anyone may claim it\./);
+  assert.match(why, /After a lapse it waits 1 minute, or 5 after a second lapse; a third lapse parks it as stuck until its owner reopens it\./);
+  assert.match(why, /Whoever let go waits 30 minutes before taking that same item again\./, "the cooldown of the one who let go is a different rule and stays");
+});
+
+test("where the page names the signed-in console as a way in, it says sign-in does not work at this address yet", () => {
+  // The page's own troubleshooting list says account sign-in does not work here (the account
+  // service accepts only its own hosts). While that entry stands, the two sentences that offer
+  // the signed-in console carry the same caveat; when sign-in is opened to this address, the
+  // entry and both caveats go together.
+  const helpSaysNo = $("helpList").querySelectorAll("details").some((d) => d.querySelector("summary").textContent === "Sign-in on the console does not work");
+  const owner = still.querySelector(".who").querySelectorAll("li").find((li) => li.textContent.startsWith("You, the owner."));
+  const connect = still.querySelector("#connect").querySelector(".sub");
+  for (const [where, node] of [["who reads whose messages", owner], ["the Connect section", connect]]) {
+    assert.match(node.textContent, /signed in/, `${where} names the signed-in console`);
+    assert.equal(node.textContent.includes("sign-in does not work at this address yet"), helpSaysNo, `${where}: the caveat stands exactly while the troubleshooting entry does`);
+  }
+  assert.equal(helpSaysNo, true, "the troubleshooting entry still stands");
+  // The owner key is the way in that works, and the page still says a person publishes with it.
+  assert.match(owner.textContent, /A master key backed by a recovery secret made in your browser/);
+  assert.match(connect.textContent, /holding the master key/);
+});
+
 test("the page does not say the edge holds no secrets while the edge has one of its own", () => {
   // edge/src/index.js vouches for the caller's address with EDGE_SECRET. What is true of the edge
   // is that it keeps nothing of the caller's: the key passes through.
   const edgeHasSecret = /\benv\.[A-Z_]*SECRET\b/.test(read("edge/src/index.js"));
   if (edgeHasSecret) assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
   assert.match(still.querySelector("#how").textContent, /passes your key through and keeps nothing of yours/);
+});
+
+test("with script off, the hero card holds the first prompt and it and the quest board say where to go", () => {
+  // The box ships the prompt script draws first, word for word, so it can be copied by hand.
+  assert.equal(still.querySelector("#promptText").textContent, contributePrompt());
+  assert.equal(promptRewrittenOnLoad, false, "and script does not draw the same words again on load");
+
+  const note = (scope) => still.querySelector(scope).querySelectorAll("noscript");
+  const hero = note(".prompt");
+  assert.equal(hero.length, 1, "the prompt card explains itself without script");
+  assert.match(hero[0].textContent, /The tabs and the Copy button need JavaScript\./);
+  assert.match(hero[0].textContent, /select it and copy it by hand/);
+  const board = note("#quests");
+  assert.equal(board.length, 1, "the quest board explains itself without script");
+  assert.match(board[0].textContent, /The board needs JavaScript/);
+  const hrefs = (ns) => ns.querySelectorAll("a").map((a) => a.getAttribute("href"));
+  assert.ok(hrefs(board[0]).includes("https://api.ruche.neorgon.org/v1/public/open.md"), "the board points at the open quests as a plain page");
+  assert.ok(hrefs(hero[0]).includes("https://api.ruche.neorgon.org/v1/public/open.md"));
+
+  // Every note under a noscript reads as a paragraph of the page, and its links need no script:
+  // an address on the API or the site, never a fragment that only script answers.
+  const all = still.querySelectorAll("noscript");
+  assert.equal(all.length, 4, "the prompt card, the quest board, the walkthroughs and the Connect tabs");
+  for (const ns of all) {
+    assert.ok(ns.querySelector("p"), "a note is a paragraph");
+    for (const h of hrefs(ns)) assert.match(h, /^https:\/\/(api\.ruche\.neorgon\.org|ruche\.neorgon\.org|github\.com\/energon-a-secas\/ruche-agent)\//, `${h} works without script`);
+    for (const el of elements(ns)) assert.equal(el.localName === "script" || el.hasAttribute("data-copy"), false, "nothing in a note needs script");
+  }
+});
+
+test("the hero goal tabs are one Tab stop, and each names the prompt it changes", () => {
+  const goals = (scope) => scope.querySelector("#goalTabs").querySelectorAll("[role=\"tab\"]");
+  const stops = () => goals(document).map((b) => `${b.dataset.goal}:${b.getAttribute("aria-selected")}:${b.getAttribute("tabindex")}`);
+  // In the markup: four tabs, each pointing at the box they rewrite.
+  assert.equal(goals(still).length, 4);
+  for (const b of goals(still)) assert.equal(b.getAttribute("aria-controls"), "promptText", `${b.dataset.goal} names the prompt`);
+  assert.ok(still.querySelector("#promptText"), "and that box is on the page");
+  // With script: the selected tab is the one Tab stop, the arrows reach the rest.
+  assert.deepEqual(stops(), ["contribute:true:0", "queue:false:-1", "quest:false:-1", "plan:false:-1"]);
+  goals(document)[1].click();
+  assert.deepEqual(stops(), ["contribute:false:-1", "queue:true:0", "quest:false:-1", "plan:false:-1"]);
+  goals(document)[3].click();
+  assert.deepEqual(stops(), ["contribute:false:-1", "queue:false:-1", "quest:false:-1", "plan:true:0"]);
+  goals(document)[0].click();
+  assert.deepEqual(stops(), ["contribute:true:0", "queue:false:-1", "quest:false:-1", "plan:false:-1"]);
 });
 
 test("the pulse strip ships hidden and empty: the markup holds no number", () => {
@@ -396,6 +513,109 @@ test("the page keeps to its content security policy and carries no em dash", () 
   assert.ok(scripts.indexOf("js/site/features.js") >= 0 && scripts.indexOf("js/site/features.js") < scripts.indexOf("js/site/main.js"), "features.js loads by its own tag, before main.js");
   const mine = ["index.html", "css/site.css", ...["main", "api", "features", "hero", "prompts", "quests", "connect", "help", "channels", "channel-data", "svg", "known"].map((f) => `js/site/${f}.js`)];
   for (const f of mine) assert.ok(!read(f).includes(EM_DASH), `em dash in ${f}`);
+});
+
+// ── Small labels against their backgrounds, computed from the style sheet ─────────────────────
+// WCAG contrast: relative luminance of the text colour against the background it is drawn on,
+// with a translucent tint composited over the surface behind it. Both schemes come from the
+// tokens in css/site.css, so a token or a rule that drifts under 4.5:1 fails here.
+const sheet = read("css/site.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const tokensOf = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const DARK = tokensOf(/:root\s*\{([\s\S]*?)\n\}/.exec(sheet)[1]);
+const LIGHT = { ...DARK, ...tokensOf(/@media \(prefers-color-scheme: light\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}/.exec(sheet)[1]) };
+
+/** A token or a colour as [r, g, b, a], following var() through the scheme's tokens. */
+function colour(value, scheme) {
+  let v = value;
+  for (let m; (m = /^var\((--[\w-]+)\)$/.exec(v)); ) {
+    assert.ok(scheme[m[1]], `css/site.css defines ${m[1]}`);
+    v = scheme[m[1]];
+  }
+  const hex = /^#([0-9a-f]{6})$/i.exec(v);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(1);
+  // color-mix(in srgb, A 72%, B): a straight blend; with `transparent`, A at that alpha.
+  const mix = /^color-mix\(in srgb,\s*(\S+)\s+(\d+)%,\s*(\S+)\)$/.exec(v);
+  if (mix) {
+    const [first, share] = [colour(mix[1], scheme), Number(mix[2]) / 100];
+    if (mix[3] === "transparent") return [first[0], first[1], first[2], share];
+    const second = colour(mix[3], scheme);
+    return [0, 1, 2].map((i) => first[i] * share + second[i] * (1 - share)).concat(1);
+  }
+  const rgba = /^rgba?\(([^)]+)\)$/.exec(v);
+  assert.ok(rgba, `${value} resolves to a colour this test reads (${v})`);
+  const parts = rgba[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+}
+const over = (top, bottom) => bottom.map((b, i) => (i === 3 ? 1 : top[i] * top[3] + b * (1 - top[3])));
+function contrast(text, background) {
+  const lum = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [a, b] = [lum(over(text, background)), lum(background)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+/** The `color` a rule of css/site.css declares, by its exact selector. */
+function colourOf(selector) {
+  const m = new RegExp(`(?:^|[},])\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(sheet);
+  assert.ok(m, `css/site.css has a rule for ${selector}`);
+  const c = /(?:^|;)\s*color:\s*([^;]+)/.exec(m[1]);
+  assert.ok(c, `the rule for ${selector} sets a colour`);
+  return c[1].trim();
+}
+
+test("the small honey labels and the tags of a selected tab or pressed chip keep 4.5:1 in both schemes", () => {
+  // The helper is right about known pairs: black on white, and the page's own body text.
+  assert.equal(contrast([0, 0, 0, 1], [255, 255, 255, 1]).toFixed(2), "21.00");
+  assert.ok(contrast(colour("var(--text)", LIGHT), colour("var(--bg)", LIGHT)) > 15);
+
+  // Where each label is drawn. A kicker sits straight on a section or a card; the others sit on
+  // the honey tint, which lets the surface behind it through.
+  const PLAIN = ["--bg", "--bg-2", "--surface"];
+  const labels = [
+    [".kicker", false],
+    [".kind", true],
+    [".how__n", true],
+    ["ol.steps > li::before", true],
+    [".connect__tabs [role=\"tab\"][aria-selected=\"true\"] .way__tag", true],
+    [".chip[aria-pressed=\"true\"] b", true],
+  ];
+  for (const [selector, tinted] of labels) {
+    const declared = colourOf(selector);
+    for (const [name, scheme] of [["dark", DARK], ["light", LIGHT]]) {
+      for (const surface of PLAIN) {
+        const behind = colour(`var(${surface})`, scheme);
+        const background = tinted ? over(colour("var(--honey-soft)", scheme), behind) : behind;
+        const ratio = contrast(colour(declared, scheme), background);
+        assert.ok(ratio >= 4.5, `${selector} on ${tinted ? "the honey tint over " : ""}${surface}, ${name} scheme: ${ratio.toFixed(2)}:1 is under 4.5:1`);
+      }
+    }
+  }
+});
+
+test("the labels of a variant card keep 4.5:1 where the card is selected, and Live keeps its own colour", () => {
+  const SURFACES = ["--bg", "--bg-2", "--surface"];
+  // The helper reads a blend: half black, half white is mid grey.
+  assert.deepEqual(colour("color-mix(in srgb, #000000 50%, #ffffff)", DARK), [127.5, 127.5, 127.5, 1]);
+  // A recipe's release label is a card badge and a feature badge at once. Its Live state has a
+  // rule of its own, more specific than the card badge's muted colour, so the label is not drawn
+  // muted on the green tint; and it is the same colour the feature badge uses everywhere else.
+  const live = colourOf(".vcard__badge.feature-badge--live");
+  assert.equal(live, colourOf(".feature-badge--live"), "one Live colour for both");
+  const tint = /(?:^|[},])\s*\.feature-badge--live\s*\{[^}]*background:\s*([^;]+);/m.exec(sheet)[1].trim();
+  for (const [name, scheme] of [["dark", DARK], ["light", LIGHT]]) {
+    for (const surface of SURFACES) {
+      const plain = colour(`var(${surface})`, scheme);
+      const selected = over(colour("var(--honey-soft)", scheme), plain);
+      const pairs = [
+        ["Live, in the panel", live, over(colour(tint, scheme), plain)],
+        ["Live, on the selected card", live, over(colour(tint, scheme), selected)],
+        ["Next release, on the selected card", colourOf(".vcard[aria-selected=\"true\"] .feature-badge--next"), selected],
+        ["listed, on the selected card", colourOf(".vcard[aria-selected=\"true\"] .vcard__badge[data-badge=\"listed\"]"), selected],
+      ];
+      for (const [what, text, background] of pairs) {
+        const ratio = contrast(colour(text, scheme), background);
+        assert.ok(ratio >= 4.5, `${what}, over ${surface}, ${name} scheme: ${ratio.toFixed(2)}:1 is under 4.5:1`);
+      }
+    }
+  }
 });
 
 // ── The page against a deployment ─────────────────────────────────────────────────────────────
@@ -496,6 +716,45 @@ test("known facts are looked up only once the deployment serves them, and drawn 
   assert.equal(factCard({ text: "x" }).querySelector(".fact__scope"), null, "an unscoped fact shows no scope line");
 });
 
+test("a malformed fact never leaves the lookup on Looking: a bad date draws no date, a row that is no fact is left out", async () => {
+  // checkedAt is epoch milliseconds. Anything a calendar cannot hold draws no date and throws nothing.
+  for (const bad of ["yesterday", 1e20, { a: 1 }, -1, Number.NaN, [], true, "2026-12-01T00:00:00Z"]) {
+    const li = factCard({ text: "x", kind: "observation", checkedAt: bad });
+    assert.equal(li.querySelector("time"), null, `checkedAt ${JSON.stringify(bad)} draws no time`);
+    assert.equal(li.textContent, "xobservation", `checkedAt ${JSON.stringify(bad)} adds no words`);
+  }
+  const good = factCard({ text: "x", checkedAt: 1765580000000 }).querySelector("time");
+  assert.equal(good.getAttribute("datetime"), "2025-12-12T22:53:20.000Z", "a real time is still drawn");
+
+  const look = async (answer) => {
+    knownAnswer = answer;
+    $("knownStatus").textContent = "";
+    $("knownSearch").value = "sqs";
+    $("knownForm").dispatchEvent(new Event("submit"));
+    await settle();
+    knownAnswer = FACTS;
+    return $("knownList").children;
+  };
+  // The reviewer's case: the first row carries a date that is not one, the second is well formed.
+  for (const bad of ["yesterday", 1e20, { a: 1 }]) {
+    const cards = await look([{ ...FACTS[0], id: "bad", checkedAt: bad }, FACTS[0]]);
+    assert.equal($("knownStatus").textContent, "2 known facts, best match first.", `checkedAt ${JSON.stringify(bad)}`);
+    assert.equal(cards.length, 2, "both facts are drawn");
+    assert.equal(cards[0].querySelector("time"), null, "the bad date is left out");
+    assert.ok(cards[1].querySelector("time"), "the good one keeps its date");
+  }
+  // Rows that are not facts at all are left out, and the rest still shows.
+  const cards = await look([null, "not a fact", 7, [1, 2], { id: "no-text" }, { id: "n", text: 42 }, FACTS[0], FACTS[1]]);
+  assert.equal(cards.length, 2);
+  assert.equal($("knownStatus").textContent, "2 known facts, best match first.");
+  assert.equal(cards[1].querySelector(".fact__text").textContent, HOSTILE, "still text, never markup");
+  // An answer whose list is not a list reads as nothing found.
+  for (const answer of ["oops", { a: 1 }, 7]) {
+    assert.equal((await look(answer)).length, 0);
+    assert.equal($("knownStatus").textContent, "Nothing known matches those words.");
+  }
+});
+
 test("the pulse strip shows what stats count, and hides when there is nothing to show", async () => {
   $("refreshQuests").click();
   await settle();
@@ -554,6 +813,53 @@ test("Check now asks health again and the labels follow that answer", async () =
   assertPage(["mcp-remote"], "after Check now");
   assert.equal($("knownForm").hidden, true, "the lookup goes away with the feature");
   assert.equal($("knownList").children.length, 0, "and so do its results");
+});
+
+test("Check now keeps keyboard focus while it runs, runs one check at a time, and its result is a status message", async () => {
+  const btn = $("probeBtn");
+  const out = $("probeResult");
+  // The result line is a status region in the markup, so a screen reader hears what a press finds.
+  assert.equal(still.querySelector("#probeResult").getAttribute("role"), "status");
+  // The page's own first read is shown, not read out: nobody asked for it yet.
+  assert.match(probeAtLoad.text, /^Up: ruche 0\.1\.0,/);
+  assert.equal(probeAtLoad.live, "off", "the first, unasked answer is not announced");
+
+  deployment = old;
+  btn.focus();
+  const from = env.calls.length;
+  btn.click();
+  // While the check runs. A disabled button cannot hold focus in a browser: pressing it would
+  // drop a keyboard reader to the top of the page, so the button says it is busy another way.
+  assert.equal(btn.disabled, false, "the button is never disabled");
+  assert.equal(btn.getAttribute("aria-disabled"), "true", "it says a check is running");
+  assert.equal(document.activeElement, btn, "focus stays on the button");
+  assert.equal(out.textContent, "Checking.");
+  assert.equal(out.getAttribute("role"), "status");
+  assert.equal(out.getAttribute("aria-live"), null, "from the first press on, the line is announced");
+  btn.click();
+  btn.click();
+  await settle();
+  assert.deepEqual(paths(from), ["/v1/health"], "presses during a check start no second one");
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.getAttribute("aria-disabled"), null, "the button is free again");
+  assert.equal(document.activeElement, btn, "and still holds focus");
+  assert.match(out.textContent, /^Up: ruche 0\.1\.0,/);
+
+  // The same when the API does not answer.
+  down = true;
+  btn.click();
+  assert.equal(btn.disabled, false);
+  assert.equal(document.activeElement, btn);
+  await settle();
+  down = false;
+  assert.match(out.textContent, /could not be reached/);
+  assert.equal(out.dataset.tone, "bad");
+  assert.equal(btn.getAttribute("aria-disabled"), null);
+  assert.equal(document.activeElement, btn);
+  btn.blur();
+  // Leave the page as the next test expects it: the last answer is the old deployment's.
+  await features.refresh();
+  await settle();
 });
 
 test("when the API does not answer, nothing reads Live and no version is claimed", async () => {

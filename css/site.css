@@ -15,6 +15,8 @@
   --honey: #f2a93b;
   --honey-2: #ffc96f;
   --honey-text: #ffc96f;
+  /* Small honey labels: kickers, kind tags, step numbers. Honey itself here; see the light scheme. */
+  --honey-label: var(--honey);
   --honey-ink: #1d1305;
   --honey-soft: rgba(242, 169, 59, 0.13);
   --ok: #7fd49a;
@@ -46,6 +48,8 @@
     --honey-2: #c97a0c;
     /* --honey-2 is 3.0:1 on the light surfaces: text that has to be read uses this one. */
     --honey-text: #8f5000;
+    /* --honey is 4.3:1 on the tinted light surfaces, so the small labels take the text shade. */
+    --honey-label: var(--honey-text);
     --honey-ink: #fffaf2;
     --honey-soft: rgba(201, 122, 12, 0.11);
     --ok: #1d7a3d;
@@ -275,7 +279,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 .section--alt + .section--alt { border-top: 0; }
 .hero + .section { border-top: 1px solid var(--line); }
 .section__head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 26px; flex-wrap: wrap; }
-.kicker { font: 600 12.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.12em; color: var(--honey); margin-bottom: 12px; }
+.kicker { font: 600 12.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.12em; color: var(--honey-label); margin-bottom: 12px; }
 .section h2 { font-size: clamp(28px, 3.6vw, 40px); font-weight: 780; }
 .sub { margin-top: 10px; color: var(--text-2); max-width: 46em; font-size: 16.5px; }
 @media (max-width: 600px) { .section { padding: 52px 0; } }
@@ -291,6 +295,8 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 .chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 99px; background: var(--surface); color: var(--text-2); border: 1px solid var(--line-2); font: 600 13.5px/1.2 var(--font); cursor: pointer; }
 .chip b { font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .chip[aria-pressed="true"] { background: var(--honey-soft); border-color: var(--honey); color: var(--text); }
+/* On the honey tint the muted count drops under 4.5:1 in the light scheme. */
+.chip[aria-pressed="true"] b { color: var(--text-2); }
 .chip--plain { cursor: default; padding: 2px 10px; font-size: 12.5px; }
 
 .quests { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
@@ -302,7 +308,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 .quest:hover { border-color: var(--line-2); transform: translateY(-2px); }
 .quest[data-priority="3"] { border-color: color-mix(in srgb, var(--honey) 45%, transparent); }
 .quest__top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; }
-.kind { font: 600 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--honey); background: var(--honey-soft); padding: 5px 8px; border-radius: 6px; }
+.kind { font: 600 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--honey-label); background: var(--honey-soft); padding: 5px 8px; border-radius: 6px; }
 .prio { color: var(--muted); font-weight: 600; }
 .prio--hot { color: var(--bad); }
 .slots { margin-left: auto; color: var(--ok); font-weight: 600; }
@@ -356,7 +362,7 @@ a.ref:hover { color: var(--honey-2); }
    for a standing checklist (further down), so both rules name their element. */
 ol.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: step; }
 ol.steps > li { counter-increment: step; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-ol.steps > li::before { content: counter(step); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--honey-soft); color: var(--honey); font: 700 15px/1 var(--mono); border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent); }
+ol.steps > li::before { content: counter(step); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--honey-soft); color: var(--honey-label); font: 700 15px/1 var(--mono); border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent); }
 ol.steps h3 { font-size: 18px; }
 ol.steps p { color: var(--text-2); font-size: 15px; }
 .note { margin-top: 18px; color: var(--text-2); }
@@ -378,6 +384,8 @@ ol.steps p { color: var(--text-2); font-size: 15px; }
 .connect__tabs [role="tab"]:hover { color: var(--text); border-color: var(--line-2); }
 .connect__tabs [role="tab"][aria-selected="true"] { color: var(--text); border-color: var(--honey); background: var(--honey-soft); }
 .way__tag { font: 500 11.5px/1 var(--mono); color: var(--muted); }
+/* The same on the selected tab, as the selected variant card does for its group word. */
+.connect__tabs [role="tab"][aria-selected="true"] .way__tag { color: var(--text-2); }
 .connect__panel { padding: 22px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .way__status { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2); font-size: 14.5px; }
 .way__status .feature-badge { margin: 0 8px 0 0; }
@@ -519,7 +527,7 @@ ol.steps p { color: var(--text-2); font-size: 15px; }
 .how__part h4 { margin: 0; color: var(--text); font-size: 16px; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .how__text:not(.how__row--grid .how__text) .how__part p { margin-bottom: 0; }
 .how__n { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px;
-  background: var(--honey-soft); color: var(--honey); border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent); font: 700 14px/1 var(--mono); }
+  background: var(--honey-soft); color: var(--honey-label); border: 1px solid color-mix(in srgb, var(--honey) 40%, transparent); font: 700 14px/1 var(--mono); }
 .how__fig { margin: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .sx-scroll { overflow-x: auto; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); padding: 10px; scrollbar-width: thin; }
 .sx { display: block; width: 100%; min-width: 560px; height: auto; }
@@ -613,6 +621,12 @@ div.steps { display: grid; gap: 8px; margin: 12px 0; }
 .vcard__badge[data-badge="a count"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .vcard__badge[data-badge="hidden"] { color: var(--text-2); }
 .vcard__badge[data-badge="pattern"] { color: var(--honey-text); border-color: color-mix(in srgb, var(--honey) 45%, transparent); }
+/* A recipe's release label is a card badge and a feature badge at once, and the card badge's muted
+   colour, declared later, used to win: "Live" was muted text on its green tint, under 4.5:1. */
+.vcard__badge.feature-badge--live { color: color-mix(in srgb, var(--ok) 72%, var(--text)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+/* On a selected card the honey tint is behind the badge, and these two drop under 4.5:1 on it. */
+.vcard[aria-selected="true"] .feature-badge--next { color: var(--text-2); }
+.vcard[aria-selected="true"] .vcard__badge[data-badge="listed"] { color: color-mix(in srgb, var(--ok) 72%, var(--text)); }
 .vcard__name { color: var(--text); font-size: 16.5px; font-weight: 700; letter-spacing: -0.01em; }
 .vcard__tag { font-size: 13.5px; }
 @media (max-width: 1060px) {

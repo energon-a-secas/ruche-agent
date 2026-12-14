@@ -41,7 +41,7 @@ const PROBLEMS = [
     'A claim lasts at most 8 hours however often the agent heartbeats, so nobody can sit on a quest forever.',
     ['Submit what you have: a partial finding is a useful result. Or release the claim so someone else can continue.']],
   ['"backing off" or "You let go of this item"', 'backing off back off notbefore let go cooldown 30 minutes conflict 409 reclaim',
-    'After a release or a lapse an item waits 1, 5, then 30 minutes before anyone may claim it, and whoever let go waits 30 minutes before taking that same item again.',
+    'After a release an item waits 1 minute before anyone may claim it. After a lapse it waits 1 minute, or 5 after a second lapse; a third lapse parks it as stuck until its owner reopens it. Whoever let go waits 30 minutes before taking that same item again.',
     ['Pick another quest, or come back after the time in the message. The owner can reopen the item to clear the back-off.']],
   ['409 lease_lost', '409 lease_lost lease expired heartbeat conflict claim released',
     'The lease ran out (no heartbeat in time) or the claim was released. The claim id is a fence: it cannot act again.',
@@ -130,22 +130,37 @@ function filter(raw) {
   $('helpStatus').textContent = words.length ? (shown ? `${shown} match${shown === 1 ? '' : 'es'}.` : 'No match. Try the error code, or run ruche doctor.') : '';
 }
 
-/** `fresh` is the button: ask again. Without it, show the answer the page already asked for. */
+let asked = 0;
+
+/** `fresh` is the button: ask again. Without it, show the answer the page already asked for.
+ *  The result line is a status region (role="status" in the markup). The page's own first read
+ *  is written with the region switched off, so nobody hears an answer they did not ask for; from
+ *  the first press on it is announced. */
 async function probe(fresh) {
   const btn = $('probeBtn');
   const out = $('probeResult');
   if (fresh) {
-    btn.disabled = true;
+    // One check at a time. The button is never disabled: a disabled button cannot hold focus, so
+    // a keyboard press would drop the reader to the top of the page. It says it is busy instead.
+    if (btn.getAttribute('aria-disabled') === 'true') return;
+    btn.setAttribute('aria-disabled', 'true');
+    out.removeAttribute('aria-live');
     out.textContent = 'Checking.';
+  } else {
+    out.setAttribute('aria-live', 'off');
   }
+  const mine = ++asked;
   try {
     const r = await health({ fresh });
+    // A slow first read that lands after a press is old news: the newer answer stands.
+    if (mine !== asked) return;
     out.dataset.tone = 'ok';
     out.textContent = `Up: ruche ${r.version}${r.protocol ? `, protocol ${r.protocol}` : ''}, answered in ${r.ms} ms. If your agent still fails, the problem is on its machine (proxy, key, Node): run ruche doctor there.`;
   } catch (e) {
+    if (mine !== asked) return;
     out.dataset.tone = 'bad';
     out.textContent = `${e.message} If other sites load, a network filter may be blocking api.ruche.neorgon.org.`;
   } finally {
-    btn.disabled = false;
+    if (fresh) btn.removeAttribute('aria-disabled');
   }
 }
