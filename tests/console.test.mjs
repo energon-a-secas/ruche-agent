@@ -1637,6 +1637,151 @@ test("once the console opens, the gate keeps nothing: no revealed master key, no
   assert.equal(sessionStorage.getItem("ruche:master"), `rk_${"n".repeat(32)}`);
 });
 
+// Where the keyboard is after a dialog closes. The list behind an open dialog is drawn again by
+// every action in it and by the console's timer, which replaces the button the dialog came from.
+const rowFor = (id) => $("itemsSlot").querySelectorAll("button").find((b) => b.dataset.item === id);
+const focusedRow = () => {
+  const at = document.activeElement;
+  return at?.isConnected && at.localName === "button" ? at.dataset.item ?? null : null;
+};
+
+test("closing the item panel puts the keyboard back on the item's row, even after the list was drawn again", async () => {
+  await loadConsole();
+  resetService();
+  svc.items.push({ ...ITEM, id: "item2", ref: "q1#4", title: "A second item", status: "open" });
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const panel = $("itemPanel");
+  const openFromRow = async () => {
+    const opener = rowFor("item1");
+    opener.focus();
+    opener.click();
+    await settle();
+    assert.equal(panel.open, true);
+    return opener;
+  };
+
+  // Closed at once: the row it came from is still there, and gets the focus back.
+  const first = await openFromRow();
+  panel.close();
+  assert.equal(document.activeElement, first);
+
+  // Open for one turn of the timer: the table was drawn again, and the opener is gone.
+  const second = await openFromRow();
+  await poll();
+  assert.equal(second.isConnected, false);
+  panel.close();
+  assert.equal(focusedRow(), "item1");
+  assert.equal(document.activeElement, rowFor("item1"));
+
+  // With the focus on a row and no dialog open, the timer's next draw keeps it on that row.
+  await poll();
+  assert.equal(focusedRow(), "item1");
+  rowFor("item2").focus();
+  await poll();
+  assert.equal(focusedRow(), "item2");
+
+  // The same after an action in the panel: Refresh draws the list the way an action does.
+  const third = await openFromRow();
+  $("refreshBtn").click();
+  await settle();
+  assert.equal(third.isConnected, false);
+  panel.close();
+  assert.equal(focusedRow(), "item1");
+
+  // The item is no longer in the list when the panel closes: the queue's heading takes the focus.
+  await openFromRow();
+  svc.items.shift();
+  await poll();
+  panel.close();
+  assert.equal(document.activeElement, $("queueName"));
+});
+
+test("pressing a status chip, or a turn of the timer, leaves the keyboard on that chip", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const chip = (status) => $("countsSlot").querySelectorAll("button").find((b) => b.dataset.status === status);
+  // The chips are drawn again on every press: the one pressed is replaced by its pressed twin.
+  const first = chip("review");
+  first.focus();
+  first.click();
+  assert.equal(first.isConnected, false);
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(chip("review").getAttribute("aria-pressed"), "true");
+  await poll();
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(document.activeElement.isConnected, true);
+  chip("review").click();
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(chip("review").getAttribute("aria-pressed"), "false");
+});
+
+test("closing the fact panel puts the keyboard back on what opened it, even after that was drawn again", async () => {
+  await loadConsole();
+  resetService();
+  const fact = { ...ownerView.fact, id: "fact1" };
+  const facts = [{ ...fact }, { ...fact, id: "fact2", text: "A second fact" }];
+  svc.finding.assertions = [{ position: 0, kind: "observation", text: "The flag defaults to off", anchor: "anchored", evidence: [], factId: "fact1", reused: true, check: "reused", verdicts: [], votes: 0, from: [] }];
+  // What the list leaves out, as a status filter does once a fact's status has changed.
+  const unlisted = new Set();
+  svc.more = (path, init, body) => {
+    if (path.startsWith("/v1/owner/known?")) return { ok: true, facts: facts.filter((f) => !unlisted.has(f.id)).map((f) => ({ ...f })) };
+    const one = /^\/v1\/owner\/known\/(\w+)$/.exec(path);
+    if (one && init.method === "PATCH") {
+      facts.find((f) => f.id === one[1]).status = body.action === "retire" ? "retired" : "live";
+      return { ok: true };
+    }
+    if (one) return { ok: true, fact: { ...facts.find((f) => f.id === one[1]) }, justifications: [] };
+    return undefined;
+  };
+  const panel = $("factPanel");
+  const factRow = (id) => $("knownSlot").querySelectorAll("button").find((b) => b.dataset.fact === id);
+
+  // From the Known facts list.
+  sideButton("Known facts").click();
+  await settle();
+  const opener = factRow("fact1");
+  opener.focus();
+  opener.click();
+  await settle();
+  assert.equal(panel.open, true);
+  // Retire it: the panel reloads and the list behind it is drawn again.
+  button(panel, "Retire").click();
+  await settle();
+  assert.equal(opener.isConnected, false);
+  panel.close();
+  assert.equal(document.activeElement, factRow("fact1"));
+  assert.equal(document.activeElement.isConnected, true);
+  // The fact is not in the list any more when the panel closes: the view's heading takes the focus.
+  factRow("fact1").click();
+  await settle();
+  unlisted.add("fact1");
+  button(panel, "Restore").click();
+  await settle();
+  assert.equal(factRow("fact1"), undefined);
+  panel.close();
+  assert.equal(document.activeElement, $("knownTitle"));
+  unlisted.clear();
+
+  // From an item's finding: the fact panel opens over the item panel.
+  const item = await openItemPanel();
+  const reused = () => item.querySelectorAll("button").find((b) => b.textContent === "Open the known fact it reused");
+  const from = reused();
+  from.focus();
+  from.click();
+  await settle();
+  assert.equal(panel.open, true);
+  // One turn of the timer draws the item panel again, and the button under the fact panel is new.
+  await poll();
+  assert.equal(from.isConnected, false);
+  panel.close();
+  assert.equal(document.activeElement, reused());
+  assert.equal(document.activeElement.isConnected, true);
+  item.close();
+});
+
 test("Forget key forgets the address of the last queue too, and reloads the page", async () => {
   await loadConsole();
   resetService();

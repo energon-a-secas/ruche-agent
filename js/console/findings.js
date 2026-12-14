@@ -80,7 +80,9 @@ function gradeControl(f, onChange) {
 
 // An assertion that reused a known fact links to it, so a doubt about the fact can be followed.
 function factFor(a) {
-  const b = el('button', { type: 'button', class: 'link-btn small', text: 'Open the known fact it reused' });
+  // The fact's id is on the button so that the fact panel finds it again when it closes: the
+  // console's timer draws the item panel again while the fact is being read.
+  const b = el('button', { type: 'button', class: 'link-btn small', dataset: { reusedFact: a.factId }, text: 'Open the known fact it reused' });
   b.addEventListener('click', () => openFact(a.factId, b));
   return el('p', {}, b);
 }

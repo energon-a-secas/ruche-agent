@@ -65,10 +65,14 @@ export function renderOverview({ keepSheets = false } = {}) {
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),
   ].filter(Boolean));
+  // The chips are drawn again, the one just pressed included: keep the keyboard on it.
+  const at = document.activeElement;
+  const chip = at?.closest?.('#countsSlot') ? at.dataset?.status : null;
   $('countsSlot').replaceChildren(countsRow(o.counts, {
     active: state.filter,
     onPick: (s) => { state.filter = s; renderOverview({ keepSheets: true }); },
   }));
+  if (chip) [...$('countsSlot').querySelectorAll('button')].find((b) => b.dataset.status === chip)?.focus({ preventScroll: true });
   if (!keepSheets) {
     $('addItemSlot').replaceChildren(addItemForm(q));
     $('pasteSlot').replaceChildren(pasteForm(q));
@@ -84,7 +88,18 @@ export function renderOverview({ keepSheets = false } = {}) {
   renderTable();
 }
 
+// Drawing the table replaces its buttons. When the keyboard was on one of them, it goes back on
+// the same item's button, so the console's timer does not send it to the top of the page every
+// fifteen seconds. The page is not scrolled: the owner did not ask for the redraw.
 function renderTable() {
+  const at = document.activeElement;
+  const held = at?.closest?.('#itemsSlot') ? at.dataset?.item : null;
+  drawTable();
+  if (!held) return;
+  [...$('itemsSlot').querySelectorAll('button')].find((b) => b.dataset.item === held)?.focus({ preventScroll: true });
+}
+
+function drawTable() {
   const o = state.overview;
   const rows = o.items
     .filter((i) => !state.filter || i.status === state.filter)

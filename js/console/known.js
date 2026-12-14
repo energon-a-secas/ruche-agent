@@ -26,11 +26,27 @@ const SOURCE = { ok: 'reads fine', gone: 'is gone', failing: 'is failing', block
 
 const filters = { q: '', status: 'all', queue: '' };
 let factId = null;
+// Which fact the panel was opened on, and from what: read when it closes. Not factId, which
+// follows the rest-on links pressed inside the panel.
+let opened = null;
 const panel = () => $('factPanel');
+const there = (node) => Boolean(node?.isConnected && node.getClientRects().length);
 
 export function initKnown() {
   bindDialog(panel(), $('knownSlot'));
-  panel().addEventListener('close', () => { factId = null; });
+  panel().addEventListener('close', () => {
+    const was = opened;
+    opened = null;
+    factId = null;
+    // The dialog gives focus back to the button it came from. An action in the panel draws the
+    // list behind it again, and the console's timer draws the item panel again: then that button
+    // is gone. Go to the button for the same fact where the panel was opened from.
+    if (!was || there(was.opener)) return;
+    const same = (root, key) => [...root.querySelectorAll('button')].find((b) => b.dataset[key] === was.id);
+    const item = $('itemPanel');
+    if (item?.open) (same(item, 'reusedFact') || item.querySelector('[data-dialog-close]'))?.focus();
+    else if (state.view === 'known') (same($('knownSlot'), 'fact') || $('knownTitle'))?.focus();
+  });
   // Rest-on links inside the panel open that fact in the same panel.
   $('factPanelBody').addEventListener('click', (event) => {
     const b = event.target.closest('[data-fact]');
@@ -116,6 +132,7 @@ function factTable(facts) {
 
 export async function openFact(id, opener) {
   factId = id;
+  opened = { id, opener };
   $('factPanelTitle').textContent = 'Loading fact';
   $('factPanelBody').replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   openDialog(panel(), opener);
