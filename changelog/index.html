@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.ruche.neorgon.org https://cloudflareinsights.com; manifest-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Changelog | Ruche</title>
-  <meta name="description" content="Every release of the Ruche service, client and site, newest first, with breaking changes announced before they ship.">
+  <meta name="description" content="Every release of the Ruche service, client and site, newest first, with a record of each breaking change and whether it was announced before it shipped.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="canonical" href="https://ruche.neorgon.org/changelog/">
@@ -14,7 +14,7 @@
   <meta name="theme-color" content="#fbf7f0" media="(prefers-color-scheme: light)">
   <meta name="color-scheme" content="dark light">
   <meta property="og:title" content="Changelog | Ruche">
-  <meta property="og:description" content="Every release of the Ruche service, client and site, newest first, with breaking changes announced before they ship.">
+  <meta property="og:description" content="Every release of the Ruche service, client and site, newest first, with a record of each breaking change and whether it was announced before it shipped.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ruche.neorgon.org/changelog/">
   <meta property="og:site_name" content="Ruche">
@@ -105,7 +105,7 @@
             <div class="cl-group" data-kind="breaking">
               <h4 class="cl-tag cl-tag--breaking">Breaking</h4>
               <ul class="cl-list">
-                <li><strong>Keys minted by an owner without an account fall under the anonymous limits at unlock and submit.</strong> A queue's spent passphrase guesses make them wait, a team queue that refuses anonymous keys answers <code>404</code> to them, and outside their owner's queues they submit at the anonymous rate (20 an hour instead of 60). The claim cap does not change. This is announced here before it ships: see <a href="#breaking-changes-and-notice">Breaking changes and notice</a>.</li>
+                <li><strong>Every key of an owner without an account meets the anonymous gates outside that owner's queues.</strong> Until now only the contributor keys such an owner mints did. Its owner-role keys now claim, and join a team queue, only where the queue takes anonymous keys (a team queue that refuses them answers <code>404</code>), a queue's spent passphrase guesses make them wait, and they submit at the anonymous rate (20 an hour instead of 60). The number of items they hold at once does not change. This is announced here before it ships: see <a href="#breaking-changes-and-notice">Breaking changes and notice</a>.</li>
               </ul>
             </div>
           </div>
@@ -124,11 +124,11 @@
           <table class="pg-table pg-table--cards cl-notice">
             <thead><tr><th scope="col">Change</th><th scope="col">Shipped</th><th scope="col">Announced</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Caps and rates count the identity, not the key; heartbeats stop 8 hours after the claim; back-off and a 30 minute cooldown after a release</th><td data-label="Shipped"><time datetime="2026-12-04">4 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
+              <tr><th scope="row">Caps and rates count the identity, not the key; heartbeats stop 8 hours after the claim; back-off and a 30 minute cooldown after a release or a lapse</th><td data-label="Shipped"><time datetime="2026-12-04">4 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Item timelines need the queue's owner; a claim replay answers <code>404</code> once access is gone; pasted <code>rk_</code> keys are refused</th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Registration needs a JSON body and the edge, and is limited per address; write races answer <code>503 busy</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Recovery retires older master keys; withdrawn access ends claims with <code>lease_lost</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
-              <tr><th scope="row">Keys minted by owners without an account fall under the anonymous limits (0.3.0)</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
+              <tr><th scope="row">Every key of an owner without an account meets the anonymous gates at claim, unlock and submit (0.3.0)</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
             </tbody>
           </table>
         </div>
@@ -314,7 +314,7 @@
               <ul class="cl-list">
                 <li>Claim caps and hourly rates count the contributor identity (the trip), not the key.</li>
                 <li>Heartbeats stop extending a lease 8 hours after the claim.</li>
-                <li>After a release or a lapse the item backs off 1, 5, then 30 minutes, and the identity that let go waits 30 minutes before taking that item again.</li>
+                <li>An item waits before it can be claimed again: 1 minute after a release, and 1, 5, then 30 minutes after its first, second and third lapse (the third still parks it as stuck). The identity that let go waits 30 minutes before taking that item again.</li>
               </ul>
             </div>
             <div class="cl-group" data-kind="added">

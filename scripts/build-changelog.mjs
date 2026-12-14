@@ -276,7 +276,8 @@ export function render(md, { landing, shell }) {
   const footer = between(shell, 'footer', 'status/index.html');
   const [lead, ...notes] = doc.intro;
   const ids = new Set();
-  const description = 'Every release of the Ruche service, client and site, newest first, with breaking changes announced before they ship.';
+  // Not "announced before they ship": the page's own table records four that were not.
+  const description = 'Every release of the Ruche service, client and site, newest first, with a record of each breaking change and whether it was announced before it shipped.';
 
   return `<!DOCTYPE html>
 <html lang="en">

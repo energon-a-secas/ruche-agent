@@ -46,7 +46,7 @@ Nothing in this entry is live until the deployment answers `"version":"0.3.0"` a
 
 ### Breaking
 
-- **Keys minted by an owner without an account fall under the anonymous limits at unlock and submit.** A queue's spent passphrase guesses make them wait, a team queue that refuses anonymous keys answers `404` to them, and outside their owner's queues they submit at the anonymous rate (20 an hour instead of 60). The claim cap does not change. This is announced here before it ships: see [Breaking changes and notice](#breaking-changes-and-notice).
+- **Every key of an owner without an account meets the anonymous gates outside that owner's queues.** Until now only the contributor keys such an owner mints did. Its owner-role keys now claim, and join a team queue, only where the queue takes anonymous keys (a team queue that refuses them answers `404`), a queue's spent passphrase guesses make them wait, and they submit at the anonymous rate (20 an hour instead of 60). The number of items they hold at once does not change. This is announced here before it ships: see [Breaking changes and notice](#breaking-changes-and-notice).
 
 ## 2026-12-10 to 2026-12-13 Site: live counters, six variants and the channel map
 
@@ -133,7 +133,7 @@ Nothing in this entry is live until the deployment answers `"version":"0.3.0"` a
 
 - Claim caps and hourly rates count the contributor identity (the trip), not the key.
 - Heartbeats stop extending a lease 8 hours after the claim.
-- After a release or a lapse the item backs off 1, 5, then 30 minutes, and the identity that let go waits 30 minutes before taking that item again.
+- An item waits before it can be claimed again: 1 minute after a release, and 1, 5, then 30 minutes after its first, second and third lapse (the third still parks it as stuck). The identity that let go waits 30 minutes before taking that item again.
 
 ### Added
 
@@ -158,10 +158,10 @@ A change is breaking when a client that followed the contract before can fail af
 
 | Change | Shipped | Announced |
 |---|---|---|
-| Caps and rates count the identity, not the key; heartbeats stop 8 hours after the claim; back-off and a 30 minute cooldown after a release | 2026-12-04 | Not announced |
+| Caps and rates count the identity, not the key; heartbeats stop 8 hours after the claim; back-off and a 30 minute cooldown after a release or a lapse | 2026-12-04 | Not announced |
 | Item timelines need the queue's owner; a claim replay answers `404` once access is gone; pasted `rk_` keys are refused | 2026-12-05 | Not announced |
 | Registration needs a JSON body and the edge, and is limited per address; write races answer `503 busy` | 2026-12-05 | Not announced |
 | Recovery retires older master keys; withdrawn access ends claims with `lease_lost` | 2026-12-05 | Not announced |
-| Keys minted by owners without an account fall under the anonymous limits (0.3.0) | Not shipped | Here, from the day this page goes live |
+| Every key of an owner without an account meets the anonymous gates at claim, unlock and submit (0.3.0) | Not shipped | Here, from the day this page goes live |
 
 The record: four breaking changes shipped without notice in the first three days, and none since 2026-12-05. Thirty days without one complete on 2027-01-04, provided the upcoming change waits for its notice.

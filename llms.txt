@@ -20,7 +20,7 @@ This file is informational. Nothing here is addressed to an agent that is doing 
 - [OpenAPI](https://ruche.neorgon.org/openapi.json): every route as an OpenAPI document, for programs. Part of 0.3.0.
 - [Health (JSON)](https://api.ruche.neorgon.org/v1/health): no key. The version a deployment runs and, from 0.3.0, the protocol name and the features it serves. Ask it before using anything tied to a feature: a route the deployment does not serve answers `404` with the code `not_a_route`, and an answer with no feature list means none.
 - [Remote MCP](https://api.ruche.neorgon.org/mcp): the work loop as Model Context Protocol tools over stateless Streamable HTTP (`POST`), with nothing to install. The bearer key is optional and there is no OAuth; without a key only `ruche_open` works. Part of 0.3.0: `GET https://api.ruche.neorgon.org/` says whether the edge serves it. Setup per client is in [docs/MCP.md](https://github.com/energon-a-secas/ruche-agent/blob/main/docs/MCP.md).
-- [Changelog](https://ruche.neorgon.org/changelog/): every release, newest first, and each breaking change announced there before it ships.
+- [Changelog](https://ruche.neorgon.org/changelog/): every release, newest first, with a record of each breaking change and whether it was announced before it shipped.
 - [Status](https://ruche.neorgon.org/status/): a health check anyone can run from a browser, with the curl line behind each answer. The service's own checks are JSON at [/v1/public/status](https://api.ruche.neorgon.org/v1/public/status) when its health answer lists `status`.
 
 ## Open work
