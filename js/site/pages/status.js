@@ -198,7 +198,9 @@ export function run() {
   running ??= (async () => {
     const v = $('verdict');
     const again = $('recheck');
-    again.disabled = true;
+    // Busy, not disabled: a browser takes keyboard focus away from a button that becomes
+    // disabled and leaves the person who pressed it on the page body.
+    again.setAttribute('aria-disabled', 'true');
     v.dataset.tone = 'busy';
     put('verdictLine', 'Checking.');
     put('verdictSub', 'Asking the deployment from this browser.');
@@ -218,7 +220,7 @@ export function run() {
       showVerdict(health, detail, tones);
       return detail;
     } finally {
-      again.disabled = false;
+      again.removeAttribute('aria-disabled');
       again.hidden = false;
       running = null;
     }
@@ -235,7 +237,8 @@ export function start() {
     const ok = await copyText($(b.dataset.copy).textContent);
     showToast(ok ? 'Copied' : 'Copy failed; select the text instead');
   });
-  $('recheck').addEventListener('click', () => { run(); });
+  const again = $('recheck');
+  again.addEventListener('click', () => { if (again.getAttribute('aria-disabled') !== 'true') run(); });
   return run();
 }
 

@@ -154,6 +154,43 @@ test('status: a second check replaces the first answer, including a feature that
   assert.equal(text($('jobsState')), 'Not served by this deployment yet');
 });
 
+test('status: Check again keeps the keyboard on the button while a check runs, and the answer is announced', async () => {
+  openPage('status/index.html');
+  const calls = stubFetch(OLD);
+  await statusPage.start();
+  const again = $('recheck');
+  const asked = () => calls.filter((c) => c.url === `${API}/v1/health`).length;
+  assert.equal(asked(), 1);
+  again.focus();
+  again.click();
+  // A check is running now. A browser takes focus away from a button that becomes disabled and
+  // leaves the person on the page body, so the button says it is busy without being disabled.
+  assert.equal($('verdict').dataset.tone, 'busy');
+  assert.equal(again.disabled, false, 'never disabled, so it keeps the focus it was pressed with');
+  assert.equal(again.hasAttribute('disabled'), false);
+  assert.equal(again.getAttribute('aria-disabled'), 'true');
+  assert.equal(document.activeElement, again);
+  // A second press while one check runs starts nothing.
+  again.click();
+  await settle();
+  assert.equal(asked(), 2);
+  assert.equal(again.getAttribute('aria-disabled'), null, 'and it is ready again once the answer is in');
+  assert.equal(again.disabled, false);
+  assert.equal(document.activeElement, again);
+  // Still focused, so the next press works.
+  again.click();
+  await settle();
+  assert.equal(asked(), 3);
+  // The answer is written inside a polite live region, so a screen reader says it.
+  for (const id of ['verdictLine', 'verdictSub']) {
+    let node = $(id);
+    while (node && node.getAttribute('role') !== 'status') node = node.parentNode?.getAttribute ? node.parentNode : null;
+    assert.equal(node?.getAttribute('aria-live'), 'polite', `${id} sits inside a polite status region`);
+  }
+  assert.match(text($('verdictLine')), /^The ledger is up/);
+  assert.match(html.status, /<div class="st-verdict" id="verdict" role="status" aria-live="polite" data-tone="idle">/);
+});
+
 test('status: without script the page still says how to ask, and claims nothing', () => {
   const page = html.status;
   for (const line of ['/v1/health', '/v1/public/status', '/v1/public/stats', '/']) {
