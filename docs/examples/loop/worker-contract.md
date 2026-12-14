@@ -294,13 +294,17 @@ An adapter is one executable:
 | stdout | one JSON object, the finding: `outcome`, `summary`, `body`, `evidence` ([`finding.schema.json`](finding.schema.json)), plus `spent` (`usd`, `minutes`, `tokens`) when the runtime reported a cost |
 | on failure | a non-zero exit. When a cost was reported anyway, print `{ "spent": {...} }` alone: it was spent either way |
 | stderr | anything a person should read |
-| environment | `RULES` (the rules file for the model), `SCHEMA` (the finding schema), `BUDGET_USD`, `MAX_TURNS`, `MODEL` (may be empty), and `AI_CMD` to name the runtime's binary |
+| environment | `RULES` (the rules file for the model), `SCHEMA` (the finding schema), `BUDGET_USD`, `MAX_TURNS`, `MODEL` (may be empty), and `AI_CMD` to name the runtime's binary. The rest is the worker's own environment, `RUCHE_BUDGET_USD` included, without the four variables named in the last row |
 | signals | on `SIGTERM`, stop the runtime and exit |
-| not its job | talking to Ruche. An adapter gets no claim id and needs no key |
+| not its job | talking to Ruche. `watch-exec.sh` takes `RUCHE_KEY`, `RUCHE_OWNER_KEY`, `RUCHE_PASSPHRASE` and `RUCHE_CLAIM_ID` out of the adapter's environment, so the runtime it starts inherits no key, no passphrase and no claim id |
 
 `BUDGET_USD` is the tighter of your own `BUDGET_USD` and the run's `RUCHE_BUDGET_USD` (1.00 when
 neither is set). An adapter whose runtime cannot hold a run to a dollar amount must say so rather
 than accept the number and ignore it.
+
+Taking the key out of the environment covers the environment only. A key that `ruche register`
+saved in `~/.config/ruche/config.json` is a file like any other, so a runtime whose model can read
+files still needs a user account or a container that holds nothing private.
 
 What each adapter in this folder gives a worker:
 

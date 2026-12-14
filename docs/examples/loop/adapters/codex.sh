@@ -34,6 +34,9 @@
 #     is untrusted, and a model steered by it could read any file this user can read. Run this
 #     adapter as a user, or in a container, that holds nothing private. It starts codex in an empty
 #     folder, without your config.toml (so without MCP servers you added), and keeps no session.
+#     watch-exec.sh starts it without RUCHE_KEY, RUCHE_OWNER_KEY and RUCHE_PASSPHRASE in its
+#     environment, but a key saved by `ruche register` in ~/.config/ruche/config.json is a file
+#     like any other, and so is everything else in that home folder.
 #
 # The adapter contract is in worker-contract.md, "Adapters". Settings: AI_CMD (codex), MODEL,
 # CODEX_SCHEMA, CODEX_ARGS (extra flags, split on spaces), CODEX_USER_CONFIG=1 (load config.toml),

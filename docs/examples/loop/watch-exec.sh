@@ -92,7 +92,13 @@ node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=JSON.pa
 
 export RULES SCHEMA BUDGET_USD MAX_TURNS MODEL
 if [ -x "$adapter" ]; then run=("$adapter"); else run=(bash "$adapter"); fi
-"${run[@]}" < "$WORK/item.json" > "$WORK/out.json" &
+# The adapter, and the runtime it starts, get no Ruche key, passphrase or claim id: talking to Ruche
+# is this script's job, and a model that keeps a shell can read its own environment. This covers the
+# environment only. A key saved in ~/.config/ruche is still a file this user can read.
+(
+  unset RUCHE_KEY RUCHE_OWNER_KEY RUCHE_PASSPHRASE RUCHE_CLAIM_ID
+  exec "${run[@]}"
+) < "$WORK/item.json" > "$WORK/out.json" &
 child=$!
 ai=0
 wait "$child" || ai=$?

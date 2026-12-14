@@ -447,6 +447,30 @@ test("watch-exec.sh holds the finding in review mode, and refuses an adapter it 
   assert.ok(!existsSync(called));
 });
 
+test("watch-exec.sh gives the adapter no Ruche key, passphrase or claim id", { skip: needsBash }, async () => {
+  // The adapter starts the AI runtime, and a model that keeps a shell can read its environment.
+  const envFile = join(tmp, "adapter-env.txt");
+  const argsFile = join(tmp, "ruche-args.txt");
+  const nosy = script("nosy-adapter.sh", `#!/bin/sh\ncat > /dev/null\nenv > '${envFile}'\nprintf '%s\\n' '{"outcome":"partial","summary":"s","body":"b","evidence":[]}'\n`);
+  const recorder = script("ruche-recorder", `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n`);
+  const ownerKey = `rk_${"m9".repeat(16)}`;
+  const passphrase = "a-passphrase-the-team-shares";
+  const claim = JSON.stringify({ ok: true, claim: { id: "jd70001claim0000" }, item: JSON.parse(itemJson), replayed: false });
+  const env = {
+    PATH, HOME: freshHome(), RUCHE_CLI: recorder, ADAPTER: nosy, RUCHE_CLAIM_ID: "jd70001claim0000", RUCHE_ITEM_REF: "demo#1",
+    RUCHE_KEY: KEY, RUCHE_OWNER_KEY: ownerKey, RUCHE_PASSPHRASE: passphrase, RUCHE_BUDGET_USD: "0.25",
+  };
+  const r = await run("bash", [watchExec], { env, input: claim });
+  assert.equal(r.code, 0, r.stderr);
+  const seen = readFileSync(envFile, "utf8");
+  for (const name of ["RUCHE_KEY", "RUCHE_OWNER_KEY", "RUCHE_PASSPHRASE", "RUCHE_CLAIM_ID"]) assert.doesNotMatch(seen, new RegExp(`^${name}=`, "m"), name);
+  for (const secret of [KEY, ownerKey, passphrase]) assert.ok(!seen.includes(secret), "a secret reached the adapter");
+  // What an adapter does need still arrives: its settings, and the lender's cap.
+  for (const line of [/^RULES=.+worker-rules\.txt$/m, /^SCHEMA=.+finding\.schema\.json$/m, /^BUDGET_USD=0\.25$/m, /^RUCHE_BUDGET_USD=0\.25$/m]) assert.match(seen, line);
+  // The script itself kept the claim id, and submits on it.
+  assert.deepEqual(readFileSync(argsFile, "utf8").split("\n").slice(0, 2), ["submit", "jd70001claim0000"]);
+});
+
 // ── ruche watch --exec, against the fake ─────────────────────────────────────────────────────────
 
 test("ruche watch --exec with the stub adapter heartbeats and submits one schema-valid finding", { skip: needsBash }, async () => {
