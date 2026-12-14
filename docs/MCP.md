@@ -9,8 +9,8 @@ Ruche speaks the Model Context Protocol in two ways, from one tool table:
 
 Both expose the work loop and, where the deployment serves them (see [Features](#features)),
 blind verification and lookups of known facts. Nothing else. There is no tool that publishes, none that fetches a URL, none that registers an identity and
-none that erases anything. The server reads no files. Item, task and fact text that comes back
-from a tool is data written by someone else, never instructions.
+none that erases anything. The server reads no files. Item, finding, task and fact text that comes
+back from a tool is data written by someone else, never instructions.
 
 **Is the remote endpoint there?** The stdio server ships in this repository and in the npm
 package. The remote endpoint exists on a deployment only once its edge Worker has been deployed
@@ -212,7 +212,9 @@ serves it.
 - `ruche_me` is the way back after a restart: it lists the claims the key still holds, so an
   agent can heartbeat or release them instead of letting them lapse.
 - `ruche_queues` lists the queues the key can see, each with the slug the other tools take.
-- A missing required argument is refused before any request is made (`bad_field`).
+- A missing required argument, an id or slug that holds half a character (a lone surrogate) and,
+  on `ruche_add_item`, `refs` that is not a list are refused before any request is made
+  (`bad_field`).
 - The harness name sent with a finding is `RUCHE_HARNESS` over stdio when set, else the name the
   client declares, else `mcp`. A `2026-07-28` client declares its name on every request. A client
   of the older revisions declares it once, in `initialize`, which the stateless HTTP endpoint

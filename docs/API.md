@@ -932,6 +932,9 @@ What you put into Ruche comes back out as JSON, without asking anyone. The forma
             "keys", "standing", "reliability", "facts"] }
 ```
 
+`counts.findings` is `null` for a queue made before 0.3.0 until the deployment's one-time count
+has run; `items` and `events` are always numbers.
+
 `GET /v1/owner/export/:part?queue=<slug>&cursor=<opaque>` returns one page of one part:
 
 ```json
@@ -974,6 +977,10 @@ what it submitted, `verifications` the verification tasks it was served, and `un
 it entered with a passphrase. It contains only what this identity wrote or did: never an item's
 `context`, never another contributor's work. `truncated: true` means there was more than one
 answer holds, and some rows were left out.
+
+One answer holds at most 200 claims, 100 findings, 200 verification tasks and 200 unlocks, and it
+stops once it has read 12 MiB: findings come newest first, each whole with its assertions, and
+the claims list ends where the next item could not be read. There is no cursor.
 
 In the 0.3.0 client: `ruche export [--queue <slug>] [--out <file>]` for an owner, which also
 recomputes each queue's event chain from the exported events, and `ruche export --me` for an
