@@ -1534,6 +1534,126 @@ test("Delete for good names the queue and counts its items as they are now, not 
   button($("settingsSlot"), "Cancel").click();
 });
 
+const OTHER_MASTER = `rk_${"m".repeat(32)}`;
+/** From the gate: paste a master key and open. */
+async function openWithKey(key) {
+  type($("ownerKeyInput"), key);
+  $("ownerKeyInput").closest("form").dispatchEvent(new Event("submit"));
+  await settle();
+}
+
+test("when the master key in the tab stops working, the console goes back to the gate, says so, and forgets the key", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  assert.equal(panel.open, true);
+  assert.equal(state.keyMode, true);
+  assert.ok(sessionStorage.getItem("ruche:master"));
+  // The key is revoked from another device, or retired by a recovery there. The next owner call
+  // of any kind is answered 401: here it is the console's own timer.
+  svc.dead = true;
+  await poll();
+  assert.equal($("console").hidden, true);
+  assert.equal($("gate").hidden, false);
+  assert.equal(panel.open, false, "no dialog is left over the gate");
+  // The key is gone from the tab, and from what the console remembers.
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+  assert.equal(state.keyMode, false);
+  assert.equal(state.signedIn, false);
+  assert.equal(state.me, null);
+  assert.equal(sideButton("Forget key"), undefined);
+  // One plain notice, with the focus on it, above the three ways back in.
+  const note = $("keyStopped");
+  assert.match(note.textContent, /^The master key that was in this tab no longer works and has been forgotten: it was revoked, retired by a recovery, or its owner account was deleted\./);
+  assert.match(note.textContent, /Unless the account was deleted, your recovery secret gives you a new master key under "Lost your key\? Recover it" below\.$/);
+  assert.equal(document.activeElement, note);
+  assert.equal($("gate").querySelectorAll("#keyStopped").length, 1);
+  for (const id of ["ownerKeyInput", "ownerName", "ownerRecoverSecret"]) assert.ok($(id), `${id} is offered`);
+  assert.match($("gate").textContent, /Lost your key\? Recover it/);
+  // With no key there is nothing to ask with: the timer goes quiet.
+  const asked = env.calls.length;
+  await poll();
+  await poll();
+  assert.equal(env.calls.length, asked);
+
+  // A key that is refused the moment the console opens with it lands on the same notice, not on a
+  // bare "Missing or unknown key".
+  let reads = 0;
+  svc.dead = false;
+  svc.more = (path) => (path === "/v1/owner/me" && ++reads === 2 ? structuredClone(UNAUTHORIZED) : undefined);
+  await openWithKey(OTHER_MASTER);
+  assert.equal(reads, 2);
+  assert.equal($("console").hidden, true);
+  assert.match($("keyStopped").textContent, /no longer works and has been forgotten/);
+  assert.doesNotMatch($("gate").textContent, /Missing or unknown key/);
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+
+  // A key that works opens the console again.
+  svc.more = () => undefined;
+  await openWithKey(OTHER_MASTER);
+  assert.equal($("gate").hidden, true);
+  assert.equal($("console").hidden, false);
+  assert.equal(sessionStorage.getItem("ruche:master"), OTHER_MASTER);
+  assert.equal(state.keyMode, true);
+  assert.ok(sideButton("Forget key"));
+  assert.equal($("queueName").textContent, "Q1");
+  // And the timer asks again.
+  const again = env.calls.length;
+  await poll();
+  assert.ok(env.calls.length > again);
+});
+
+// Keep this test last among those that drive the whole console: it closes it for good.
+test("an owner account deleted with a key closes on the key's own page, whatever a refused poll did first", async () => {
+  await loadConsole();
+  resetService();
+  // The key dies the moment the service accepts the deletion, and the console's timer may ask
+  // with it before the deletion's own answer is read. Here it does: the timer's 401 comes first.
+  svc.erasures = [{ ...RECEIPT, id: "er_5", doneAt: null }];
+  svc.more = (path, init) => {
+    if (path === "/v1/owner/erase" && init.method === "POST") {
+      svc.dead = true;
+      return { ok: true, receipt: { ...RECEIPT, id: "er_9", kind: "owner" } };
+    }
+    return undefined;
+  };
+  sideButton("Your data").click();
+  await settle();
+  const zone = $("dataSlot").querySelector(".danger-zone");
+  type(zone.querySelector("input"), "erase my account");
+  const fire = button(zone, "Delete my owner account");
+  fire.click();
+  const answered = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const res = await realFetch(url, init);
+    const path = new URL(url).pathname;
+    if (path === "/v1/owner/erase") await settle(3);
+    answered.push(path);
+    return res;
+  };
+  try {
+    fire.click();
+    page.intervals.find((i) => i.ms === 15000).fn();
+    await settle();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(answered, ["/v1/owner/erasures", "/v1/owner/erase"]);
+  const closed = $("accountErased");
+  assert.ok(closed, "the console closes on the receipt");
+  assert.match(closed.textContent, /The master key that was in this tab no longer works and has been forgotten\./);
+  assert.doesNotMatch(closed.textContent, /Neorgon sign-in/);
+  assert.match(closed.textContent, /the key that could ask for it is gone/);
+  assert.equal($("keyStopped"), null);
+  assert.equal(document.activeElement, closed);
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+  // The console is closed for good in this tab, as it is in a browser until the page is loaded
+  // again: this is the last test that drives it.
+  assert.equal(state.closed, true);
+  assert.equal($("console").hidden, true);
+});
+
 // ── The page itself ───────────────────────────────────────────────────────────
 
 test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {

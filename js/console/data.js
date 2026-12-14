@@ -368,6 +368,9 @@ function eraseQueueControl(q) {
 }
 
 function eraseAccountControl() {
+  // Whether a master key asked. Read when the deletion is sent, not when its answer is back: the
+  // key dies with the account, and another call may have been refused, and the key dropped, by then.
+  let hadKey = false;
   return armedDelete({
     id: 'eraseAccount',
     title: 'Delete my owner account',
@@ -387,8 +390,11 @@ function eraseAccountControl() {
     action: 'Delete my owner account',
     confirm: 'Confirm: delete my owner account for good',
     warning: 'Armed. Press again to delete your owner account and every queue in it. This cannot be undone.',
-    go: (confirm) => ownerData.eraseAccount({ confirm }),
-    done: (receipt) => hooks.accountErased(receipt),
+    go: (confirm) => {
+      hadKey = keyMode();
+      return ownerData.eraseAccount({ confirm });
+    },
+    done: (receipt) => hooks.accountErased(receipt, { hadKey }),
   });
 }
 

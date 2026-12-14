@@ -170,11 +170,28 @@ function viaKey(name) {
   return keyMode() && (Object.hasOwn(ROUTES, name) || /^(owner|verify|known|ledger):/.test(name));
 }
 
+// What to do when the service no longer knows the master key in this tab: it was revoked, retired
+// by a recovery, or its owner account was deleted. Every owner call in key mode comes through
+// ownerHttp, so whichever asks first finds out. The console registers the handler.
+let keyRejected = () => {};
+export function onKeyRejected(fn) {
+  keyRejected = typeof fn === 'function' ? fn : () => {};
+}
+
 async function ownerHttp(name, args) {
   const route = Object.hasOwn(ROUTES, name) ? ROUTES[name] : null;
   if (!route) throw new RuchError('unsupported', `${name} is not available with a master key`);
   const [method, path, body, pick] = route(args || {});
-  const r = await api(method, path, body, masterKey());
+  const key = masterKey();
+  let r;
+  try {
+    r = await api(method, path, body, key);
+  } catch (e) {
+    // 401 is the service's answer to a key it does not know, and to nothing else on these routes.
+    // An answer about a key the tab has already replaced says nothing about the one it holds now.
+    if (e?.code === 'unauthorized' && key === masterKey()) keyRejected(e);
+    throw e;
+  }
   delete r.ok;
   return pick(r);
 }
