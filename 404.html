@@ -18,6 +18,8 @@
     p { color: var(--dim); margin: 0 0 1.75rem; max-width: 34ch; margin-inline: auto; }
     a { display: inline-block; padding: .7rem 1.3rem; border-radius: 10px; background: var(--honey); color: var(--ink); text-decoration: none; font-weight: 600; margin: .25rem; }
     a + a { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    nav { margin-top: 1.5rem; font-size: .95rem; }
+    nav a, nav a + a { display: inline; padding: 0; margin: 0 .5rem; border: 0; background: none; color: var(--dim); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
   </style>
 </head>
 <body>
@@ -27,6 +29,11 @@
     <p>The link may be old, or the quest behind it closed or ran out of time.</p>
     <a href="/#quests">See open quests</a>
     <a href="/#help">Troubleshoot</a>
+    <nav aria-label="More pages">
+      <a href="/protocol/">Protocol</a>
+      <a href="/changelog/">Changelog</a>
+      <a href="/status/">Status</a>
+    </nav>
   </main>
 </body>
 </html>
