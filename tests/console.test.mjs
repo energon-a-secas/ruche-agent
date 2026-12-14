@@ -718,6 +718,17 @@ test("a deletion says nothing was deleted only when the service refused it", asy
   }
 });
 
+test("the item count on Delete for good never understates what the overview could not list", async () => {
+  await open({ health: HEALTH_030 });
+  // The overview lists 500 items at most and counts those: at that number there may be more.
+  state.overview.total = 500;
+  overview.renderOverview();
+  assert.match($("settingsSlot").querySelector(".danger-zone").textContent, /Deletes Q1 and its 500 or more items,/);
+  state.overview.total = 499;
+  overview.renderOverview();
+  assert.match($("settingsSlot").querySelector(".danger-zone").textContent, /Deletes Q1 and its 499 items,/);
+});
+
 test("Delete my owner account needs the phrase typed and two presses, and closes on a receipt that can be saved", async () => {
   const closed = [];
   data.initData({ accountErased: (receipt) => closed.push(receipt) });
