@@ -154,14 +154,41 @@ test("no other page states a different version", () => {
   }
 });
 
+// The version a CHANGELOG.md names first. An entry heading has two forms, and
+// scripts/build-changelog.mjs reads no other: "## 0.3.0 (upcoming, not released)" until the
+// release is out, then a dated one that keeps the number in its label, such as
+// "## <date> Ruche 0.3.0: ...". The date is stepped over, so the day never reads as a version.
+function changelogVersion(log) {
+  for (const line of log.replace(/<!--[\s\S]*?-->/g, "").split("\n")) {
+    const heading = /^#{1,3}\s+(.*)$/.exec(line);
+    if (!heading) continue;
+    const label = heading[1].replace(/^\d{4}-\d{2}-\d{2}(?: to \d{4}-\d{2}-\d{2})?\s+/, "");
+    const version = /(?:^|[^\d.])v?(\d+\.\d+\.\d+)(?![\d.]*\d)/.exec(label);
+    if (version) return { version: version[1], heading: line.trim() };
+  }
+  return null;
+}
+
 test("CHANGELOG.md opens with this version", () => {
   const log = read("CHANGELOG.md");
   assert.ok(log, "CHANGELOG.md is missing");
-  // The first heading that starts with a version number, whatever follows it on the line
-  // ("0.3.0 (upcoming, not released)", then a date once it is out).
-  const top = /^#{1,3}\s*\[?v?(\d+\.\d+\.\d+)\b/m.exec(log);
-  assert.ok(top, "CHANGELOG.md has no heading that starts with a version");
-  assert.equal(top[1], VERSION, "the top entry of CHANGELOG.md");
+  const top = changelogVersion(log);
+  assert.ok(top, "CHANGELOG.md has no heading that names a version");
+  assert.equal(top.version, VERSION, `the newest entry of CHANGELOG.md that names a version is "${top.heading}"`);
+});
+
+test("the changelog reader finds the number before and after the release is dated", () => {
+  const upcoming = "# Changelog\n\n<!--\n  ## 9.9.9 (upcoming, not released)   the form, in a comment\n-->\n\n## 0.3.0 (upcoming, not released)\n\n### Added\n\n## 2026-12-07 Client 0.2.0: packaged\n";
+  assert.equal(changelogVersion(upcoming)?.version, "0.3.0");
+  const dated = upcoming.replace("## 0.3.0 (upcoming, not released)", "## 2027-01-02 Ruche 0.3.0: one number");
+  assert.equal(changelogVersion(dated)?.version, "0.3.0", "a dated heading keeps the number in its label");
+  const spanned = upcoming.replace("## 0.3.0 (upcoming, not released)", "## 2027-01-02 to 2027-01-03 Ruche 0.3.0: one number");
+  assert.equal(changelogVersion(spanned)?.version, "0.3.0", "so does one that spans days");
+  // A release dated without its number leaves the older entry as the newest one that names a
+  // version, which is how the test above goes red instead of passing on a date.
+  const unnamed = upcoming.replace("## 0.3.0 (upcoming, not released)", "## 2027-01-02 Service: export and erase");
+  assert.equal(changelogVersion(unnamed)?.version, "0.2.0");
+  assert.equal(changelogVersion("# Changelog\n\n## 2027-01-02 Site: a new page\n"), null);
 });
 
 // Generated or hand-kept files that restate the number. None of them has to exist (the edge may
@@ -172,6 +199,15 @@ test("files that restate the version, where they exist, agree", async () => {
   if (existsSync(join(root, "js/site/protocol-data.js"))) {
     const { PROTOCOL } = await import(new URL("../js/site/protocol-data.js", import.meta.url).href);
     if (PROTOCOL?.version !== undefined) assert.equal(PROTOCOL.version, VERSION, "js/site/protocol-data.js PROTOCOL.version");
+  }
+  // The conformance runner states the number twice: its own, which it sends as its user agent,
+  // and the service version its description of the protocol was read from, which the two
+  // contract files above are generated from. Named here so that a bump left behind points at
+  // the source and not at a generated copy.
+  if (existsSync(join(root, "cli/ruche-conformance.mjs"))) {
+    const runner = await import(new URL("../cli/ruche-conformance.mjs", import.meta.url).href);
+    if (runner.RUNNER?.version !== undefined) assert.equal(runner.RUNNER.version, VERSION, "cli/ruche-conformance.mjs RUNNER.version");
+    if (runner.PROTOCOL?.version !== undefined) assert.equal(runner.PROTOCOL.version, VERSION, "cli/ruche-conformance.mjs PROTOCOL.version");
   }
   const edge = join(root, "edge/src");
   for (const name of existsSync(edge) ? readdirSync(edge).filter((n) => /\.m?js$/.test(n)) : []) {

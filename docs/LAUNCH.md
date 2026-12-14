@@ -54,9 +54,14 @@ node cli/ruche-conformance.mjs --url https://api.ruche.neorgon.org --level read
 Only the read level runs against production. A level that writes is for a deployment of your
 own: [PROTOCOL.md](PROTOCOL.md).
 
-After step 6, date the entry in [CHANGELOG.md](../CHANGELOG.md): its heading stops saying
-"upcoming, not released". Regenerate what is built from it (`make pages`) and deploy the site
-again; the gate names anything stale.
+After step 6, date the entry in [CHANGELOG.md](../CHANGELOG.md). Its heading stops saying
+"upcoming, not released" and becomes a dated one that keeps the number, in the form
+`## YYYY-MM-DD Ruche 0.3.0: a few words`, with the day the service was deployed. The page is
+generated from that form and no other, and `tests/version.test.mjs` goes red when the number is
+left out of it. In the same edit, the row for this release in the notice table gets its two
+dates: the day the notice went live and the day the change shipped. Regenerate what is built
+from the file (`make pages`), run `npm test` and the gate, which name anything stale, and deploy
+the site again.
 
 ## 1. npm (`ruche-agent`)
 

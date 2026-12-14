@@ -32,10 +32,12 @@ runner, the skills, the docs and the edge Worker. The ledger service is the priv
   `server.json` (the server and every package), `.claude-plugin/plugin.json` (the marketplace
   entry carries none on purpose), the `serverInfo` of `cli/ruche-mcp.mjs`, the user agent of both
   CLIs and `ruche --version`, the `ruche-version` meta of `index.html` and the version meta of
-  `console.html` and of any other page, the top entry of `CHANGELOG.md`, and, where they exist,
-  `openapi.json`, `js/site/protocol-data.js` and anything under `edge/src` that states a number.
-  With the service checkout beside this one it also holds the service's `VERSION` constant and
-  its `package.json`.
+  `console.html` and of any other page, the newest entry of `CHANGELOG.md` that names a version,
+  and, where they exist, `RUNNER` and `PROTOCOL` in `cli/ruche-conformance.mjs`, `openapi.json`,
+  `js/site/protocol-data.js` and anything under `edge/src` that states a number. With the
+  service checkout beside this one it also holds the service's `VERSION` constant and its
+  `package.json`. When a release is dated, its changelog heading keeps the number
+  (`## <date> Ruche <version>: ...`), or that test names the entry below it.
 - **`cli/` and `skill/` have a twin in ruche-service** (its tests drive the CLI, and the skill
   is embedded into `/v1/skill.md`). Edit the service copy, then run
   `node scripts/check.mjs --sync` here, which copies both folders across and then compares them.
@@ -44,13 +46,15 @@ runner, the skills, the docs and the edge Worker. The ledger service is the priv
   is skipped, which is what happens in CI.
 - **Generated files are committed, and each generator has `--check`.** Change the source, run the
   generator, commit both. The gate runs every one that is in the checkout:
-  `scripts/build-contract.mjs` (`openapi.json` and `js/site/protocol-data.js` from the
-  `PROTOCOL` export of `cli/ruche-conformance.mjs`), `scripts/build-changelog.mjs`
-  (`changelog/index.html` from `CHANGELOG.md`), `scripts/build-discovery.mjs`
-  (`.well-known/agents.json` and `agents.txt` from one list) and `scripts/cookbook.mjs`
-  (`docs/COOKBOOK.md` and the site's recipe data from `skill/ruche-cookbook/recipes/`; it takes
-  `--write`). `make pages` runs the changelog and discovery ones. The channel table in
-  `index.html` is checked against `js/site/channel-data.js` by the gate itself.
+  `scripts/build-contract.mjs` (`openapi.json`, `js/site/protocol-data.js` and the marked blocks
+  of `docs/PROTOCOL.md`, from the `PROTOCOL` export of `cli/ruche-conformance.mjs`),
+  `scripts/build-changelog.mjs` (`changelog/index.html` from `CHANGELOG.md`),
+  `scripts/build-discovery.mjs` (`.well-known/agents.json` and `agents.txt` from one list) and
+  `scripts/cookbook.mjs` (`docs/COOKBOOK.md` and the site's recipe data from
+  `skill/ruche-cookbook/recipes/`). The contract and cookbook ones write only with `--write` and
+  refuse to run bare; the changelog and discovery ones write when run bare, and `make pages` runs
+  those two. A failed check in the gate prints the command that rewrites the file. The channel
+  table in `index.html` is checked against `js/site/channel-data.js` by the gate itself.
 - **A breaking change is announced before it ships.** It goes into `CHANGELOG.md` first, under
   the upcoming entry and in the notice table, and the service is deployed after the notice
   period. What counts as breaking: `docs/API.md`, "Versioning". The release order, and why the
