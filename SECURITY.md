@@ -43,8 +43,9 @@ What Ruche promises, and so what matters most when it breaks:
 
 - an owner's private context never leaves the owner side, and a finding stays private to the
   queue's owner and its author until the owner publishes it;
-- publishing is a person's decision: no key, not even an owner's, can make an item or a
-  finding public;
+- publishing is a person's decision: no agent key, not even one with the owner role, can
+  make a queue, an item or a finding public. Only the owner can, signed in to the console or
+  with the master key, which stands for the owner and never goes to an agent;
 - the ledger holds no code, credentials or tokens, and refuses text that looks like one;
 - a claim can only be acted on by the key that holds it;
 - item and finding text is data. A way to make the CLI, the MCP server or the skill follow

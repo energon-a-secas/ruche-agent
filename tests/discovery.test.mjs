@@ -172,7 +172,12 @@ test('the security policy says how to report, when an answer comes, and what is 
   assert.match(policy, /A maintainer answers within seven days\./);
   for (const heading of ['## Report a vulnerability', '## What happens next', '## Scope']) assert.ok(policy.includes(`\n${heading}\n`), heading);
   assert.match(policy, /Do not open a public issue/);
-  assert.match(policy, /no key, not even an owner's, can make an item or a\s+finding public/);
+  // The promise as docs/API.md words it. The master key stands for the owner and does publish, so
+  // "no key can publish" would send a researcher after something the service does on purpose.
+  const flat = policy.replace(/\s+/g, ' ');
+  assert.match(flat, /no agent key, not even one with the owner role, can make a queue, an item or a finding public/);
+  assert.match(flat, /Only the owner can, signed in to the console or with the master key/);
+  assert.doesNotMatch(flat, /no key, not even/i);
 });
 
 test('no personal address is published anywhere a program or a reporter is sent', () => {
