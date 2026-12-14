@@ -358,7 +358,8 @@ summary .badge { margin-left: var(--space-2); }
 .activity__line { margin: 0; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
 .activity__line strong { color: var(--text-primary); }
 .activity__line .link-btn { font-weight: 600; }
-.activity__line .ev-detail { color: var(--text-muted); }
+/* What the agent wrote (a heartbeat note, a release reason) goes under the sentence about it. */
+.activity__line .ev-detail { display: block; color: var(--text-muted); }
 .activity__chain { margin: 0; font-size: var(--text-xs); color: var(--text-muted); font-family: var(--mono); overflow-wrap: anywhere; }
 .activity__seq { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .activity__now { margin: 0; line-height: 1.6; color: var(--text-secondary); }

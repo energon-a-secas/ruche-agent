@@ -184,7 +184,9 @@ function row(e, items) {
         el('strong', { text: who }), ' ', before ?? e.type,
         item ? [' ', el('button', { type: 'button', class: 'link-btn', dataset: { item: item.id }, text: `${item.ref} ${item.title}` })] : e.itemId ? ' an item' : null,
         after ? ` ${after}` : null,
-        detail ? el('span', { class: 'ev-detail', text: `: ${detail}` }) : null),
+        // The note sits on its own line under the sentence about it; the colon is for a reader
+        // who hears the row as one sentence.
+        detail ? [el('span', { class: 'visually-hidden', text: ': ' }), el('span', { class: 'ev-detail', text: detail })] : null),
       el('p', { class: 'activity__chain', title: e.hash ? `Event ${e.seq} of this queue's chain. Hash ${e.hash}, following ${e.prevHash}.` : null },
         el('span', { class: 'activity__seq', text: `#${e.seq}` }),
         e.hash ? [' ', el('code', { text: short(e.hash) })] : null,
