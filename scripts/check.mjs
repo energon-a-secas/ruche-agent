@@ -16,7 +16,9 @@
 //      RUCHE_SERVICE_DIR). The service copy is the one that is edited; --sync copies it here.
 //   4. No em dash character in any text file git tracks or would track (vendored neorgon-*
 //      kit files are exempt, as they were in the CI step this replaces).
-//   5. Every .mjs file parses (node --check).
+//   5. Every module parses (node --check): each .mjs file, and each .js file under js/ and
+//      edge/src, which a browser or the Worker loads as a module and no test imports in full
+//      (vendored neorgon-* files are exempt here too).
 //
 // Zero dependencies, Node 18 or later.
 import { spawnSync } from "node:child_process";
@@ -29,7 +31,7 @@ const args = new Set(process.argv.slice(2));
 const SYNC = args.has("--sync");
 const JSON_OUT = args.has("--json");
 if (args.has("--help") || args.has("-h")) {
-  console.log("node scripts/check.mjs [--sync] [--json]\n\nRuns the generators in --check mode, the channel table check, the twin comparison with\nruche-service, the em dash scan and node --check on every .mjs. --sync copies cli/ and skill/\nfrom the service checkout before comparing.");
+  console.log("node scripts/check.mjs [--sync] [--json]\n\nRuns the generators in --check mode, the channel table check, the twin comparison with\nruche-service, the em dash scan and node --check on every .mjs and on every .js under js/ and\nedge/src. --sync copies cli/ and skill/ from the service checkout before comparing.");
   process.exit(0);
 }
 
@@ -50,8 +52,8 @@ const record = (id, state, detail, lines = []) => results.push({ id, state, deta
 const rel = (p) => relative(root, p).split(sep).join("/");
 const tail = (text, n = 12) => String(text ?? "").trim().split("\n").filter(Boolean).slice(-n);
 
-function node(argv, cwd = root) {
-  const r = spawnSync(process.execPath, argv, { cwd, encoding: "utf8", timeout: 120000 });
+function node(argv, cwd = root, input) {
+  const r = spawnSync(process.execPath, argv, { cwd, encoding: "utf8", timeout: 120000, ...(input === undefined ? {} : { input }) });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `\n${r.error.message}` : ""}` };
 }
 
@@ -202,14 +204,20 @@ const files = repoFiles().filter((f) => {
 }
 
 {
-  const modules = files.filter((f) => f.endsWith(".mjs"));
+  // A .mjs file is a module by its name. The site's scripts (js/) and the edge Worker (edge/src)
+  // are .js files that only ever load as modules, so they are read on stdin and parsed as one
+  // whatever a package.json near them says. The entry modules of the pages are imported by no
+  // test, which makes this the only thing between a stray brace and a deploy.
+  const named = files.filter((f) => f.endsWith(".mjs"));
+  const scripts = files.filter((f) => f.endsWith(".js") && /^(?:js|edge\/src)\//.test(f) && !basename(f).startsWith("neorgon-"));
   const lines = [];
-  for (const f of modules) {
-    const r = node(["--check", f]);
+  for (const f of [...named, ...scripts]) {
+    const r = f.endsWith(".mjs") ? node(["--check", f]) : node(["--input-type=module", "--check"], root, readFileSync(join(root, f), "utf8"));
     if (!r.ok) lines.push(`${f}: ${tail(r.out, 40).find((line) => /Error/.test(line)) ?? tail(r.out, 1)[0] ?? "does not parse"}`);
   }
-  if (lines.length) record("syntax", "failed", `${lines.length} of ${modules.length} .mjs files do not parse`, lines);
-  else record("syntax", "ok", `${modules.length} .mjs files parse`);
+  const what = `${named.length} .mjs files and ${scripts.length} .js modules under js/ and edge/src`;
+  if (lines.length) record("syntax", "failed", `${lines.length} of ${what} do not parse`, lines);
+  else record("syntax", "ok", `${what} parse`);
 }
 
 // ── Report ────────────────────────────────────────────────────────────────────────────────────

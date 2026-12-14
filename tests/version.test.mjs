@@ -9,8 +9,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -220,6 +220,73 @@ test("everything package.json ships or runs is in the repository", () => {
   const pkg = json("package.json");
   const missing = [...Object.values(pkg.bin ?? {}), ...(pkg.files ?? [])].filter((rel) => !existsSync(join(root, rel)));
   assert.deepEqual(missing, [], "package.json names paths that do not exist");
+});
+
+// What `npm pack` puts in the tarball: package.json, the README and the licence always, every bin
+// target, and what `files` names (a folder means everything under it). Worked out from
+// package.json so that the test stays offline; `npm pack --dry-run` lists the same files.
+function packed(pkg) {
+  const held = new Set(["package.json"]);
+  for (const d of readdirSync(root, { withFileTypes: true })) {
+    if (d.isFile() && /^(readme|licen[sc]e)(\.|$)/i.test(d.name)) held.add(d.name);
+  }
+  const add = (rel) => {
+    const full = join(root, rel);
+    if (!existsSync(full)) return;
+    if (!statSync(full).isDirectory()) return void held.add(rel);
+    for (const d of readdirSync(full, { withFileTypes: true })) if (d.name !== ".DS_Store") add(`${rel}/${d.name}`);
+  };
+  for (const rel of [...Object.values(pkg.bin ?? {}), ...(pkg.files ?? [])]) add(rel.replace(/\/+$/, ""));
+  return held;
+}
+
+// Someone who installed from npm reads these documents from node_modules, where a relative link
+// can only reach another file of the package.
+test("a packaged document links only to files the package holds", () => {
+  const held = packed(json("package.json"));
+  const folders = new Set([...held].flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))));
+  const docs = [...held].filter((f) => f.endsWith(".md"));
+  assert.ok(docs.includes("README.md") && docs.length > 1, "the package holds no documents to check");
+  const lost = [];
+  for (const doc of docs) {
+    for (const [, href] of (read(doc) ?? "").matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("#")) continue; // another site, or this page
+      const target = posix.normalize(posix.join(posix.dirname(doc), href.split("#")[0])).replace(/\/+$/, "");
+      if (!held.has(target) && !folders.has(target)) lost.push(`${doc} links ${href}`);
+    }
+  }
+  assert.deepEqual(lost, [], "add the file to \"files\" in package.json, or link it by its full URL");
+});
+
+// The record of breaking changes is written once, in CHANGELOG.md, with the day the thirty days
+// are complete. The reference and the README give the count and point there: a date copied into
+// them is the copy that goes stale when the record changes.
+test("the day the thirty days are complete is written in the changelog only", () => {
+  for (const rel of ["README.md", "docs/API.md"]) {
+    const text = (read(rel) ?? "").replace(/\s+/g, " ");
+    assert.ok(/thirty days/i.test(text), `${rel} no longer mentions the thirty days: update this test`);
+    const restated = /complete on \d{4}-\d{2}-\d{2}/.exec(text)?.[0] ?? null;
+    assert.equal(restated, null, `${rel} restates the day the thirty days are complete`);
+    assert.ok(text.includes("CHANGELOG.md#breaking-changes-and-notice"), `${rel} does not point at the record in CHANGELOG.md`);
+  }
+  assert.ok(/^## Breaking changes and notice$/m.test(read("CHANGELOG.md") ?? ""), "CHANGELOG.md has no section of that name for them to point at");
+});
+
+// A registry client starts an npm entry of server.json with `npx <identifier>`. With several
+// bins, npx runs the one named after the package and stops with "could not determine executable
+// to run" when there is none (docs.npmjs.com/cli/v11/commands/npx, read 2026-12-14). So the
+// identifier has to be a bin of this package, and that bin has to be the MCP server.
+test("the registry's npm entry starts the MCP server", () => {
+  const pkg = json("package.json");
+  const entries = (json("server.json")?.packages ?? []).filter((p) => p.registryType === "npm");
+  assert.ok(entries.length > 0, "server.json lists no npm package");
+  for (const p of entries) {
+    assert.equal(p.identifier, pkg.name, "server.json names an npm package other than this one");
+    const bin = pkg.bin?.[p.identifier];
+    assert.ok(bin, `package.json has no bin named ${p.identifier}, so npx ${p.identifier} finds nothing to run`);
+    assert.equal(bin, pkg.bin["ruche-mcp"], `the bin ${p.identifier} is not the MCP server`);
+    assert.equal(bin, "cli/ruche-mcp.mjs", `the bin ${p.identifier} is not cli/ruche-mcp.mjs`);
+  }
 });
 
 // ── The service, when its checkout is beside this one ─────────────────────────────────────────

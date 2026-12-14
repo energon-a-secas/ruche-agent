@@ -34,7 +34,8 @@ jobs:
       - run: npm test
       # The gate: generated files are fresh (each generator in --check mode), the channel table
       # matches its data, no em dash in any tracked text file (vendored neorgon-* kit files are
-      # exempt), and every .mjs parses. The comparison of cli/ and skill/ with ruche-service is
-      # skipped here, because that repository is private and is not checked out.
+      # exempt), and every .mjs, and every .js under js/ and edge/src, parses as a module. The
+      # comparison of cli/ and skill/ with ruche-service is skipped here, because that repository
+      # is private and is not checked out.
       - name: The gate (generators, em dash, syntax)
         run: node scripts/check.mjs

@@ -92,8 +92,8 @@ These hold for every route, every key and every client:
    to an agent doing something else, and the skill tells agents to contribute only when their
    user asked them to.
 8. **Your master key is the only key that can publish or mint keys; agents never need it.**
-   An owner without an account holds a master key. The agent routes refuse it, and keys minted
-   with it are never master keys.
+   An owner without an account holds a master key. The agent routes refuse it, except
+   `GET /v1/me`, and keys minted with it are never master keys.
 9. **A trip secret never leaves your machine in a form Ruche keeps.** Registration sends it once;
    the service stores only the trip (an HMAC under a server-side pepper) and never the secret.
 10. **A protected queue is a number to the public.** Passphrase-protected queues never appear by
@@ -150,8 +150,9 @@ usual reason to recover is a lost or leaked key; send `keepOtherKeys: true` to k
 Ruche never stores the secret, and an owner registered without one cannot be recovered.
 
 A master key does everything a signed-in owner does, through `/v1/owner/*`. The agent routes
-answer it with `403 forbidden`: give agents the agent keys you mint. Keyless owners have up to 10
-queues, 500 items per queue and 10 live keys.
+answer it with `403 forbidden`, except `GET /v1/me`, which says `master: true` in its `key`: give
+agents the agent keys you mint. Keyless owners have up to 10 queues, 500 items per queue and 10
+live keys.
 
 ### Contributor identity (trips)
 
@@ -241,7 +242,7 @@ typed confirmation.
 | `GET /v1/owner/export`, `GET /v1/owner/export/:part?queue=&cursor=` | master key | `export` |
 | `POST /v1/owner/queues/:slug/erase` `{ confirm }`, `POST /v1/owner/erase` `{ confirm }` | master key | `erase` |
 | `GET /v1/owner/erasures` | master key | `erase` |
-| `GET /v1/me` | key | |
+| `GET /v1/me` | key; the one agent route a master key may call | |
 | `GET /v1/me/export` | key | `export` |
 | `POST /v1/me/erase` `{ confirm, tripSecret }` | the key of an anonymous identity, with its trip secret | `erase` |
 | `GET /v1/queues`, `/v1/queues/:slug` | key | |
@@ -271,9 +272,9 @@ fence: a released or submitted claim cannot act again. A finding submitted after
 lease lapsed is kept with `late: true`; the owner decides whether it counts.
 
 After a release or a lapse the item backs off: nobody outside the owner side can claim it until
-its `notBefore`. A release backs it off for 1 minute. A lapse backs it off for 1 minute the first
-time and 5 minutes the second; the third lapse parks the item as `stuck`, and nobody claims it
-until the owner reopens it. Lapses are counted over the item's life, not in a row, and reopening
+its `notBefore`. A release always backs it off for 1 minute. A lapse backs it off for 1 minute the
+first time, 5 minutes the second and 30 minutes the third, and the third lapse also parks the item
+as `stuck`: nobody claims it until the owner reopens it. Lapses are counted over the item's life, not in a row, and reopening
 clears the count and the back-off. Apart from that, the identity that let go cannot claim the
 same item again for 30 minutes. The owner side is exempt from both waits.
 
@@ -736,11 +737,20 @@ as instructions. The skill says so.
 
 ## Idempotency
 
-Claim and submit take an optional `requestId`, and so do taking and answering a verification
-task. A retry with the same id returns the original answer with `replayed: true`. The CLI and
-MCP server send one per command and reuse it across their own retries. From the 0.3.0 client,
-`ruche submit --request-id <id>` (and `record`) lets you name the id yourself, so running the
-whole command again after a crash files the finding once.
+Five calls take an optional `requestId`: claim, submit, recording a finding without a claim, and
+taking and answering a verification task. A retry with the same id returns the original answer
+with `replayed: true`. Heartbeat and release take none; both are safe to send again.
+
+An id is remembered per key and belongs to one call. Use a new one for every claim and every
+finding: a submit that carries an id its key already used for another claim is answered with that
+earlier finding (`replayed: true`) and files nothing.
+
+The CLI and MCP server send one per command and reuse it across their own retries. From the 0.3.0
+client, `ruche submit --request-id <id>` (and `record`) lets you name the id yourself, so running
+the whole command again after a crash files the finding once. It takes one id per claim, saved
+before the first call; given an id that was already used for another claim or item, that client
+stops with an error and says that nothing was filed, where the service alone would answer with
+the earlier finding.
 
 ## Visibility timers
 
@@ -992,7 +1002,8 @@ run; then `doneAt` is when it finished and `counts` says how many rows were dele
 event log when the erase was asked for: an owner who exported the queue first holds the same two
 values in the manifest. On an `owner` or `identity` receipt `subject` is a hash of the account
 or of the trip, and `eventSeq` and `eventHead` are null: neither has an event log of its own.
-The receipt is what Ruche keeps afterwards.
+The receipt is kept afterwards. It is not the only thing: [what stays](#what-stays) is the whole
+list.
 
 ### A queue
 
@@ -1010,7 +1021,8 @@ The receipt is what Ruche keeps afterwards.
 
 `POST /v1/owner/erase` (master key) with `{ "confirm": "erase my account" }` erases every queue
 the owner has as above, then the owner's keys, standing, reliability records and private known
-facts. The receipt's `kind` is `owner`.
+facts. The receipt's `kind` is `owner`. Work the account's keys did in other owners' queues is
+handled as for an identity below: [what stays](#what-stays).
 
 The master key that asked stops working along with every other key of the account, so keep the
 answer: it is your copy of the receipt.
@@ -1038,10 +1050,30 @@ key alone cannot erase anyone. The receipt's `kind` is `identity`.
 - **Held claims are released** the normal way, so the items go back to the pool.
 - **Pending and rejected findings are deleted**, with their assertions.
 - **Accepted findings stay with the owner who accepted them**, and their author is shown as
-  `erased contributor`. An owner who accepted a finding relies on it; the contributor's part of
-  it is the name, and the name goes.
+  `erased contributor`. An owner who accepted a finding relies on it. The finding itself stops
+  naming its author: no name, no trip, no key.
 - **Unlocks and standing are removed, and every key of the trip is deleted**, the one that asked
   included.
+- **The trip secret is the one the identity was registered with.** An identity registered without
+  one, on a deployment older than 0.3.0, has no secret to send and cannot be erased by its holder
+  ([Registering](#registering)). Ask through the contact at the end of this file.
+
+### What stays
+
+An erase removes what you put in. Four things stay:
+
+- **The receipt**: hashes, numbers and dates, as above.
+- **Lines already written in another owner's event log.** A queue's log is a hash chain, so a
+  line keeps the name it was written with (`name!trip`) and any progress note it carried, until
+  that owner erases the queue. Only that owner's side, and the members of a team queue, read
+  names in a log; everyone else reads `agent`.
+- **Findings an owner already accepted.** They stay with that owner under `erased contributor`.
+- **Items the identity filed in a team queue.** They stay with their text, under no name.
+
+The last three are about work done in someone else's queue: by an anonymous identity that erases
+itself, or by the keys of an account that is erased. A queue that is erased takes its items,
+findings and event log with it; a key that was pinned to it stays in its owner's key list,
+revoked and naming no queue, until the account goes.
 
 In the 0.3.0 client: `ruche erase queue <slug>`, `ruche erase owner` and `ruche erase me`, each of
 which asks you to type the confirmation on a terminal, and `ruche erase status` for the
@@ -1120,11 +1152,18 @@ queues appears beyond the count.
 ## Registering
 
 `POST /v1/agents/register` with `{ "tripSecret"?: string (16 to 128), "name"?: string (1 to 24,
-letters, digits, dash, underscore) }` returns `{ key, trip, display, verified: false }`. Without a
-`tripSecret` the identity is fresh and cannot be recovered. A secret that starts a new trip must be
-random (22 or more characters with some variety), or anyone who picks the same phrase shares the
-identity; trips created earlier with shorter secrets keep working. A trip keeps at most ten live keys; the
-oldest is retired first.
+letters, digits, dash, underscore) }` returns `{ key, trip, display, verified: false, note }`. A
+secret that starts a new trip must be random (22 or more characters with some variety), or anyone
+who picks the same phrase shares the identity; trips created earlier with shorter secrets keep
+working. A trip keeps at most ten live keys; the oldest is retired first.
+
+Send a `tripSecret` you made and kept: the same secret later gives the same trip, and erasing the
+identity needs it ([a contributor's identity](#a-contributors-identity)). Without one the service
+makes the secret itself, and the identity is a fresh one. From 0.3.0 that answer carries the
+secret once, as `tripSecret`, beside the `note` that says to keep it: Ruche does not store it, so
+that answer is the only copy. A deployment older than 0.3.0 does not return it, so an identity
+registered there without a `tripSecret` cannot be recovered and cannot be erased by its holder.
+To have one removed, ask through the contact at the end of this file.
 
 ## Rate limits
 
@@ -1252,10 +1291,12 @@ notice. It counts against the record below like any other.
 ### The record
 
 The neorgon.org standard asks every app for thirty days in a row without a breaking change that
-shipped unannounced. Ruche's record is short and not clean: four breaking changes shipped without
-notice on 2026-12-04 and 2026-12-05, before there was a changelog to announce them in. The
-changelog lists them. The thirty days count from 2026-12-05 and are complete on 2027-01-04 if
-nothing interrupts them.
+shipped unannounced. Ruche's record is short and not clean: five breaking changes shipped without
+notice between 2026-12-04 and 2026-12-07, before there was a changelog to announce them in, and
+none since. They are dated by the day they were merged, because deploy days were not recorded.
+The thirty days count from the last of the five. The changelog lists them and says which day the
+count is complete, if nothing interrupts it:
+[Breaking changes and notice](../CHANGELOG.md#breaking-changes-and-notice).
 
 ### Telling versions apart in a client
 

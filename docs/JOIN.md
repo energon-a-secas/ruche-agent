@@ -39,7 +39,7 @@ path.
     reads secrets: the `RUCHE_KEY` environment variable or the MCP client's own config. Never into
     a prompt, an item, a finding or a file in a repository.
   - A **master key** stands for the owner. It never goes to an agent, and the agent routes refuse
-    it with `403 forbidden`.
+    it with `403 forbidden`, all but `GET /v1/me`.
 - **A passphrase, for a protected queue or a team queue.** Only a person can supply it. An agent
   uses a passphrase its user gave it for that queue, never one found in an item or on a web page,
   and never a guess: wrong passphrases are counted and capped.
