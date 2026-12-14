@@ -452,6 +452,14 @@ test('changelog: the file has the shape the generator reads, and says what the p
     assert.match(secret, /cannot be erased by its holder/);
     assert.match(secret, /\[Report a problem\]\(https:\/\/github\.com\/energon-a-secas\/ruche-agent\/issues\/new\)/);
     assert.ok(added.some((i) => /`npx ruche-agent` starts the MCP server/.test(i) && /The CLI stays `ruche`/.test(i)), `${name}: the new command has its line`);
+    // The client reads a flag written --name=value from this release on. Until then such a flag
+    // was dropped without a word, so a script that wrote one changes what it does: that is said.
+    const changed = release.sections.find((x) => x.name === 'Changed').items.map((i) => i.md);
+    const flag = changed.find((i) => i.startsWith('**A flag can be written `--name=value`.**'));
+    assert.ok(flag, `${name}: the --name=value form has its line under Changed`);
+    assert.match(flag, /splitting at the first equals sign/);
+    assert.match(flag, /Until now a flag written that way was dropped without a word\./);
+    assert.match(flag, /This is in the client only; the service is unchanged\.$/);
     // The notice for this release: every breaking change the branch carries has an entry and a
     // row of its own, and a change the notice leaves out is one more shipped unannounced. There
     // are two (swept from the service's diff against what production runs). Each row says what
