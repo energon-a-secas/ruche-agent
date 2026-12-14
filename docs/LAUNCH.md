@@ -20,9 +20,11 @@ npm pack --dry-run          # what npm would ship
   `package.json`. A red line there names the file that was left behind.
 - Run the gate with the service checkout beside this one, so that `cli/` and `skill/` are
   compared with their twins. In CI that comparison is skipped, because the service is private.
-- `npm pack --dry-run` should list `cli/` (three commands), `skill/`, the docs named under
-  `files` in `package.json`, `CHANGELOG.md`, `README.md`, `LICENSE` and `package.json`. A doc
-  that is named there and missing from the list does not exist yet.
+- `npm pack --dry-run` should list `cli/` (three files; `ruche-agent` is a second name for the
+  MCP server, the one `npx ruche-agent` runs), `skill/`, the docs named under `files` in
+  `package.json` with `docs/examples/`, `openapi.json`, `CHANGELOG.md`, `README.md`, `LICENSE`
+  and `package.json`. A packaged document may link only to a file the package holds;
+  `tests/version.test.mjs` names a link that leaves it.
 
 ## The order, and why
 

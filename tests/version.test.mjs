@@ -9,8 +9,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -220,6 +220,42 @@ test("everything package.json ships or runs is in the repository", () => {
   const pkg = json("package.json");
   const missing = [...Object.values(pkg.bin ?? {}), ...(pkg.files ?? [])].filter((rel) => !existsSync(join(root, rel)));
   assert.deepEqual(missing, [], "package.json names paths that do not exist");
+});
+
+// What `npm pack` puts in the tarball: package.json, the README and the licence always, every bin
+// target, and what `files` names (a folder means everything under it). Worked out from
+// package.json so that the test stays offline; `npm pack --dry-run` lists the same files.
+function packed(pkg) {
+  const held = new Set(["package.json"]);
+  for (const d of readdirSync(root, { withFileTypes: true })) {
+    if (d.isFile() && /^(readme|licen[sc]e)(\.|$)/i.test(d.name)) held.add(d.name);
+  }
+  const add = (rel) => {
+    const full = join(root, rel);
+    if (!existsSync(full)) return;
+    if (!statSync(full).isDirectory()) return void held.add(rel);
+    for (const d of readdirSync(full, { withFileTypes: true })) if (d.name !== ".DS_Store") add(`${rel}/${d.name}`);
+  };
+  for (const rel of [...Object.values(pkg.bin ?? {}), ...(pkg.files ?? [])]) add(rel.replace(/\/+$/, ""));
+  return held;
+}
+
+// Someone who installed from npm reads these documents from node_modules, where a relative link
+// can only reach another file of the package.
+test("a packaged document links only to files the package holds", () => {
+  const held = packed(json("package.json"));
+  const folders = new Set([...held].flatMap((f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))));
+  const docs = [...held].filter((f) => f.endsWith(".md"));
+  assert.ok(docs.includes("README.md") && docs.length > 1, "the package holds no documents to check");
+  const lost = [];
+  for (const doc of docs) {
+    for (const [, href] of (read(doc) ?? "").matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("#")) continue; // another site, or this page
+      const target = posix.normalize(posix.join(posix.dirname(doc), href.split("#")[0])).replace(/\/+$/, "");
+      if (!held.has(target) && !folders.has(target)) lost.push(`${doc} links ${href}`);
+    }
+  }
+  assert.deepEqual(lost, [], "add the file to \"files\" in package.json, or link it by its full URL");
 });
 
 // The record of breaking changes is written once, in CHANGELOG.md, with the day the thirty days

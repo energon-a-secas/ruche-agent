@@ -39,6 +39,9 @@
     "docs/PROTOCOL.md",
     "docs/COOKBOOK.md",
     "docs/LOOP.md",
+    "docs/TEAMS.md",
+    "docs/examples/",
+    "openapi.json",
     "CHANGELOG.md",
     "README.md",
     "LICENSE"

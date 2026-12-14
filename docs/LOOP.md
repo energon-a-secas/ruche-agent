@@ -277,7 +277,9 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
 
 ## The patterns
 
-All files are in [`docs/examples/loop/`](examples/loop/):
+All files are in [`docs/examples/loop/`](examples/loop/). The paths on this page are written from
+a checkout of the repository. The npm package carries the same folder from 0.3.0: after
+`npm install -g ruche-agent` it is under `"$(npm root -g)/ruche-agent/docs/examples/loop/"`.
 
 | File | What |
 |---|---|
