@@ -184,8 +184,10 @@ h2, h3, h4 { line-height: 1.25; }
   .console { grid-template-columns: 260px minmax(0, 1fr); }
   .console__side { position: sticky; top: calc(var(--neo-sticky-top, 0px) + 16px); align-self: start; }
 }
-.console__side { display: grid; gap: var(--space-4); }
-.side-nav { list-style: none; display: grid; gap: 2px; }
+/* The rail's one column is as wide as the rail, never as wide as its longest queue name: a long
+   name ends in an ellipsis (it is in full above the queue) and its tag stays whole. */
+.console__side { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.side-nav { list-style: none; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 .side-btn {
   width: 100%; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2);
   min-height: 40px; padding: var(--space-2) var(--space-3); text-align: left;
@@ -195,7 +197,8 @@ h2, h3, h4 { line-height: 1.25; }
 .side-btn:hover { background: var(--surface-2); color: var(--text-primary); }
 .side-btn[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text-primary); }
-.side-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-btn span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-btn .tag { flex-shrink: 0; }
 .side-title { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
 
 .form-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
