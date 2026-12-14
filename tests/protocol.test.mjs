@@ -70,6 +70,7 @@ test("every state machine is closed: transitions join declared states, and every
     assert.equal(new Set(states).size, states.length, `${m.id} lists a state twice`);
     assert.ok(states.includes(m.initial), `${m.id} starts in ${m.initial}, which it does not declare`);
     assert.ok(m.feature === null || FEATURES.includes(m.feature), `${m.id} belongs to an unknown feature`);
+    assert.ok(["0.1.0", "0.3.0"].includes(m.since), `${m.id} should say the release it came with`);
     for (const s of m.states) {
       assert.equal(typeof s.terminal, "boolean");
       assert.ok(s.label && s.note, `${m.id}.${s.id} needs a label and a note`);
@@ -128,6 +129,50 @@ test("a known fact: verifiers can retire one in doubt, and only a person moves a
   assert.doesNotMatch(doubt("service"), /reuse/);
 });
 
+test("a machine or a limit that came with a feature says which, and nothing of 0.1.0 is labelled new", () => {
+  // The release a feature came with is the one its routes say.
+  const cameWith = (feature) => {
+    const since = [...new Set(PROTOCOL.routes.filter((r) => r.feature === feature).map((r) => r.since))];
+    assert.equal(since.length, 1, `the routes of ${feature} came with one release`);
+    return since[0];
+  };
+  const tagged = (list) => Object.fromEntries(list.filter((x) => x.feature !== null).map((x) => [x.id, x.feature]));
+  assert.deepEqual(tagged(PROTOCOL.machines), { verification: "verify", check: "verify", fact: "panal" });
+  assert.deepEqual(tagged(PROTOCOL.limits), {
+    "rate.verify": "verify",
+    "rate.verify_anonymous": "verify",
+    "verify.lease_default": "verify",
+    "verify.lease_max": "verify",
+    "verify.active": "verify",
+    "verify.evidence": "verify",
+    "verify.confirm": "verify",
+    "verify.refute": "verify",
+    "verify.cap": "verify",
+    "verify.serve_cap": "verify",
+    "budget.usd_max": "lending",
+    "budget.minutes_max": "lending",
+  });
+  for (const x of [...PROTOCOL.machines, ...PROTOCOL.limits]) {
+    assert.ok("feature" in x && "since" in x, `${x.id} carries feature and since`);
+    assert.equal(x.since, x.feature ? cameWith(x.feature) : "0.1.0", `since of ${x.id}`);
+  }
+  // The page reads them from the generated data, record for record.
+  const pick = ({ id, feature, since }) => ({ id, feature, since });
+  assert.deepEqual(SITE.machines.map(pick), PROTOCOL.machines.map(pick));
+  assert.deepEqual(SITE.limits.map(pick), PROTOCOL.limits.map(pick));
+  // The specification says it too, in the limits table and under each machine's heading.
+  const doc = read("docs/PROTOCOL.md");
+  for (const l of PROTOCOL.limits) {
+    const row = doc.split("\n").find((line) => line.startsWith(`| \`${l.id}\` |`));
+    assert.ok(row, `docs/PROTOCOL.md has a row for ${l.id}`);
+    assert.ok(row.endsWith(`| ${l.feature ? `\`${l.feature}\`` : ""} | ${l.since} |`), `the row of ${l.id} names its feature and its release: ${row}`);
+  }
+  for (const m of PROTOCOL.machines) {
+    const said = m.feature ? `Part of the feature \`${m.feature}\`, since ${m.since}. Starts as` : `Since ${m.since}. Starts as`;
+    assert.ok(doc.includes(`### ${m.title}\n\n${said}`), `docs/PROTOCOL.md says where ${m.id} belongs`);
+  }
+});
+
 test("limits are named once and carry numbers", () => {
   const ids = PROTOCOL.limits.map((l) => l.id);
   assert.equal(new Set(ids).size, ids.length);
@@ -136,7 +181,8 @@ test("limits are named once and carry numbers", () => {
     assert.ok(l.label.length > 5 && l.source.includes("."), `${l.id} needs a label and a source`);
     const values = Array.isArray(l.value) ? l.value : [l.value];
     assert.ok(values.length > 0 && values.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0), `${l.id} should be a positive number`);
-    if (l.feature) assert.ok(FEATURES.includes(l.feature));
+    assert.ok(l.feature === null || FEATURES.includes(l.feature), `${l.id} names a feature id, or null`);
+    assert.ok(["0.1.0", "0.3.0"].includes(l.since), `${l.id} should say the release it came with`);
   }
   const value = (id) => PROTOCOL.limits.find((l) => l.id === id).value;
   assert.ok(value("lease.default") <= value("lease.max"));
@@ -412,12 +458,12 @@ test("protocol-data.js is exactly the shape the site contract names", () => {
   assert.equal(SITE.version, PROTOCOL.version);
   for (const e of SITE.errors) assert.deepEqual(keys(e), ["code", "meaning", "status"]);
   for (const m of SITE.machines) {
-    assert.deepEqual(keys(m), ["id", "states", "title", "transitions"]);
+    assert.deepEqual(keys(m), ["feature", "id", "since", "states", "title", "transitions"]);
     for (const s of m.states) assert.deepEqual(keys(s), ["id", "label", "note", "terminal"]);
     for (const t of m.transitions) assert.deepEqual(keys(t), ["by", "from", "to", "when"]);
   }
   for (const l of SITE.limits) {
-    assert.deepEqual(keys(l), ["id", "label", "value"]);
+    assert.deepEqual(keys(l), ["feature", "id", "label", "since", "value"]);
     assert.ok(["number", "string"].includes(typeof l.value), `${l.id}: a value the page can print as it is`);
   }
   for (const r of SITE.routes) assert.deepEqual(keys(r), ["auth", "feature", "method", "path", "since", "summary"]);
