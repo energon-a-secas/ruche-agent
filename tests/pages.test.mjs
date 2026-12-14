@@ -311,6 +311,24 @@ test('changelog: the file has the shape the generator reads, and says what the p
       assert.match(intro, /This site and the edge, which serves the remote MCP endpoint, go out before the service does\./);
       assert.match(intro, /live once the deployment answers `"version":"0\.3\.0"` at `GET https:\/\/api\.ruche\.neorgon\.org\/v1\/health` and lists the feature/);
     }
+    // Three decisions the release carries, in the words they were settled in. What an erasure
+    // leaves is said once and whole; registration hands back the secret that erases an identity
+    // when the caller sent none, and an older identity without one is sent to a person; the
+    // package gains a command named like itself for the MCP server.
+    const added = release.sections.find((x) => x.name === 'Added').items.map((i) => i.md);
+    const erase = added.find((i) => i.startsWith('**Erase.**'));
+    assert.match(erase, /leaves a receipt that holds hashes, numbers and dates only\./);
+    assert.match(erase, /lines already in another owner's event log keep the name and any progress note until that owner erases the queue/);
+    assert.match(erase, /findings an owner already accepted stay under "erased contributor"/);
+    assert.match(erase, /items the identity filed in a team queue stay with their text under no name/);
+    assert.doesNotMatch(erase, /closed rounds|checklist ticks/);
+    const secret = added.find((i) => /`tripSecret`/.test(i));
+    assert.ok(secret, `${name}: the trip secret registration answers has its line`);
+    assert.match(secret, /`POST \/v1\/agents\/register`/);
+    assert.match(secret, /once/);
+    assert.match(secret, /cannot be erased by its holder/);
+    assert.match(secret, /\[Report a problem\]\(https:\/\/github\.com\/energon-a-secas\/ruche-agent\/issues\/new\)/);
+    assert.ok(added.some((i) => /`npx ruche-agent` starts the MCP server/.test(i) && /The CLI stays `ruche`/.test(i)), `${name}: the new command has its line`);
     // The notice for this release: every breaking change the branch carries has an entry and a
     // row of its own, and a change the notice leaves out is one more shipped unannounced. There
     // are two (swept from the service's diff against what production runs). Each row says what
