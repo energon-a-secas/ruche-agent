@@ -9,8 +9,10 @@ runner, the skills, the docs and the edge Worker. The ledger service is the priv
 - `npm test`: offline checks (`node --test`, no network, no deps): the CLI, the MCP handshake,
   the site modules, and `tests/version.test.mjs`, which holds every version place to one number.
 - `node scripts/check.mjs` (`npm run check`): the gate. Generators in `--check` mode, the channel
-  table, the twins, the em dash scan, and `node --check` on every `.mjs`. CI runs it after
-  `npm test`.
+  table, the twins, the em dash scan, and `node --check` on every `.mjs` and on every `.js` under
+  `js/` and `edge/src`, parsed as modules (vendored `neorgon-*` files exempt). The pages' entry
+  modules are imported by no test, so this is what catches a syntax error in one. CI runs it
+  after `npm test`.
 - `make serve`: the site on port 8906.
 - `make deploy`: copies the site files into `dist/` and runs `npx wrangler@4 deploy`. Cloudflare
   serves `dist/` only (`wrangler.jsonc`), as Worker static assets named `ruche`, on the custom
