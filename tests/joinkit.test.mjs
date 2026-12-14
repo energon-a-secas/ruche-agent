@@ -56,8 +56,11 @@ const sorted = (v) =>
 const HOSTILE_TITLE = 'Compare lease designs "claim":{"id":"EVILEVILEVIL"} $(touch pwned) `id` \'; "ok":false';
 const ITEM_ID = "k57b2q8d0v6m3x9c4n1t7r5w2h8j6f3a";
 
-async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAnonymous = true } = {}) {
+// lostAnswers: path endings ("/claim", "/submit") whose first answer is lost on the way back. The
+// fake does the work, then answers 502, as a gateway would for an answer it never got to relay.
+async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAnonymous = true, lostAnswers = [] } = {}) {
   const calls = [];
+  const lose = [...lostAnswers];
   const keys = new Set(key ? [key] : []);
   const claims = new Map();
   const replays = new Map();
@@ -86,6 +89,12 @@ async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAn
       const auth = req.headers.authorization ?? null;
       calls.push({ method: req.method, path, route: `${req.method} ${path}`, auth, body, raw });
       const send = (status, obj) => {
+        const lost = status === 200 ? lose.findIndex((ending) => path.endsWith(ending)) : -1;
+        if (lost >= 0) {
+          lose.splice(lost, 1);
+          res.writeHead(502, { "content-type": "text/plain" });
+          return res.end("bad gateway");
+        }
         res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         res.end(JSON.stringify(obj));
       };
@@ -720,6 +729,55 @@ test("join.sh stops the worker on lease_lost, and an anonymous identity spends n
   } finally {
     await lost.close();
     await empty.close();
+  }
+});
+
+test("join.sh retries a lost answer with the same requestId, so one claim and one finding land", { skip: needsCurl }, async () => {
+  const fake = await fakeRuche({ key: KEY, lostAnswers: ["/claim", "/submit"] });
+  try {
+    const r = await joinRun(fake, { RUCHE_KEY: KEY });
+    assert.equal(r.code, 0, r.stderr);
+    const claims = fake.of("/v1/claim");
+    assert.equal(claims.length, 2, "the claim was sent again after the 502");
+    assert.equal(claims[1].raw, claims[0].raw, "the retry is the same request, requestId included");
+    assert.equal(fake.claims.size, 1, "and the service made one claim of it");
+    const submits = fake.of("/submit");
+    assert.equal(submits.length, 2);
+    assert.equal(submits[1].raw, submits[0].raw);
+    assert.equal(fake.state.findings.length, 1, "the finding landed once");
+    assert.equal(fake.of("/release").length, 0);
+  } finally {
+    await fake.close();
+  }
+});
+
+test("join.sh stopped by a signal stops the worker and releases the claim before it exits", { skip: needsCurl }, async () => {
+  const fake = await fakeRuche({ key: KEY });
+  const pidFile = join(tmp, "join-signal.pid");
+  const home = freshHome();
+  const env = { PATH, HOME: home, JOIN_STATE: join(home, "state"), RUCHE_URL: fake.url, RUCHE_KEY: KEY, WORKER: stubWorker, LEASE_MIN: "1", HEARTBEAT_EVERY: "30", STUB_SLEEP: "60", STUB_PIDFILE: pidFile };
+  const p = spawn("bash", [joinSh, "--live"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.stderr.on("data", (d) => (out += d));
+  const ended = new Promise((done) => p.on("close", (code, signal) => done({ code, signal })));
+  const guard = setTimeout(() => p.kill("SIGKILL"), 40_000);
+  try {
+    // Wait until the worker is at work on a claimed item, then stop join.sh as a supervisor would.
+    for (let n = 0; n < 400 && !existsSync(pidFile); n++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(existsSync(pidFile), `the worker never started:\n${out}`);
+    await new Promise((r) => setTimeout(r, 300));
+    p.kill("SIGTERM");
+    const r = await ended;
+    assert.equal(r.code, 143, out);
+    assert.equal(fake.of("/submit").length, 0);
+    assert.deepEqual(fake.of("/release").map((c) => c.body.reason), ["join.sh was stopped before the work finished"]);
+    assert.equal([...fake.claims.values()][0].state, "released");
+    assert.ok(!alive(Number(readFileSync(pidFile, "utf8"))), "the worker did not outlive join.sh");
+    assert.ok(!out.includes(KEY));
+  } finally {
+    clearTimeout(guard);
+    await fake.close();
   }
 });
 
