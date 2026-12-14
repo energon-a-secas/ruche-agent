@@ -6,6 +6,7 @@ import { budgetText } from '../format.js';
 import { field, itemFields, readItemForm, readTimer, run, statusLine, timerField } from './ui.js';
 import { state } from './state.js';
 import { renderSettings } from './queues.js';
+import { refreshQueueData } from './data.js';
 import { queueChecks, refreshChecks } from './checks.js';
 import { queueLedger } from './ledger.js';
 import { queueActivity, refreshActivity } from './activity.js';
@@ -75,6 +76,10 @@ export function renderOverview({ keepSheets = false } = {}) {
     queueChecks(q);
     queueLedger(q);
     queueActivity(q);
+  } else {
+    // The sheets are kept, with what the owner typed in them. What Delete for good says it would
+    // take is the one part of them that follows the queue.
+    refreshQueueData();
   }
   renderTable();
 }

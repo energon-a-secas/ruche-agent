@@ -322,14 +322,31 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
 // number the queue may hold more, and what is about to be deleted is never understated.
 const OVERVIEW_CAP = 500;
 
-function eraseQueueControl(q) {
+function itemCount(q) {
   const items = state.overview?.queue?.slug === q.slug && Number.isFinite(state.overview?.total) ? state.overview.total : null;
-  const count = items === null ? '' : items >= OVERVIEW_CAP ? ` and its ${OVERVIEW_CAP} or more items` : ` and its ${items} item${items === 1 ? '' : 's'}`;
+  return items === null ? '' : items >= OVERVIEW_CAP ? ` and its ${OVERVIEW_CAP} or more items` : ` and its ${items} item${items === 1 ? '' : 's'}`;
+}
+
+/**
+ * The overview was drawn again (a poll, a filter, a save): say what Delete for good would take
+ * now. Only the two texts change, in place, so a typed confirmation and an armed button stay.
+ */
+export function refreshQueueData() {
+  const q = state.overview?.queue;
+  const name = $('eraseQueueName');
+  const count = $('eraseQueueCount');
+  if (!q || !name || !count || name.dataset.slug !== q.slug) return;
+  if (name.textContent !== q.name) name.textContent = q.name;
+  if (count.textContent !== itemCount(q)) count.textContent = itemCount(q);
+}
+
+function eraseQueueControl(q) {
   return armedDelete({
     id: 'eraseQueue',
     title: 'Delete this queue for good',
     what: [
-      el('p', { class: 'small' }, 'Deletes ', el('strong', { text: q.name }), count,
+      el('p', { class: 'small' }, 'Deletes ', el('strong', { id: 'eraseQueueName', dataset: { slug: q.slug }, text: q.name }),
+        el('span', { id: 'eraseQueueCount', text: itemCount(q) }),
         ', with every finding and assertion on them, their claims, checklist rounds and ledger rows, and the queue\'s event log.'),
       el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
         ' The queue stops answering at once, for you and for every agent, and its rows are removed in the background. Ruche keeps no copy: export the queue first if you want any of it.'),

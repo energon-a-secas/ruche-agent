@@ -1157,6 +1157,8 @@ function loadConsole() {
     state.slug = null;
     state.overview = null;
     state.view = "queue";
+    // The health check is read once and kept; the tests above left an older deployment's in place.
+    await data.loadFeatures({ fresh: true });
     // The console's timers (the 15 s poll among them) are kept, not started: a test runs the poll
     // when it wants one, and nothing is left ticking when the file is done.
     const realSetInterval = globalThis.setInterval;
@@ -1413,6 +1415,36 @@ test("Add item works a second time: the form goes back to what it was drawn with
   assert.deepEqual(callsTo("/v1/owner/queues/queue1/items").slice(before).map((c) => [c.body.title, c.body.maxParallel]), [["First item", 1], ["Second item", 1]]);
   assert.match($("itemsSlot").textContent, /First item/);
   assert.match($("itemsSlot").textContent, /Second item/);
+});
+
+test("Delete for good names the queue and counts its items as they are now, not as they were when it was opened", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const what = () => $("eraseQueueWhat").textContent;
+  assert.match(what(), /^Deletes Q1 and its 1 item, with every finding/);
+  // The owner types the confirmation and arms the button, then the queue changes under the page:
+  // an agent files an item, and the queue is renamed from another tab.
+  type($("eraseQueueConfirm"), "q1");
+  const fire = button($("settingsSlot"), "Delete for good");
+  fire.click();
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+  svc.items.push({ ...ITEM, id: "item9", ref: "q1#9", title: "Filed while the page was open", status: "open" });
+  svc.queue.name = "Q1 renamed";
+  await poll();
+  assert.equal($("queueName").textContent, "Q1 renamed");
+  assert.match(what(), /^Deletes Q1 renamed and its 2 items, with every finding/);
+  // Nothing the owner did was thrown away to say so.
+  assert.equal($("eraseQueueConfirm").value, "q1");
+  assert.equal(fire.isConnected, true);
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+  assert.equal(fire.dataset.armed, "1");
+  // A status chip draws the overview again too, and the count holds.
+  $("countsSlot").querySelector("button[data-status]").click();
+  assert.match(what(), /and its 2 items,/);
+  $("countsSlot").querySelector("button[data-status]").click();
+  button($("settingsSlot"), "Cancel").click();
 });
 
 // ── The page itself ───────────────────────────────────────────────────────────
