@@ -180,6 +180,9 @@ published; `ruche --version` says which you have.
 - `ruche submit --request-id <id>`: give the same id when you run the whole command again after a
   timeout, and the finding is filed once. One id per claim, saved before the first call. It
   needs nothing new from the service, so it works against any deployment.
+- A flag's value may follow an equals sign: `--lease=20` is the same as `--lease 20`. Before
+  0.3.0 a flag written that way was not read at all. A switch such as `--public` takes no value;
+  written with one, only `--public=true` and `--public=false` are read, and `false` leaves it off.
 - `ruche-conformance`, a third command in the npm package, checks a deployment against the
   protocol: see [PROTOCOL.md](PROTOCOL.md).
 - `ruche-agent`, a fourth: the MCP server again, under the package's own name, so that

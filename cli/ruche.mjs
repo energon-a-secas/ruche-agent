@@ -220,6 +220,8 @@ The event chain: every queue's events are linked by hash. An event's hash is the
 A client ahead of the service explains itself: a command the deployment does not serve yet answers
 "This deployment (version X) does not serve <feature> yet" (exit 2), never a raw 404.
 
+A flag's value follows a space or an equals sign: --lease 20 and --lease=20 are the same.
+
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
 claim or submit never happens twice. register keeps your trip secret in that
@@ -554,15 +556,37 @@ function die(msg, code = 1) {
   process.exit(code);
 }
 
+// The flags that are on or off and take no value. The commands read them as "is it set", so the
+// one spelling that gives a switch a value, --name=value, must not turn it on with the word
+// "false": only true and false are read there, and false is the switch left off.
+const SWITCHES = new Set([
+  "agent", "allow-warnings", "anonymous", "archive", "clear-budget", "clear-passphrase", "contributor", "contributors", "dry-run", "force",
+  "json", "me", "members-post", "needs-access", "new-round", "no-anonymous", "no-contributors", "no-members-post", "owner",
+  "passphrase-stdin", "private", "public", "require-budget", "server", "strict", "unarchive",
+]);
+
+// --name value and --name=value are the same flag. A flag written with an equals sign ends at
+// its first one and takes nothing after it, so the next word stays a positional argument.
 function parse(argv) {
   const pos = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
-      const name = a.slice(2);
-      const next = argv[i + 1];
-      const val = next === undefined || next.startsWith("--") ? true : (i++, next);
+      const eq = a.indexOf("=");
+      const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
+      let val;
+      if (eq >= 0) {
+        val = a.slice(eq + 1);
+        if (SWITCHES.has(name)) {
+          if (val !== "true" && val !== "false") die(`--${name} is a switch: give it alone, or as --${name}=true or --${name}=false, not "${val}"`);
+          if (val === "false") continue;
+          val = true;
+        }
+      } else {
+        const next = argv[i + 1];
+        val = next === undefined || next.startsWith("--") ? true : (i++, next);
+      }
       if (flags[name] === undefined) flags[name] = val;
       else flags[name] = [].concat(flags[name], val);
     } else pos.push(a);
