@@ -1729,9 +1729,17 @@ async function watch() {
   let paused = null; // why claiming waits: outside_window or daily_cap
   let stopped = null;
 
+  let asked = null; // the signal that asked for the stop, and when
   const stop = async (signal) => {
-    if (stopping) process.exit(signal === "SIGINT" ? 130 : 143);
+    if (stopping) {
+      // One keypress can arrive twice: npm and npx pass SIGINT and SIGTERM on to the program they
+      // started, which the terminal has already signalled. The same signal inside a second is
+      // that, and must not cut the release short; only a later one means "exit at once".
+      if (signal === asked.signal && performance.now() - asked.at < 1000) return;
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    }
     stopping = true;
+    asked = { signal, at: performance.now() };
     log("stopping", { signal });
     if (current?.child) current.child.kill("SIGTERM");
     if (current?.claimId) await attempt("POST", `/v1/claims/${current.claimId}/release`, { reason: "watcher stopped before finishing" });
