@@ -64,7 +64,17 @@ const queueRow = (slug) => ({ slug, name: slug === "alpha" ? "Alpha" : "Beta", e
 
 // What the tests turn: an old deployment, a changed event, a chain written again whole, events cut
 // from the end, a row or an event that repeats a key, a newer part, a time no clock shows.
-const fresh = () => ({ old: false, degraded: false, flip: null, forge: null, cut: null, echoKey: false, keyInEvent: false, statusTime: 1797156000000, extraParts: [], requests: [], erasures: [] });
+const fresh = () => ({
+  old: false, degraded: false, flip: null, forge: null, cut: null, echoKey: false, keyInEvent: false, statusTime: 1797156000000, extraParts: [], requests: [], erasures: [],
+  // Something that is not Ruche behind the health check, and a status route that refuses.
+  notRuche: false, statusDown: 0,
+  // The claims GET /v1/me lists as held, the findings filed by request id, and a busy /v1/me.
+  held: [], filed: new Map(), meBusy: false,
+  // An events feed whose head keeps moving away: "garbage" rows, or a "valid" chain with no end.
+  endless: null,
+  // An export part that is never answered (onHold is told when it is asked for), or is refused.
+  holdPart: null, onHold: null, failPart: null,
+});
 const fake = fresh();
 const reset = () => Object.assign(fake, fresh());
 
@@ -76,6 +86,18 @@ function servedEvents(slug) {
   if (fake.forge?.slug === slug) rows = chain(rows.map((e) => (fake.forge.seq === e.seq ? { ...e, detail: "written again" } : e)));
   if (fake.cut?.slug === slug) rows = rows.slice(0, rows.length - fake.cut.rows);
   return rows;
+}
+
+// Alpha's chain as it was logged, then one that goes on for as long as it is asked for.
+const ENDLESS = [...EVENTS.alpha];
+function endlessRows(from, count) {
+  while (ENDLESS.length < from + count) {
+    const prev = ENDLESS.at(-1);
+    const e = { seq: prev.seq + 1, at: prev.at + 1000, type: "item.progress", itemId: "item_alpha_1", actor: "scout!abcdefghij", detail: null, public: false, prevHash: prev.hash };
+    e.hash = sha256([e.prevHash, e.seq, e.type, e.itemId, e.actor, "", e.at].join("|"));
+    ENDLESS.push(e);
+  }
+  return ENDLESS.slice(from, from + count);
 }
 
 function partRows(part, slug, auth) {
@@ -110,10 +132,29 @@ before(async () => {
     const body = () => (raw ? JSON.parse(raw) : {});
 
     if (req.method === "GET" && path === "/v1/health") {
+      if (fake.notRuche) return ok({ service: "something-else", time: 1 });
       return fake.old ? ok({ service: "ruche", version: "0.1.0", time: 1 }) : ok({ service: "ruche", version: "0.3.0", protocol: "ruche/1", features: FEATURES, time: 1 });
     }
     // Routes every deployment has.
-    if (req.method === "GET" && path === "/v1/me") return auth === AGENT ? ok({ key: { prefix: "rk_aaaaaa", display: "scout!abcdefghij", role: "contributor", anonymous: true }, claims: [] }) : refuse(401, "unauthorized", "Unknown key");
+    if (req.method === "GET" && path === "/v1/me") {
+      if (fake.meBusy) return refuse(429, "rate_limited", "Too many requests");
+      return auth === AGENT ? ok({ key: { prefix: "rk_aaaaaa", display: "scout!abcdefghij", role: "contributor", anonymous: true }, claims: fake.held }) : refuse(401, "unauthorized", "Unknown key");
+    }
+    // Submit and record as the service answers them: a request id this key has used before is
+    // answered with the finding it filed then, whatever claim or item the path names.
+    const submitTo = /^\/v1\/claims\/([a-z0-9_]+)\/submit$/.exec(path)?.[1];
+    const recordOn = /^\/v1\/items\/([a-z0-9_]+)\/findings$/.exec(path)?.[1];
+    if (req.method === "POST" && (submitTo || recordOn)) {
+      const b = body();
+      const prior = fake.filed.get(b.requestId);
+      if (prior) return ok({ finding: prior, replayed: true });
+      const claim = fake.held.find((c) => c.id === submitTo);
+      if (submitTo && !claim) return refuse(409, "conflict", "This claim already has a finding; claim the item again to add another");
+      const finding = { id: `finding_${fake.filed.size + 1}`, itemId: claim?.itemId ?? recordOn, summary: b.summary, review: "pending" };
+      fake.filed.set(b.requestId, finding);
+      fake.held = fake.held.filter((c) => c !== claim);
+      return ok({ finding, replayed: false });
+    }
     // Claiming: a deployment that serves lending sends "budget" on every item (null when unpriced);
     // an older one has no such field, and takes no account of the caps in the body.
     if (req.method === "POST" && path === "/v1/claim") {
@@ -129,12 +170,18 @@ before(async () => {
       const row = queueRow(slug);
       if (!feed) return ok({ queue: { slug, name: row.name, visibility: "private", events: row.eventSeq, eventHead: row.eventHead } });
       const from = Number(url.searchParams.get("after") ?? 0);
+      if (fake.endless === "garbage") return ok({ events: [{ seq: "x" }], after: from + 1, head: from + 1000 });
+      if (fake.endless === "valid") {
+        const count = Number(url.searchParams.get("limit") ?? 200);
+        return ok({ events: endlessRows(from, count), after: from + count, head: from + count + 1000 });
+      }
       const page = servedEvents(slug).filter((e) => e.seq > from).slice(0, 3);
       return ok({ events: page, after: page.length ? page.at(-1).seq : from, head: row.eventSeq });
     }
     if (fake.old) return notARoute();
 
     if (req.method === "GET" && path === "/v1/public/status") {
+      if (fake.statusDown) return refuse(fake.statusDown, "unavailable", "try again");
       return ok({
         status: fake.degraded ? "degraded" : "ok",
         version: "0.3.0",
@@ -152,6 +199,9 @@ before(async () => {
       const perQueue = ["items", "findings", "assertions", "events", "claims", "rounds", "ledger", "future-rows"].includes(part);
       if (perQueue && !slug) return refuse(400, "bad_request", `The part ${part} needs ?queue=`);
       if (slug && !EVENTS[slug]) return refuse(404, "not_found", "No such queue");
+      if (fake.failPart === part) return refuse(401, "unauthorized", "Unknown key");
+      // Never answered: the connection stays open until the client goes away.
+      if (fake.holdPart === part) return fake.onHold?.();
       const rows = partRows(part, perQueue ? slug : null, auth);
       // Three rows a page, so every part of any size is walked by cursor.
       const from = Number(Buffer.from(url.searchParams.get("cursor") ?? "", "base64url").toString() || 0);
@@ -198,16 +248,16 @@ after(() => server?.close());
 const tmp = mkdtempSync(join(tmpdir(), "ruche-dataout-"));
 const emptyHome = join(tmp, "empty");
 mkdirSync(emptyHome);
-function ruche(args, env = {}, home = emptyHome) {
+function ruche(args, env = {}, home = emptyHome, opts = {}) {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, HOME: home, RUCHE_URL: base, ...env } }, (err, stdout, stderr) =>
+    const child = execFile(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, HOME: home, RUCHE_URL: base, ...env }, ...opts }, (err, stdout, stderr) =>
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr }),
     );
     child.stdin.end();
   });
 }
-const asOwner = (args, env = {}) => ruche(args, { RUCHE_OWNER_KEY: MASTER, ...env });
-const asAgent = (args, env = {}) => ruche(args, { RUCHE_KEY: AGENT, ...env });
+const asOwner = (args, env = {}, ...rest) => ruche(args, { RUCHE_OWNER_KEY: MASTER, ...env }, ...rest);
+const asAgent = (args, env = {}, ...rest) => ruche(args, { RUCHE_KEY: AGENT, ...env }, ...rest);
 const feature = (name) => `This deployment (version 0.1.0) does not serve ${name} yet.`;
 
 test("version --server reads what the deployment reports; an old one lists nothing", async () => {
