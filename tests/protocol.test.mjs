@@ -456,6 +456,9 @@ test("PROTOCOL.md carries every part the specification promises", () => {
   assert.match(doc, /needs a clock/);
   assert.match(doc, /only\s+authority on what a given deployment serves/);
   assert.match(doc, /\*\*30 days\*\*/);
+  // Nothing in /v1/health says a deployment serves remote MCP, so no example gives the public one an endpoint.
+  assert.doesNotMatch(doc, /api\.ruche\.neorgon\.org\/mcp/);
+  assert.match(doc, /only an account that\s+held no\s+queue when the run began/);
   assert.ok(!doc.includes(EM_DASH), "no em dash");
 });
 
