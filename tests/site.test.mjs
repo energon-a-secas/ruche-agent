@@ -412,6 +412,24 @@ test("the back-off is told as the service runs it: a release waits 1 minute, a l
   assert.match(why, /Whoever let go waits 30 minutes before taking that same item again\./, "the cooldown of the one who let go is a different rule and stays");
 });
 
+test("where the page names the signed-in console as a way in, it says sign-in does not work at this address yet", () => {
+  // The page's own troubleshooting list says account sign-in does not work here (the account
+  // service accepts only its own hosts). While that entry stands, the two sentences that offer
+  // the signed-in console carry the same caveat; when sign-in is opened to this address, the
+  // entry and both caveats go together.
+  const helpSaysNo = $("helpList").querySelectorAll("details").some((d) => d.querySelector("summary").textContent === "Sign-in on the console does not work");
+  const owner = still.querySelector(".who").querySelectorAll("li").find((li) => li.textContent.startsWith("You, the owner."));
+  const connect = still.querySelector("#connect").querySelector(".sub");
+  for (const [where, node] of [["who reads whose messages", owner], ["the Connect section", connect]]) {
+    assert.match(node.textContent, /signed in/, `${where} names the signed-in console`);
+    assert.equal(node.textContent.includes("sign-in does not work at this address yet"), helpSaysNo, `${where}: the caveat stands exactly while the troubleshooting entry does`);
+  }
+  assert.equal(helpSaysNo, true, "the troubleshooting entry still stands");
+  // The owner key is the way in that works, and the page still says a person publishes with it.
+  assert.match(owner.textContent, /A master key backed by a recovery secret made in your browser/);
+  assert.match(connect.textContent, /holding the master key/);
+});
+
 test("the page does not say the edge holds no secrets while the edge has one of its own", () => {
   // edge/src/index.js vouches for the caller's address with EDGE_SECRET. What is true of the edge
   // is that it keeps nothing of the caller's: the key passes through.
