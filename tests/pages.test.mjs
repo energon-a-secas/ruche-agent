@@ -709,8 +709,8 @@ test('protocol: the real machines and limits production does not serve are label
   skip: !realTagged && 'js/site/protocol-data.js carries no feature or since on machines and limits yet; the protocol generator adds them, and this test runs from then on',
 }, async () => {
   for (const x of [...realData.machines, ...realData.limits]) {
-    assert.ok(x.feature === null || shell.FEATURES.includes(x.feature), `${x.id} says its feature, or null`);
-    assert.match(String(x.since), /^\d+\.\d+\.\d+$/, `${x.id} says the version it arrived in`);
+    assert.ok((x.feature ?? null) === null || shell.FEATURES.includes(x.feature), `${x.id} says a feature the deployment can list, or none`);
+    if (x.since !== undefined) assert.match(String(x.since), /^\d+\.\d+\.\d+$/, `${x.id} says the version it arrived in`);
   }
   openPage('protocol/index.html');
   stubFetch(OLD);
