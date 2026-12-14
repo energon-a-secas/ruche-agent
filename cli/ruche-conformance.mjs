@@ -1832,12 +1832,13 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         refused(await post(`/v1/owner/queues/${S.slug}/erase`, ownerKey, { confirm: "not the slug" }), 400, "bad_request", "an erase with the wrong confirmation");
         refused(await post(`/v1/owner/queues/${S.slug}/erase`, need(S.a, "identity A").key, { confirm: S.slug }), 403, "forbidden", "an erase with a contributor key");
         const k = need(S.agent, "the owner's agent key").key;
-        // The account erase is asked with a confirmation that is wrong on purpose: a server that
-        // lets the key through answers 400 here, and erases nothing.
-        refused(await post("/v1/owner/erase", k, { confirm: "not the confirmation" }), 403, "forbidden", "an account erase with the owner's agent key");
-        refused(await get("/v1/owner/erasures", k), 403, "forbidden", "GET /v1/owner/erasures with the owner's agent key");
+        // The run's own queue first: a server that lets the key through loses only that, and the
+        // check stops there. The account erase comes last, and with a confirmation that is wrong
+        // on purpose: a server that lets the key through answers 400, and erases nothing.
         refused(await post(`/v1/owner/queues/${S.slug}/erase`, k, { confirm: S.slug }), 403, "forbidden", "an erase with the owner's agent key");
         ok(await get(`/v1/owner/queues/${S.slug}`, ownerKey), "the queue after the refused erasures");
+        refused(await get("/v1/owner/erasures", k), 403, "forbidden", "GET /v1/owner/erasures with the owner's agent key");
+        refused(await post("/v1/owner/erase", k, { confirm: "not the confirmation" }), 403, "forbidden", "an account erase with the owner's agent key");
       },
       { feature: "erase" },
     );
@@ -2111,6 +2112,7 @@ async function main(argv) {
   const SIGNALS = { SIGINT: 130, SIGTERM: 143 };
   const stop = new AbortController();
   let cleaning = null;
+  let running = true;
   const cleanup = (c) => {
     if (c.cleaned.length) process.stderr.write(`Cleaned up: ${c.cleaned.join("; ")}.\n`);
     if (c.left.length) process.stderr.write(`Left behind: ${c.left.join("; ")}.\n`);
@@ -2119,6 +2121,7 @@ async function main(argv) {
   if (level === "work") {
     for (const [name, code] of Object.entries(SIGNALS)) {
       process.on(name, () => {
+        if (!running) return; // the report is being printed: the process ends by itself
         if (stop.signal.aborted) {
           const made = cleaning?.length ? `This run made ${cleaning.join(", ")}` : "This run may have made a queue whose address starts with conf- and a key whose label starts with conformance";
           process.stderr.write(`${name} again: exiting before the cleanup finished. ${made}: look for them in the owner's account.\n`);
@@ -2143,6 +2146,7 @@ async function main(argv) {
       signal: stop.signal,
       onCleanup: (made) => (cleaning = made),
     });
+    running = false;
     if (report.cleanup) cleanup(report.cleanup);
     if (text) {
       const t = report.target;
@@ -2157,6 +2161,7 @@ async function main(argv) {
       process.stderr.write(`${e.message}\n`);
       return 2;
     }
+    running = false;
     process.stderr.write(`ruche-conformance could not run: ${e?.cause?.message ?? e?.message ?? e}\n`);
     if (e?.cleanup) cleanup(e.cleanup);
     return 2;
