@@ -142,7 +142,8 @@ const next = {
   "/": EDGE,
   "/v1/public/stats": { ...STATS, pulse: { working: 3, claims24h: 14, findings24h: 9, accepted7d: 5 } },
 };
-const knownRoute = (path) => (path.startsWith("/v1/public/known?") ? { ok: true, facts: FACTS } : undefined);
+let knownAnswer = FACTS;
+const knownRoute = (path) => (path.startsWith("/v1/public/known?") ? { ok: true, facts: knownAnswer } : undefined);
 let deployment = old;
 let down = false;
 const env = installDom({
@@ -514,6 +515,45 @@ test("known facts are looked up only once the deployment serves them, and drawn 
   assert.equal(cards[1].querySelectorAll("img").length, 0, "a fact is never markup");
   assert.equal($("knownStatus").textContent, "2 known facts, best match first.");
   assert.equal(factCard({ text: "x" }).querySelector(".fact__scope"), null, "an unscoped fact shows no scope line");
+});
+
+test("a malformed fact never leaves the lookup on Looking: a bad date draws no date, a row that is no fact is left out", async () => {
+  // checkedAt is epoch milliseconds. Anything a calendar cannot hold draws no date and throws nothing.
+  for (const bad of ["yesterday", 1e20, { a: 1 }, -1, Number.NaN, [], true, "2026-12-01T00:00:00Z"]) {
+    const li = factCard({ text: "x", kind: "observation", checkedAt: bad });
+    assert.equal(li.querySelector("time"), null, `checkedAt ${JSON.stringify(bad)} draws no time`);
+    assert.equal(li.textContent, "xobservation", `checkedAt ${JSON.stringify(bad)} adds no words`);
+  }
+  const good = factCard({ text: "x", checkedAt: 1765580000000 }).querySelector("time");
+  assert.equal(good.getAttribute("datetime"), "2025-12-12T22:53:20.000Z", "a real time is still drawn");
+
+  const look = async (answer) => {
+    knownAnswer = answer;
+    $("knownStatus").textContent = "";
+    $("knownSearch").value = "sqs";
+    $("knownForm").dispatchEvent(new Event("submit"));
+    await settle();
+    knownAnswer = FACTS;
+    return $("knownList").children;
+  };
+  // The reviewer's case: the first row carries a date that is not one, the second is well formed.
+  for (const bad of ["yesterday", 1e20, { a: 1 }]) {
+    const cards = await look([{ ...FACTS[0], id: "bad", checkedAt: bad }, FACTS[0]]);
+    assert.equal($("knownStatus").textContent, "2 known facts, best match first.", `checkedAt ${JSON.stringify(bad)}`);
+    assert.equal(cards.length, 2, "both facts are drawn");
+    assert.equal(cards[0].querySelector("time"), null, "the bad date is left out");
+    assert.ok(cards[1].querySelector("time"), "the good one keeps its date");
+  }
+  // Rows that are not facts at all are left out, and the rest still shows.
+  const cards = await look([null, "not a fact", 7, [1, 2], { id: "no-text" }, { id: "n", text: 42 }, FACTS[0], FACTS[1]]);
+  assert.equal(cards.length, 2);
+  assert.equal($("knownStatus").textContent, "2 known facts, best match first.");
+  assert.equal(cards[1].querySelector(".fact__text").textContent, HOSTILE, "still text, never markup");
+  // An answer whose list is not a list reads as nothing found.
+  for (const answer of ["oops", { a: 1 }, 7]) {
+    assert.equal((await look(answer)).length, 0);
+    assert.equal($("knownStatus").textContent, "Nothing known matches those words.");
+  }
 });
 
 test("the pulse strip shows what stats count, and hides when there is nothing to show", async () => {
