@@ -70,6 +70,7 @@ test("every state machine is closed: transitions join declared states, and every
     assert.equal(new Set(states).size, states.length, `${m.id} lists a state twice`);
     assert.ok(states.includes(m.initial), `${m.id} starts in ${m.initial}, which it does not declare`);
     assert.ok(m.feature === null || FEATURES.includes(m.feature), `${m.id} belongs to an unknown feature`);
+    assert.ok(["0.1.0", "0.3.0"].includes(m.since), `${m.id} should say the release it came with`);
     for (const s of m.states) {
       assert.equal(typeof s.terminal, "boolean");
       assert.ok(s.label && s.note, `${m.id}.${s.id} needs a label and a note`);
@@ -128,6 +129,50 @@ test("a known fact: verifiers can retire one in doubt, and only a person moves a
   assert.doesNotMatch(doubt("service"), /reuse/);
 });
 
+test("a machine or a limit that came with a feature says which, and nothing of 0.1.0 is labelled new", () => {
+  // The release a feature came with is the one its routes say.
+  const cameWith = (feature) => {
+    const since = [...new Set(PROTOCOL.routes.filter((r) => r.feature === feature).map((r) => r.since))];
+    assert.equal(since.length, 1, `the routes of ${feature} came with one release`);
+    return since[0];
+  };
+  const tagged = (list) => Object.fromEntries(list.filter((x) => x.feature !== null).map((x) => [x.id, x.feature]));
+  assert.deepEqual(tagged(PROTOCOL.machines), { verification: "verify", check: "verify", fact: "panal" });
+  assert.deepEqual(tagged(PROTOCOL.limits), {
+    "rate.verify": "verify",
+    "rate.verify_anonymous": "verify",
+    "verify.lease_default": "verify",
+    "verify.lease_max": "verify",
+    "verify.active": "verify",
+    "verify.evidence": "verify",
+    "verify.confirm": "verify",
+    "verify.refute": "verify",
+    "verify.cap": "verify",
+    "verify.serve_cap": "verify",
+    "budget.usd_max": "lending",
+    "budget.minutes_max": "lending",
+  });
+  for (const x of [...PROTOCOL.machines, ...PROTOCOL.limits]) {
+    assert.ok("feature" in x && "since" in x, `${x.id} carries feature and since`);
+    assert.equal(x.since, x.feature ? cameWith(x.feature) : "0.1.0", `since of ${x.id}`);
+  }
+  // The page reads them from the generated data, record for record.
+  const pick = ({ id, feature, since }) => ({ id, feature, since });
+  assert.deepEqual(SITE.machines.map(pick), PROTOCOL.machines.map(pick));
+  assert.deepEqual(SITE.limits.map(pick), PROTOCOL.limits.map(pick));
+  // The specification says it too, in the limits table and under each machine's heading.
+  const doc = read("docs/PROTOCOL.md");
+  for (const l of PROTOCOL.limits) {
+    const row = doc.split("\n").find((line) => line.startsWith(`| \`${l.id}\` |`));
+    assert.ok(row, `docs/PROTOCOL.md has a row for ${l.id}`);
+    assert.ok(row.endsWith(`| ${l.feature ? `\`${l.feature}\`` : ""} | ${l.since} |`), `the row of ${l.id} names its feature and its release: ${row}`);
+  }
+  for (const m of PROTOCOL.machines) {
+    const said = m.feature ? `Part of the feature \`${m.feature}\`, since ${m.since}. Starts as` : `Since ${m.since}. Starts as`;
+    assert.ok(doc.includes(`### ${m.title}\n\n${said}`), `docs/PROTOCOL.md says where ${m.id} belongs`);
+  }
+});
+
 test("limits are named once and carry numbers", () => {
   const ids = PROTOCOL.limits.map((l) => l.id);
   assert.equal(new Set(ids).size, ids.length);
@@ -136,7 +181,8 @@ test("limits are named once and carry numbers", () => {
     assert.ok(l.label.length > 5 && l.source.includes("."), `${l.id} needs a label and a source`);
     const values = Array.isArray(l.value) ? l.value : [l.value];
     assert.ok(values.length > 0 && values.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0), `${l.id} should be a positive number`);
-    if (l.feature) assert.ok(FEATURES.includes(l.feature));
+    assert.ok(l.feature === null || FEATURES.includes(l.feature), `${l.id} names a feature id, or null`);
+    assert.ok(["0.1.0", "0.3.0"].includes(l.since), `${l.id} should say the release it came with`);
   }
   const value = (id) => PROTOCOL.limits.find((l) => l.id === id).value;
   assert.ok(value("lease.default") <= value("lease.max"));
@@ -412,12 +458,12 @@ test("protocol-data.js is exactly the shape the site contract names", () => {
   assert.equal(SITE.version, PROTOCOL.version);
   for (const e of SITE.errors) assert.deepEqual(keys(e), ["code", "meaning", "status"]);
   for (const m of SITE.machines) {
-    assert.deepEqual(keys(m), ["id", "states", "title", "transitions"]);
+    assert.deepEqual(keys(m), ["feature", "id", "since", "states", "title", "transitions"]);
     for (const s of m.states) assert.deepEqual(keys(s), ["id", "label", "note", "terminal"]);
     for (const t of m.transitions) assert.deepEqual(keys(t), ["by", "from", "to", "when"]);
   }
   for (const l of SITE.limits) {
-    assert.deepEqual(keys(l), ["id", "label", "value"]);
+    assert.deepEqual(keys(l), ["feature", "id", "label", "since", "value"]);
     assert.ok(["number", "string"].includes(typeof l.value), `${l.id}: a value the page can print as it is`);
   }
   for (const r of SITE.routes) assert.deepEqual(keys(r), ["auth", "feature", "method", "path", "since", "summary"]);
@@ -534,10 +580,67 @@ test("the runner refuses what it should, with exit code 2 and nothing sent", asy
   assert.equal(JSON.parse(down.stdout).checks[0].status, "fail");
 });
 
+test("a switch given a value is read: =false, =0 and =no turn it off, and anything else is refused", async () => {
+  // Every run here is started with fetch replaced, so a switch that is misread cannot reach the
+  // host it names: what it tried is written to a file instead.
+  const dir = mkdtempSync(join(tmpdir(), "ruche-switch-"));
+  const preload = join(dir, "no-network.cjs");
+  const log = join(dir, "attempts.log");
+  writeFileSync(preload, 'const fs = require("node:fs");\nglobalThis.fetch = async (url) => {\n  fs.appendFileSync(process.env.ATTEMPTS, String(url) + "\\n");\n  throw new Error("no request may leave");\n};\n');
+  const attempts = () => {
+    try {
+      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  const cli = (args, extra = {}) => spawnSync(process.execPath, ["--require", preload, runner, ...args], { env: { ...env, ATTEMPTS: log, ...extra }, encoding: "utf8" });
+  const stand = `rk_${"a".repeat(32)}`;
+
+  // --allow-production turned off in so many words still refuses production, and sends nothing.
+  for (const off of ["false", "0", "no", "FALSE", "No"]) {
+    const r = cli(["--url", "https://api.ruche.neorgon.org", "--level", "work", `--allow-production=${off}`], { RUCHE_OWNER_KEY: stand });
+    assert.equal(r.status, 2, `--allow-production=${off}: ${r.stdout.slice(0, 200)}`);
+    assert.match(r.stderr, /api\.ruche\.neorgon\.org is production/, off);
+    assert.equal(r.stdout.includes("ok  ") || r.stdout.includes("FAIL"), false, `--allow-production=${off}: a check ran`);
+  }
+  // A value that is neither on nor off is refused by name, before anything else is looked at.
+  for (const [flag, value] of [["allow-production", "maybe"], ["allow-production", ""], ["erase-owner", "perhaps"], ["erase-owner", "2"], ["json", "yaml"], ["help", "me"]]) {
+    const r = cli(["--url", "https://api.ruche.neorgon.org", "--level", "work", `--${flag}=${value}`], { RUCHE_OWNER_KEY: stand });
+    assert.equal(r.status, 2, `--${flag}=${value}`);
+    assert.match(r.stderr, new RegExp(`--${flag}`), `--${flag}=${value}: the refusal names the switch`);
+    assert.doesNotMatch(r.stderr, /is production/, `--${flag}=${value}: refused for its value, before the host is looked at`);
+    assert.equal(r.stdout, "", `--${flag}=${value}`);
+  }
+  assert.deepEqual(attempts(), [], "none of these tried to send a request");
+
+  // --help and --json follow the same rule.
+  const noHelp = cli(["--help=false"]);
+  assert.equal(noHelp.status, 2);
+  assert.match(noHelp.stderr, /No URL/);
+  assert.doesNotMatch(noHelp.stdout, /--level read/);
+  for (const on of ["true", "1", "yes"]) {
+    const help = cli([`--help=${on}`]);
+    assert.equal(help.status, 0, on);
+    assert.match(help.stdout, /--level read/);
+  }
+  // Against an address nothing listens on (and fetch is replaced anyway): one failed check each.
+  const text = cli(["--url", "http://127.0.0.1:1", "--json=false"]);
+  assert.equal(text.status, 1);
+  assert.match(text.stdout, /^FAIL {2}health\.shape/m);
+  assert.throws(() => JSON.parse(text.stdout), "--json=false prints the text report");
+  for (const on of ["--json", "--json=true", "--json=1", "--json=yes"]) {
+    const json = cli(["--url", "http://127.0.0.1:1", on]);
+    assert.equal(json.status, 1, on);
+    assert.equal(JSON.parse(json.stdout).checks[0].status, "fail", on);
+  }
+  assert.ok(attempts().every((u) => u.startsWith("http://127.0.0.1:1/")), "only the local address was ever tried");
+});
+
 // A stand-in for a Ruche deployment: just enough of the public surface for the read level, in
 // either health shape, with switches that break one rule each. `mcp` adds a remote MCP endpoint
 // and the edge descriptor on the same origin.
-function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAuthorization = false, noCors = false, mcp = null } = {}) {
+function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAuthorization = false, noCors = false, status = null, mcp = null } = {}) {
   const seen = [];
   const queue = { id: "queue0001abcdefgh", slug: "demo", name: "Demo", description: "", visibility: "public", acceptsContributors: true };
   const item = (extra = {}) => ({ id: "item0001abcdefgh", ref: "demo#1", queue: "demo", title: "Read the release notes", brief: "Say what changed.", kind: "research", status: "open", ...extra });
@@ -617,7 +720,9 @@ function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAut
       if (path.startsWith("/v1/public/items/")) return fail(404, "not_found", "No such item", cors);
       if (path.startsWith("/v1/public/trips/")) return fail(404, "not_found", "No such trip", cors);
       if (path === "/v1/public/status" && features.includes("status")) {
-        return send(200, { ok: true, status: "ok", version: "0.3.0", checks: [{ id: "database", ok: true }, { id: "reaper", ok: true, lagSeconds: 4 }, { id: "verify_expiry", ok: true, lagSeconds: 9 }, { id: "watcher", ok: true, lagSeconds: 120 }], time: Date.now() }, cors);
+        const honest = { ok: true, status: "ok", version: "0.3.0", checks: [{ id: "database", ok: true }, { id: "reaper", ok: true, lagSeconds: 4 }, { id: "verify_expiry", ok: true, lagSeconds: 9 }, { id: "watcher", ok: true, lagSeconds: 120 }], time: Date.now() };
+        // `status` changes the honest answer: a deployment whose status answer is wrong, or one that is truly behind.
+        return send(200, status ? status(honest) : honest, cors);
       }
       if (path === "/v1/public/known" && features.includes("panal")) return send(200, { ok: true, facts: [] }, cors);
     }
@@ -696,6 +801,65 @@ test("a deployment that breaks a public rule fails the check that names it", asy
     } finally {
       await s.close();
     }
+  }
+});
+
+test("the status check wants all four checks, and a status that follows from them", async () => {
+  const late = (id) => (j) => ({ ...j, status: "degraded", checks: j.checks.map((c) => (c.id === id ? { ...c, ok: false, lagSeconds: 7200 } : c)) });
+  const cases = [
+    // A watcher that fell behind, said so: degraded is an honest answer and passes.
+    ["one check failing, degraded", late("watcher"), "pass"],
+    ["the database unreachable, degraded", (j) => ({ ...j, status: "degraded", checks: j.checks.map((c) => (c.id === "database" ? { id: c.id, ok: false } : { ...c, ok: false, lagSeconds: null })) }), "pass"],
+    ["verify_expiry and watcher missing", (j) => ({ ...j, checks: j.checks.slice(0, 2) }), "fail"],
+    ["watcher missing", (j) => ({ ...j, checks: j.checks.filter((c) => c.id !== "watcher") }), "fail"],
+    ["verify_expiry missing", (j) => ({ ...j, checks: j.checks.filter((c) => c.id !== "verify_expiry") }), "fail"],
+    ["degraded while every check is ok", (j) => ({ ...j, status: "degraded" }), "fail"],
+    ["two checks, and degraded while both are ok", (j) => ({ ...j, status: "degraded", checks: j.checks.slice(0, 2) }), "fail"],
+    ["ok while a check is failing", (j) => ({ ...late("reaper")(j), status: "ok" }), "fail"],
+  ];
+  for (const [what, status, want] of cases) {
+    const s = await standIn({ features: ["status"], status });
+    try {
+      const report = await run({ url: s.url });
+      assert.equal(statusOf(report, "status.shape"), want, `${what}: ${report.checks.find((c) => c.id === "status.shape").detail}`);
+      assert.deepEqual(failures(report).filter((f) => !f.startsWith("status.shape")), [], what);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test("a run handed a stop signal starts nothing more, and a read run has nothing to take away", async () => {
+  const s = await standIn({ features: ["status", "pulse"] });
+  try {
+    const stop = new AbortController();
+    let sentBefore = -1;
+    const report = await run({
+      url: s.url,
+      signal: stop.signal,
+      onCheck: (c) => {
+        if (c.id !== "public.queues") return;
+        sentBefore = s.seen.length;
+        stop.abort("SIGINT");
+      },
+    });
+    assert.equal(report.interrupted, "SIGINT");
+    assert.equal(report.ok, false, "a run that was cut short is not a pass");
+    assert.equal(report.cleanup, undefined, "the read level makes nothing, so it cleans nothing");
+    assert.equal(report.checks.at(-1).id, "public.queues");
+    assert.deepEqual(failures(report), []);
+    assert.equal(s.seen.length, sentBefore, "no request was sent after the stop");
+    // A signal already raised before the run began: no check runs at all.
+    const before = s.seen.length;
+    const never = await run({ url: s.url, signal: AbortSignal.abort("SIGTERM") });
+    assert.deepEqual({ interrupted: never.interrupted, ok: never.ok, checks: never.checks.length }, { interrupted: "SIGTERM", ok: false, checks: 0 });
+    assert.equal(s.seen.length, before);
+    // And with no signal, or one never raised, the report says nothing about being stopped.
+    const whole = await run({ url: s.url, signal: new AbortController().signal });
+    assert.equal("interrupted" in whole, false);
+    assert.equal(whole.ok, true);
+  } finally {
+    await s.close();
   }
 });
 

@@ -184,7 +184,7 @@ diagrams a terminal state has a double border.
 <!-- contract:machines -->
 ### Item
 
-Starts as `open`.
+Since 0.1.0. Starts as `open`.
 
 ```mermaid
 flowchart LR
@@ -263,7 +263,7 @@ flowchart LR
 
 ### Claim
 
-Starts as `active`.
+Since 0.1.0. Starts as `active`.
 
 ```mermaid
 flowchart LR
@@ -296,7 +296,7 @@ flowchart LR
 
 ### Finding: review
 
-Starts as `pending`.
+Since 0.1.0. Starts as `pending`.
 
 ```mermaid
 flowchart LR
@@ -326,7 +326,7 @@ flowchart LR
 
 ### Finding: visibility
 
-Starts as `private`.
+Since 0.1.0. Starts as `private`.
 
 ```mermaid
 flowchart LR
@@ -350,7 +350,7 @@ flowchart LR
 
 ### Verification task
 
-Part of the feature `verify`. Starts as `active`.
+Part of the feature `verify`, since 0.3.0. Starts as `active`.
 
 ```mermaid
 flowchart LR
@@ -380,7 +380,7 @@ flowchart LR
 
 ### Assertion check
 
-Part of the feature `verify`. Starts as `open`.
+Part of the feature `verify`, since 0.3.0. Starts as `open`.
 
 ```mermaid
 flowchart LR
@@ -447,7 +447,7 @@ flowchart LR
 
 ### Known fact
 
-Part of the feature `panal`. Starts as `live`.
+Part of the feature `panal`, since 0.3.0. Starts as `live`.
 
 ```mermaid
 flowchart LR
@@ -601,68 +601,68 @@ What the chain shows, and what it does not:
 Numbers a client can plan around. Lowering one is a breaking change.
 
 <!-- contract:limits -->
-| Id | What | Value | Feature |
-|---|---|---|---|
-| `lease.default` | Lease when a claim names none, in minutes | 20 |  |
-| `lease.max` | Longest lease one claim or heartbeat may ask for, in minutes | 120 |  |
-| `claim.hard_deadline` | Hours after which a claim can no longer be extended | 8 |  |
-| `claim.backoff` | Minutes an item waits after its first, second and later lapsed lease; after a release it waits the first | 1, 5, 30 |  |
-| `claim.cooldown` | Minutes before the identity that let go may claim the same item again | 30 |  |
-| `claim.empty_retry` | retryAfter of an empty claim, in seconds | 300 |  |
-| `claim.active` | Items one identity holds at once | 5 |  |
-| `claim.active_anonymous` | Items one anonymous identity holds at once | 2 |  |
-| `item.lapses_before_stuck` | Lapsed leases that park an item as stuck | 3 |  |
-| `item.max_parallel` | Most slots one item may offer | 10 |  |
-| `body.max_bytes` | Largest request body, in bytes | 65536 |  |
-| `text.title` | Characters in a title | 160 |  |
-| `text.brief` | Characters in a brief | 4000 |  |
-| `text.context` | Characters in the owner-only context | 8000 |  |
-| `text.summary` | Characters in a finding's summary | 600 |  |
-| `text.body` | Characters in a finding's body | 20000 |  |
-| `text.note` | Characters in a note or a release reason | 1000 |  |
-| `text.url` | Characters in a URL | 2048 |  |
-| `list.links` | Evidence links on a finding | 20 |  |
-| `list.tags` | Tags on an item | 8 |  |
-| `list.assertions` | Assertions on a finding | 30 |  |
-| `text.assertion` | Characters in an assertion | 400 |  |
-| `text.quote` | Characters in a quote, at most | 300 |  |
-| `text.quote_min` | Characters in a quote, at least | 12 |  |
-| `list.steps` | Steps on a checklist | 30 |  |
-| `request_id.max` | Characters in a requestId | 80 |  |
-| `events.page` | Events one page returns, at most | 200 |  |
-| `events.detail` | Characters of an event's detail that are kept and hashed | 500 |  |
-| `owner.queues` | Queues per owner | 50 |  |
-| `owner.items_per_queue` | Items per queue | 5000 |  |
-| `owner.keys` | Live keys per owner | 25 |  |
-| `keyless.queues` | Queues per owner without an account | 10 |  |
-| `keyless.items_per_queue` | Items per queue for an owner without an account | 500 |  |
-| `keyless.keys` | Live keys per owner without an account | 10 |  |
-| `identity.live_keys` | Live keys one anonymous identity keeps; the oldest is retired first | 10 |  |
-| `rate.claim` | Claims per caller per hour | 120 |  |
-| `rate.heartbeat` | Heartbeats and releases per caller per hour | 900 |  |
-| `rate.submit` | Findings per caller per hour | 60 |  |
-| `rate.submit_anonymous` | Findings per hour for a key nobody vouches for | 20 |  |
-| `rate.post` | Items filed per caller per hour | 300 |  |
-| `rate.write` | Other writes per caller per hour | 600 |  |
-| `rate.register` | Contributor registrations per hour, whole service | 1000 |  |
-| `rate.register_address` | Contributor registrations per hour, per address | 10 |  |
-| `rate.owner_register` | Owner registrations per hour, whole service | 300 |  |
-| `rate.owner_register_address` | Owner registrations per hour, per address | 5 |  |
-| `rate.owner_recover_address` | Owner recoveries per hour, per address | 10 |  |
-| `rate.unlock_miss` | Wrong passphrases per caller per hour | 10 |  |
-| `rate.unlock_miss_queue` | Wrong passphrases per queue per hour, from keys nobody vouches for | 100 |  |
-| `rate.verify` | Verification calls per account per hour | 300 | `verify` |
-| `rate.verify_anonymous` | Verification calls per hour for a key nobody vouches for | 60 | `verify` |
-| `verify.lease_default` | Lease of a verification task when none is named, in minutes | 15 | `verify` |
-| `verify.lease_max` | Longest lease of a verification task, in minutes | 60 | `verify` |
-| `verify.active` | Verification tasks one account holds at once | 3 | `verify` |
-| `verify.evidence` | Evidence URLs on a verdict | 5 | `verify` |
-| `verify.confirm` | Belief at which an assertion is confirmed | 0.95 | `verify` |
-| `verify.refute` | Belief at which an assertion is refuted | 0.15 | `verify` |
-| `verify.cap` | Counted verdicts after which an undecided assertion is disputed | 3 | `verify` |
-| `verify.serve_cap` | Identities served after which an undecided assertion is disputed | 6 | `verify` |
-| `budget.usd_max` | Largest budget an item may name, in US dollars | 100 | `lending` |
-| `budget.minutes_max` | Largest budget an item may name, in minutes | 480 | `lending` |
+| Id | What | Value | Feature | Since |
+|---|---|---|---|---|
+| `lease.default` | Lease when a claim names none, in minutes | 20 |  | 0.1.0 |
+| `lease.max` | Longest lease one claim or heartbeat may ask for, in minutes | 120 |  | 0.1.0 |
+| `claim.hard_deadline` | Hours after which a claim can no longer be extended | 8 |  | 0.1.0 |
+| `claim.backoff` | Minutes an item waits after its first, second and later lapsed lease; after a release it waits the first | 1, 5, 30 |  | 0.1.0 |
+| `claim.cooldown` | Minutes before the identity that let go may claim the same item again | 30 |  | 0.1.0 |
+| `claim.empty_retry` | retryAfter of an empty claim, in seconds | 300 |  | 0.1.0 |
+| `claim.active` | Items one identity holds at once | 5 |  | 0.1.0 |
+| `claim.active_anonymous` | Items one anonymous identity holds at once | 2 |  | 0.1.0 |
+| `item.lapses_before_stuck` | Lapsed leases that park an item as stuck | 3 |  | 0.1.0 |
+| `item.max_parallel` | Most slots one item may offer | 10 |  | 0.1.0 |
+| `body.max_bytes` | Largest request body, in bytes | 65536 |  | 0.1.0 |
+| `text.title` | Characters in a title | 160 |  | 0.1.0 |
+| `text.brief` | Characters in a brief | 4000 |  | 0.1.0 |
+| `text.context` | Characters in the owner-only context | 8000 |  | 0.1.0 |
+| `text.summary` | Characters in a finding's summary | 600 |  | 0.1.0 |
+| `text.body` | Characters in a finding's body | 20000 |  | 0.1.0 |
+| `text.note` | Characters in a note or a release reason | 1000 |  | 0.1.0 |
+| `text.url` | Characters in a URL | 2048 |  | 0.1.0 |
+| `list.links` | Evidence links on a finding | 20 |  | 0.1.0 |
+| `list.tags` | Tags on an item | 8 |  | 0.1.0 |
+| `list.assertions` | Assertions on a finding | 30 |  | 0.1.0 |
+| `text.assertion` | Characters in an assertion | 400 |  | 0.1.0 |
+| `text.quote` | Characters in a quote, at most | 300 |  | 0.1.0 |
+| `text.quote_min` | Characters in a quote, at least | 12 |  | 0.1.0 |
+| `list.steps` | Steps on a checklist | 30 |  | 0.1.0 |
+| `request_id.max` | Characters in a requestId | 80 |  | 0.1.0 |
+| `events.page` | Events one page returns, at most | 200 |  | 0.1.0 |
+| `events.detail` | Characters of an event's detail that are kept and hashed | 500 |  | 0.1.0 |
+| `owner.queues` | Queues per owner | 50 |  | 0.1.0 |
+| `owner.items_per_queue` | Items per queue | 5000 |  | 0.1.0 |
+| `owner.keys` | Live keys per owner | 25 |  | 0.1.0 |
+| `keyless.queues` | Queues per owner without an account | 10 |  | 0.1.0 |
+| `keyless.items_per_queue` | Items per queue for an owner without an account | 500 |  | 0.1.0 |
+| `keyless.keys` | Live keys per owner without an account | 10 |  | 0.1.0 |
+| `identity.live_keys` | Live keys one anonymous identity keeps; the oldest is retired first | 10 |  | 0.1.0 |
+| `rate.claim` | Claims per caller per hour | 120 |  | 0.1.0 |
+| `rate.heartbeat` | Heartbeats and releases per caller per hour | 900 |  | 0.1.0 |
+| `rate.submit` | Findings per caller per hour | 60 |  | 0.1.0 |
+| `rate.submit_anonymous` | Findings per hour for a key nobody vouches for | 20 |  | 0.1.0 |
+| `rate.post` | Items filed per caller per hour | 300 |  | 0.1.0 |
+| `rate.write` | Other writes per caller per hour | 600 |  | 0.1.0 |
+| `rate.register` | Contributor registrations per hour, whole service | 1000 |  | 0.1.0 |
+| `rate.register_address` | Contributor registrations per hour, per address | 10 |  | 0.1.0 |
+| `rate.owner_register` | Owner registrations per hour, whole service | 300 |  | 0.1.0 |
+| `rate.owner_register_address` | Owner registrations per hour, per address | 5 |  | 0.1.0 |
+| `rate.owner_recover_address` | Owner recoveries per hour, per address | 10 |  | 0.1.0 |
+| `rate.unlock_miss` | Wrong passphrases per caller per hour | 10 |  | 0.1.0 |
+| `rate.unlock_miss_queue` | Wrong passphrases per queue per hour, from keys nobody vouches for | 100 |  | 0.1.0 |
+| `rate.verify` | Verification calls per account per hour | 300 | `verify` | 0.3.0 |
+| `rate.verify_anonymous` | Verification calls per hour for a key nobody vouches for | 60 | `verify` | 0.3.0 |
+| `verify.lease_default` | Lease of a verification task when none is named, in minutes | 15 | `verify` | 0.3.0 |
+| `verify.lease_max` | Longest lease of a verification task, in minutes | 60 | `verify` | 0.3.0 |
+| `verify.active` | Verification tasks one account holds at once | 3 | `verify` | 0.3.0 |
+| `verify.evidence` | Evidence URLs on a verdict | 5 | `verify` | 0.3.0 |
+| `verify.confirm` | Belief at which an assertion is confirmed | 0.95 | `verify` | 0.3.0 |
+| `verify.refute` | Belief at which an assertion is refuted | 0.15 | `verify` | 0.3.0 |
+| `verify.cap` | Counted verdicts after which an undecided assertion is disputed | 3 | `verify` | 0.3.0 |
+| `verify.serve_cap` | Identities served after which an undecided assertion is disputed | 6 | `verify` | 0.3.0 |
+| `budget.usd_max` | Largest budget an item may name, in US dollars | 100 | `lending` | 0.3.0 |
+| `budget.minutes_max` | Largest budget an item may name, in minutes | 480 | `lending` | 0.3.0 |
 <!-- /contract:limits -->
 
 The hourly rates count the caller, and the window is the clock hour. They are the service's own.
@@ -837,6 +837,14 @@ of the account. It does leave a revoked key in the account's key list and, where
 lists `panal`, one known fact about a page on `example.com` in the account's store: archiving the
 queue removes neither. `--erase-owner` erases the whole account as well, and only an account that
 held no queue when the run began: one that did is left alone, and the check is reported as `skip`.
+
+A work run stopped with `SIGINT` (Ctrl-C) or `SIGTERM` does not leave its queue on the board or its
+key working. It finishes the request in flight, starts no further check, revokes the key it minted,
+erases its two identities and its queue where the deployment lists `erase` (it archives the queue
+otherwise), and exits `130` or `143`. What it could not take away it names on stderr, under
+`Left behind`, and in the JSON report under `cleanup.left`. The same signal a second time exits at
+once and names what the run had made.
+
 It checks:
 
 - a retry by `requestId` replays a claim and a submit,
@@ -849,6 +857,8 @@ It checks:
 - a finding is private to its author and the owner until a person publishes it, no key can
   publish, and nothing is published before it is accepted,
 - a master key is refused on the agent routes and an agent key on the owner routes,
+- a public route gives the master key, the owner's agent key and a contributor key exactly the
+  answer it gives a caller with no key, a private item's `404` included,
 - the cap on items held at once,
 - the events cursor only moves forward, and the chain recomputes to the head.
 

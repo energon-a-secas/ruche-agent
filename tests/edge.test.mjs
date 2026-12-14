@@ -152,6 +152,36 @@ test("/v1 answers 429 when its limiter refuses, and registration has a tighter o
   assert.equal(calls.length, 0, "a refused request never reaches the service");
 });
 
+test("the registration limiter counts every spelling the service routes to registration", async () => {
+  // The service drops trailing slashes before it matches a path (convex/http.ts), so these are
+  // the registration routes too. The URL parser has already folded dot segments away by here.
+  const register = (path) => get(path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" }, body: "{}" });
+  const spellings = ["/v1/agents/register", "/v1/agents/register/", "/v1/agents/register//", "/v1/agents/register/.", "/v1/agents/x/../register/", "/v1/owners/register", "/v1/owners/register/", "/v1/owners/register///", "/v1/agents/register/?x=1"];
+  env.REGISTER_LIMITER = limiter(false);
+  for (const path of spellings) {
+    const res = await register(path);
+    assert.equal(res.status, 429, path);
+    assert.match((await res.json()).error.message, /Registration is limited to 3 a minute/, path);
+  }
+  assert.equal(env.REGISTER_LIMITER.keys.length, spellings.length, "each one was counted");
+  assert.equal(calls.length, 0, "and none reached the service");
+
+  // Allowed, the request goes on as it was spelt: the edge counts it, the service routes it.
+  env.REGISTER_LIMITER = limiter();
+  assert.equal((await register("/v1/agents/register/")).status, 200);
+  assert.deepEqual(env.REGISTER_LIMITER.keys, ["203.0.113.7"]);
+  assert.equal(calls[0].url, `${UPSTREAM}/v1/agents/register/`);
+  assert.equal(calls[0].headers["x-ruche-ip"], "203.0.113.7");
+
+  // What the service does not route to registration spends none of that budget.
+  calls = [];
+  env.REGISTER_LIMITER = limiter(false);
+  for (const path of ["/v1/agents/registered", "/v1/agents/register/extra", "/v1/agents/%72egister", "/v1/agents/register%2F", "/v1/Agents/register", "/v1//agents/register", "/v1/agents", "/v1/me/"]) {
+    assert.equal((await register(path)).status, 200, path);
+  }
+  assert.deepEqual(env.REGISTER_LIMITER.keys, []);
+});
+
 // ── /mcp: the transport ───────────────────────────────────────────────────────
 
 test("/mcp counts by a digest of the key when there is one, else by address, and 429s on its own limiter", async () => {
@@ -532,6 +562,25 @@ test("what the service does not serve is refused at the edge, and the planner to
   assert.equal(refused.error.code, -32602);
   assert.equal(refused.error.message, "Unknown tool: ruche_add_item");
   assert.deepEqual(upstreamCalls(), []);
+});
+
+test("an id that is half a character is a tool error in a 200, with or without a key, and never a 500", async () => {
+  // A lone surrogate cannot be percent-encoded. It used to throw inside the tool, and anyone
+  // could make the public endpoint answer HTTP 500 with it.
+  for (const [name, args, key] of [
+    ["ruche_overview", { queue: "\ud800" }, BEARER],
+    ["ruche_show", { itemId: "\udfff" }, BEARER],
+    ["ruche_claim_item", { itemId: "x\ud800y" }, BEARER],
+    ["ruche_overview", { queue: "\ud800" }, undefined],
+  ]) {
+    const res = await callTool(name, args, { key });
+    assert.equal(res.status, 200, name);
+    const body = await res.json();
+    assert.equal(body.error, undefined, name);
+    assert.equal(body.result.isError, true, name);
+    assert.equal(envelope(body).error.code, "bad_field", name);
+  }
+  assert.deepEqual(upstreamCalls(), [], "nothing was sent to the service");
 });
 
 test("the harness is the calling client's name, and nothing about one request reaches the next", async () => {

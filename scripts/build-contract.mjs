@@ -200,13 +200,17 @@ export function buildProtocolData(P = PROTOCOL) {
     name: P.name,
     version: P.version,
     errors: P.errors.map((e) => ({ code: e.code, status: e.status, meaning: e.meaning })),
+    // `feature` and `since` on a machine or a limit: the page labels what a deployment at an
+    // older release, or one that does not list the feature, has no record of.
     machines: P.machines.map((m) => ({
       id: m.id,
       title: m.title,
+      feature: m.feature ?? null,
+      since: m.since,
       states: m.states.map((s) => ({ id: s.id, label: s.label, terminal: s.terminal, note: s.note })),
       transitions: m.transitions.map((t) => ({ from: t.from, to: t.to, by: t.by, when: t.when })),
     })),
-    limits: P.limits.map((l) => ({ id: l.id, label: l.label, value: showValue(l.value) })),
+    limits: P.limits.map((l) => ({ id: l.id, label: l.label, value: showValue(l.value), feature: l.feature ?? null, since: l.since })),
     routes: P.routes.map((r) => ({ method: r.method, path: r.path, auth: r.auth, feature: r.feature ?? null, since: r.since, summary: r.summary })),
     hash: { formula: P.hash.formula, genesis: P.hash.genesis, vector: { input: P.hash.vector.input, hash: P.hash.vector.hash } },
     reserved: P.reserved.map((x) => ({ name: x.name, note: x.note })),
@@ -275,7 +279,7 @@ function machineBlock(m) {
   return [
     `### ${m.title}`,
     '',
-    m.feature ? `Part of the feature ${code(m.feature)}. Starts as ${code(m.initial)}.` : `Starts as ${code(m.initial)}.`,
+    m.feature ? `Part of the feature ${code(m.feature)}, since ${m.since}. Starts as ${code(m.initial)}.` : `Since ${m.since}. Starts as ${code(m.initial)}.`,
     '',
     diagram(m),
     '',
@@ -314,8 +318,8 @@ export function docBlocks(P = PROTOCOL) {
   ].join('\n');
 
   blocks.limits = table(
-    ['Id', 'What', 'Value', 'Feature'],
-    P.limits.map((l) => [code(l.id), l.label, showValue(l.value), l.feature ? code(l.feature) : '']),
+    ['Id', 'What', 'Value', 'Feature', 'Since'],
+    P.limits.map((l) => [code(l.id), l.label, showValue(l.value), l.feature ? code(l.feature) : '', l.since]),
   );
 
   blocks.routes = table(

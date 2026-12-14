@@ -58,13 +58,15 @@ const ERRORS = [
 // the owner's keys), person (the owner in the console or with the master key, never an agent key)
 // and service (timers and the service's own rules). `terminal` marks a state where the record's
 // course is over: no agent and no timer moves it on, and a transition that leaves it is the
-// owner's doing. `feature` on a machine says which feature it belongs to.
+// owner's doing. `feature` on a machine says which feature it belongs to, null when none, and
+// `since` the release it came with: a deployment at 0.1.0 has no record of a 0.3.0 machine.
 const MACHINES = [
   {
     id: "item",
     title: "Item",
     initial: "open",
     feature: null,
+    since: "0.1.0",
     states: [
       { id: "open", label: "Open", terminal: false, note: "Claimable while a slot is free and no back-off is running." },
       { id: "in_progress", label: "In progress", terminal: false, note: "At least one claim is active. Still claimable while slots remain." },
@@ -108,6 +110,7 @@ const MACHINES = [
     title: "Claim",
     initial: "active",
     feature: null,
+    since: "0.1.0",
     states: [
       { id: "active", label: "Active", terminal: false, note: "The lease is held. Heartbeats extend it, never past the hard deadline." },
       { id: "submitted", label: "Submitted", terminal: true, note: "A finding was handed in. The claim cannot act again." },
@@ -127,6 +130,7 @@ const MACHINES = [
     title: "Finding: review",
     initial: "pending",
     feature: null,
+    since: "0.1.0",
     states: [
       { id: "pending", label: "Pending", terminal: false, note: "Waiting for the owner. A finding the owner writes in person starts accepted." },
       { id: "accepted", label: "Accepted", terminal: true, note: "The owner took it. Only an accepted finding can be published." },
@@ -144,6 +148,7 @@ const MACHINES = [
     title: "Finding: visibility",
     initial: "private",
     feature: null,
+    since: "0.1.0",
     states: [
       { id: "private", label: "Private", terminal: false, note: "Seen by its author and the owner side. Every finding starts here." },
       { id: "public", label: "Public", terminal: false, note: "Shown on the public routes with its author." },
@@ -158,6 +163,7 @@ const MACHINES = [
     title: "Verification task",
     initial: "active",
     feature: "verify",
+    since: "0.3.0",
     states: [
       { id: "active", label: "Active", terminal: false, note: "Served to one key under a lease of its own. The server chose the assertion." },
       { id: "submitted", label: "Submitted", terminal: true, note: "A verdict was given: supported, refuted or insufficient." },
@@ -175,6 +181,7 @@ const MACHINES = [
     title: "Assertion check",
     initial: "open",
     feature: "verify",
+    since: "0.3.0",
     states: [
       { id: "open", label: "Open", terminal: false, note: "Waiting for verdicts from verifiers outside the queue. An assertion on a queue without verification has no check at all." },
       { id: "confirmed", label: "Confirmed", terminal: true, note: "Belief crossed the confirm line with a supporting verdict from someone other than the author. Later verdicts are recorded and decide nothing." },
@@ -211,6 +218,7 @@ const MACHINES = [
     title: "Known fact",
     initial: "live",
     feature: "panal",
+    since: "0.3.0",
     states: [
       { id: "live", label: "Live", terminal: false, note: "Its evidence holds. It can be looked up and cited as known." },
       { id: "in_doubt", label: "In doubt", terminal: false, note: "Something it rests on changed, went away or was refuted. It cannot be cited until it is live again." },
@@ -230,69 +238,69 @@ const MACHINES = [
   },
 ];
 
-// Numbers a client can plan around. `source` is the constant in the service; `feature` is set when
-// the number belongs to one.
+// Numbers a client can plan around. `source` is the constant in the service; `feature` is the
+// feature the number belongs to, null when none; `since` is the release it came with.
 const LIMITS = [
-  { id: "lease.default", label: "Lease when a claim names none, in minutes", value: 20, source: "validate.LIMITS.leaseDefaultMin" },
-  { id: "lease.max", label: "Longest lease one claim or heartbeat may ask for, in minutes", value: 120, source: "validate.LIMITS.leaseMaxMin" },
-  { id: "claim.hard_deadline", label: "Hours after which a claim can no longer be extended", value: 8, source: "validate.LIMITS.claimMaxHours" },
-  { id: "claim.backoff", label: "Minutes an item waits after its first, second and later lapsed lease; after a release it waits the first", value: [1, 5, 30], source: "validate.LIMITS.backoffMin" },
-  { id: "claim.cooldown", label: "Minutes before the identity that let go may claim the same item again", value: 30, source: "validate.LIMITS.reclaimCooldownMin" },
-  { id: "claim.empty_retry", label: "retryAfter of an empty claim, in seconds", value: 300, source: "validate.LIMITS.emptyRetrySec" },
-  { id: "claim.active", label: "Items one identity holds at once", value: 5, source: "validate.LIMITS.activeClaimsPerKey" },
-  { id: "claim.active_anonymous", label: "Items one anonymous identity holds at once", value: 2, source: "validate.LIMITS.activeClaimsPerAnonKey" },
-  { id: "item.lapses_before_stuck", label: "Lapsed leases that park an item as stuck", value: 3, source: "ops.LAPSES_BEFORE_STUCK" },
-  { id: "item.max_parallel", label: "Most slots one item may offer", value: 10, source: "validate.LIMITS.maxParallel" },
-  { id: "body.max_bytes", label: "Largest request body, in bytes", value: 65536, source: "http.MAX_BODY" },
-  { id: "text.title", label: "Characters in a title", value: 160, source: "validate.LIMITS.title" },
-  { id: "text.brief", label: "Characters in a brief", value: 4000, source: "validate.LIMITS.brief" },
-  { id: "text.context", label: "Characters in the owner-only context", value: 8000, source: "validate.LIMITS.context" },
-  { id: "text.summary", label: "Characters in a finding's summary", value: 600, source: "validate.LIMITS.summary" },
-  { id: "text.body", label: "Characters in a finding's body", value: 20000, source: "validate.LIMITS.body" },
-  { id: "text.note", label: "Characters in a note or a release reason", value: 1000, source: "validate.LIMITS.note" },
-  { id: "text.url", label: "Characters in a URL", value: 2048, source: "validate.LIMITS.url" },
-  { id: "list.links", label: "Evidence links on a finding", value: 20, source: "validate.LIMITS.links" },
-  { id: "list.tags", label: "Tags on an item", value: 8, source: "validate.LIMITS.tags" },
-  { id: "list.assertions", label: "Assertions on a finding", value: 30, source: "claims.CLAIM_LIMITS.claims" },
-  { id: "text.assertion", label: "Characters in an assertion", value: 400, source: "claims.CLAIM_LIMITS.text" },
-  { id: "text.quote", label: "Characters in a quote, at most", value: 300, source: "claims.CLAIM_LIMITS.quote" },
-  { id: "text.quote_min", label: "Characters in a quote, at least", value: 12, source: "claims.CLAIM_LIMITS.minQuote" },
-  { id: "list.steps", label: "Steps on a checklist", value: 30, source: "steps.STEP_LIMITS.steps" },
-  { id: "request_id.max", label: "Characters in a requestId", value: 80, source: "ops.requestId" },
-  { id: "events.page", label: "Events one page returns, at most", value: 200, source: "ops.eventsPage" },
-  { id: "events.detail", label: "Characters of an event's detail that are kept and hashed", value: 500, source: "ops.eventDetail" },
-  { id: "owner.queues", label: "Queues per owner", value: 50, source: "validate.LIMITS.queuesPerOwner" },
-  { id: "owner.items_per_queue", label: "Items per queue", value: 5000, source: "validate.LIMITS.itemsPerQueue" },
-  { id: "owner.keys", label: "Live keys per owner", value: 25, source: "validate.LIMITS.keysPerOwner" },
-  { id: "keyless.queues", label: "Queues per owner without an account", value: 10, source: "validate.LIMITS.keylessQueues" },
-  { id: "keyless.items_per_queue", label: "Items per queue for an owner without an account", value: 500, source: "validate.LIMITS.keylessItemsPerQueue" },
-  { id: "keyless.keys", label: "Live keys per owner without an account", value: 10, source: "validate.LIMITS.keylessKeys" },
-  { id: "identity.live_keys", label: "Live keys one anonymous identity keeps; the oldest is retired first", value: 10, source: "ops.LIVE_KEYS_PER_TRIP" },
-  { id: "rate.claim", label: "Claims per caller per hour", value: 120, source: "rate.RATES.claim" },
-  { id: "rate.heartbeat", label: "Heartbeats and releases per caller per hour", value: 900, source: "rate.RATES.heartbeat" },
-  { id: "rate.submit", label: "Findings per caller per hour", value: 60, source: "rate.RATES.submit" },
-  { id: "rate.submit_anonymous", label: "Findings per hour for a key nobody vouches for", value: 20, source: "rate.RATES.submitAnon" },
-  { id: "rate.post", label: "Items filed per caller per hour", value: 300, source: "rate.RATES.post" },
-  { id: "rate.write", label: "Other writes per caller per hour", value: 600, source: "rate.RATES.write" },
-  { id: "rate.register", label: "Contributor registrations per hour, whole service", value: 1000, source: "rate.RATES.register" },
-  { id: "rate.register_address", label: "Contributor registrations per hour, per address", value: 10, source: "rate.RATES.registerIp" },
-  { id: "rate.owner_register", label: "Owner registrations per hour, whole service", value: 300, source: "rate.RATES.ownerRegister" },
-  { id: "rate.owner_register_address", label: "Owner registrations per hour, per address", value: 5, source: "rate.RATES.ownerRegisterIp" },
-  { id: "rate.owner_recover_address", label: "Owner recoveries per hour, per address", value: 10, source: "rate.RATES.ownerRecoverIp" },
-  { id: "rate.unlock_miss", label: "Wrong passphrases per caller per hour", value: 10, source: "rate.RATES.unlockMiss" },
-  { id: "rate.unlock_miss_queue", label: "Wrong passphrases per queue per hour, from keys nobody vouches for", value: 100, source: "rate.RATES.unlockMissQueue" },
-  { id: "rate.verify", label: "Verification calls per account per hour", value: 300, source: "rate.RATES.verify", feature: "verify" },
-  { id: "rate.verify_anonymous", label: "Verification calls per hour for a key nobody vouches for", value: 60, source: "rate.RATES.verifyAnon", feature: "verify" },
-  { id: "verify.lease_default", label: "Lease of a verification task when none is named, in minutes", value: 15, source: "verify.VERIFY.leaseDefaultMin", feature: "verify" },
-  { id: "verify.lease_max", label: "Longest lease of a verification task, in minutes", value: 60, source: "verify.VERIFY.leaseMaxMin", feature: "verify" },
-  { id: "verify.active", label: "Verification tasks one account holds at once", value: 3, source: "verify.VERIFY.maxActive", feature: "verify" },
-  { id: "verify.evidence", label: "Evidence URLs on a verdict", value: 5, source: "verify.VERIFY.evidenceMax", feature: "verify" },
-  { id: "verify.confirm", label: "Belief at which an assertion is confirmed", value: 0.95, source: "verify.VERIFY.confirm", feature: "verify" },
-  { id: "verify.refute", label: "Belief at which an assertion is refuted", value: 0.15, source: "verify.VERIFY.refuteAt", feature: "verify" },
-  { id: "verify.cap", label: "Counted verdicts after which an undecided assertion is disputed", value: 3, source: "verify.VERIFY.cap", feature: "verify" },
-  { id: "verify.serve_cap", label: "Identities served after which an undecided assertion is disputed", value: 6, source: "verify.VERIFY.serveCap", feature: "verify" },
-  { id: "budget.usd_max", label: "Largest budget an item may name, in US dollars", value: 100, source: "lending.LENDING.usdMax", feature: "lending" },
-  { id: "budget.minutes_max", label: "Largest budget an item may name, in minutes", value: 480, source: "lending.LENDING.minutesMax", feature: "lending" },
+  { id: "lease.default", label: "Lease when a claim names none, in minutes", value: 20, source: "validate.LIMITS.leaseDefaultMin", feature: null, since: "0.1.0" },
+  { id: "lease.max", label: "Longest lease one claim or heartbeat may ask for, in minutes", value: 120, source: "validate.LIMITS.leaseMaxMin", feature: null, since: "0.1.0" },
+  { id: "claim.hard_deadline", label: "Hours after which a claim can no longer be extended", value: 8, source: "validate.LIMITS.claimMaxHours", feature: null, since: "0.1.0" },
+  { id: "claim.backoff", label: "Minutes an item waits after its first, second and later lapsed lease; after a release it waits the first", value: [1, 5, 30], source: "validate.LIMITS.backoffMin", feature: null, since: "0.1.0" },
+  { id: "claim.cooldown", label: "Minutes before the identity that let go may claim the same item again", value: 30, source: "validate.LIMITS.reclaimCooldownMin", feature: null, since: "0.1.0" },
+  { id: "claim.empty_retry", label: "retryAfter of an empty claim, in seconds", value: 300, source: "validate.LIMITS.emptyRetrySec", feature: null, since: "0.1.0" },
+  { id: "claim.active", label: "Items one identity holds at once", value: 5, source: "validate.LIMITS.activeClaimsPerKey", feature: null, since: "0.1.0" },
+  { id: "claim.active_anonymous", label: "Items one anonymous identity holds at once", value: 2, source: "validate.LIMITS.activeClaimsPerAnonKey", feature: null, since: "0.1.0" },
+  { id: "item.lapses_before_stuck", label: "Lapsed leases that park an item as stuck", value: 3, source: "ops.LAPSES_BEFORE_STUCK", feature: null, since: "0.1.0" },
+  { id: "item.max_parallel", label: "Most slots one item may offer", value: 10, source: "validate.LIMITS.maxParallel", feature: null, since: "0.1.0" },
+  { id: "body.max_bytes", label: "Largest request body, in bytes", value: 65536, source: "http.MAX_BODY", feature: null, since: "0.1.0" },
+  { id: "text.title", label: "Characters in a title", value: 160, source: "validate.LIMITS.title", feature: null, since: "0.1.0" },
+  { id: "text.brief", label: "Characters in a brief", value: 4000, source: "validate.LIMITS.brief", feature: null, since: "0.1.0" },
+  { id: "text.context", label: "Characters in the owner-only context", value: 8000, source: "validate.LIMITS.context", feature: null, since: "0.1.0" },
+  { id: "text.summary", label: "Characters in a finding's summary", value: 600, source: "validate.LIMITS.summary", feature: null, since: "0.1.0" },
+  { id: "text.body", label: "Characters in a finding's body", value: 20000, source: "validate.LIMITS.body", feature: null, since: "0.1.0" },
+  { id: "text.note", label: "Characters in a note or a release reason", value: 1000, source: "validate.LIMITS.note", feature: null, since: "0.1.0" },
+  { id: "text.url", label: "Characters in a URL", value: 2048, source: "validate.LIMITS.url", feature: null, since: "0.1.0" },
+  { id: "list.links", label: "Evidence links on a finding", value: 20, source: "validate.LIMITS.links", feature: null, since: "0.1.0" },
+  { id: "list.tags", label: "Tags on an item", value: 8, source: "validate.LIMITS.tags", feature: null, since: "0.1.0" },
+  { id: "list.assertions", label: "Assertions on a finding", value: 30, source: "claims.CLAIM_LIMITS.claims", feature: null, since: "0.1.0" },
+  { id: "text.assertion", label: "Characters in an assertion", value: 400, source: "claims.CLAIM_LIMITS.text", feature: null, since: "0.1.0" },
+  { id: "text.quote", label: "Characters in a quote, at most", value: 300, source: "claims.CLAIM_LIMITS.quote", feature: null, since: "0.1.0" },
+  { id: "text.quote_min", label: "Characters in a quote, at least", value: 12, source: "claims.CLAIM_LIMITS.minQuote", feature: null, since: "0.1.0" },
+  { id: "list.steps", label: "Steps on a checklist", value: 30, source: "steps.STEP_LIMITS.steps", feature: null, since: "0.1.0" },
+  { id: "request_id.max", label: "Characters in a requestId", value: 80, source: "ops.requestId", feature: null, since: "0.1.0" },
+  { id: "events.page", label: "Events one page returns, at most", value: 200, source: "ops.eventsPage", feature: null, since: "0.1.0" },
+  { id: "events.detail", label: "Characters of an event's detail that are kept and hashed", value: 500, source: "ops.eventDetail", feature: null, since: "0.1.0" },
+  { id: "owner.queues", label: "Queues per owner", value: 50, source: "validate.LIMITS.queuesPerOwner", feature: null, since: "0.1.0" },
+  { id: "owner.items_per_queue", label: "Items per queue", value: 5000, source: "validate.LIMITS.itemsPerQueue", feature: null, since: "0.1.0" },
+  { id: "owner.keys", label: "Live keys per owner", value: 25, source: "validate.LIMITS.keysPerOwner", feature: null, since: "0.1.0" },
+  { id: "keyless.queues", label: "Queues per owner without an account", value: 10, source: "validate.LIMITS.keylessQueues", feature: null, since: "0.1.0" },
+  { id: "keyless.items_per_queue", label: "Items per queue for an owner without an account", value: 500, source: "validate.LIMITS.keylessItemsPerQueue", feature: null, since: "0.1.0" },
+  { id: "keyless.keys", label: "Live keys per owner without an account", value: 10, source: "validate.LIMITS.keylessKeys", feature: null, since: "0.1.0" },
+  { id: "identity.live_keys", label: "Live keys one anonymous identity keeps; the oldest is retired first", value: 10, source: "ops.LIVE_KEYS_PER_TRIP", feature: null, since: "0.1.0" },
+  { id: "rate.claim", label: "Claims per caller per hour", value: 120, source: "rate.RATES.claim", feature: null, since: "0.1.0" },
+  { id: "rate.heartbeat", label: "Heartbeats and releases per caller per hour", value: 900, source: "rate.RATES.heartbeat", feature: null, since: "0.1.0" },
+  { id: "rate.submit", label: "Findings per caller per hour", value: 60, source: "rate.RATES.submit", feature: null, since: "0.1.0" },
+  { id: "rate.submit_anonymous", label: "Findings per hour for a key nobody vouches for", value: 20, source: "rate.RATES.submitAnon", feature: null, since: "0.1.0" },
+  { id: "rate.post", label: "Items filed per caller per hour", value: 300, source: "rate.RATES.post", feature: null, since: "0.1.0" },
+  { id: "rate.write", label: "Other writes per caller per hour", value: 600, source: "rate.RATES.write", feature: null, since: "0.1.0" },
+  { id: "rate.register", label: "Contributor registrations per hour, whole service", value: 1000, source: "rate.RATES.register", feature: null, since: "0.1.0" },
+  { id: "rate.register_address", label: "Contributor registrations per hour, per address", value: 10, source: "rate.RATES.registerIp", feature: null, since: "0.1.0" },
+  { id: "rate.owner_register", label: "Owner registrations per hour, whole service", value: 300, source: "rate.RATES.ownerRegister", feature: null, since: "0.1.0" },
+  { id: "rate.owner_register_address", label: "Owner registrations per hour, per address", value: 5, source: "rate.RATES.ownerRegisterIp", feature: null, since: "0.1.0" },
+  { id: "rate.owner_recover_address", label: "Owner recoveries per hour, per address", value: 10, source: "rate.RATES.ownerRecoverIp", feature: null, since: "0.1.0" },
+  { id: "rate.unlock_miss", label: "Wrong passphrases per caller per hour", value: 10, source: "rate.RATES.unlockMiss", feature: null, since: "0.1.0" },
+  { id: "rate.unlock_miss_queue", label: "Wrong passphrases per queue per hour, from keys nobody vouches for", value: 100, source: "rate.RATES.unlockMissQueue", feature: null, since: "0.1.0" },
+  { id: "rate.verify", label: "Verification calls per account per hour", value: 300, source: "rate.RATES.verify", feature: "verify", since: "0.3.0" },
+  { id: "rate.verify_anonymous", label: "Verification calls per hour for a key nobody vouches for", value: 60, source: "rate.RATES.verifyAnon", feature: "verify", since: "0.3.0" },
+  { id: "verify.lease_default", label: "Lease of a verification task when none is named, in minutes", value: 15, source: "verify.VERIFY.leaseDefaultMin", feature: "verify", since: "0.3.0" },
+  { id: "verify.lease_max", label: "Longest lease of a verification task, in minutes", value: 60, source: "verify.VERIFY.leaseMaxMin", feature: "verify", since: "0.3.0" },
+  { id: "verify.active", label: "Verification tasks one account holds at once", value: 3, source: "verify.VERIFY.maxActive", feature: "verify", since: "0.3.0" },
+  { id: "verify.evidence", label: "Evidence URLs on a verdict", value: 5, source: "verify.VERIFY.evidenceMax", feature: "verify", since: "0.3.0" },
+  { id: "verify.confirm", label: "Belief at which an assertion is confirmed", value: 0.95, source: "verify.VERIFY.confirm", feature: "verify", since: "0.3.0" },
+  { id: "verify.refute", label: "Belief at which an assertion is refuted", value: 0.15, source: "verify.VERIFY.refuteAt", feature: "verify", since: "0.3.0" },
+  { id: "verify.cap", label: "Counted verdicts after which an undecided assertion is disputed", value: 3, source: "verify.VERIFY.cap", feature: "verify", since: "0.3.0" },
+  { id: "verify.serve_cap", label: "Identities served after which an undecided assertion is disputed", value: 6, source: "verify.VERIFY.serveCap", feature: "verify", since: "0.3.0" },
+  { id: "budget.usd_max", label: "Largest budget an item may name, in US dollars", value: 100, source: "lending.LENDING.usdMax", feature: "lending", since: "0.3.0" },
+  { id: "budget.minutes_max", label: "Largest budget an item may name, in minutes", value: 480, source: "lending.LENDING.minutesMax", feature: "lending", since: "0.3.0" },
 ];
 
 const KINDS = ["research", "investigate", "review", "code", "docs", "other"];
@@ -643,6 +651,8 @@ const rand = (n) => randomBytes(n).toString("hex");
 const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 const isNum = (x) => typeof x === "number" && Number.isFinite(x);
 const isStr = (x) => typeof x === "string" && x.length > 0;
+// One answer as text whatever order its fields came in, to tell two answers apart.
+const canonical = (x) => JSON.stringify(x, (_k, v) => (isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
 const FEATURE_IDS = FEATURES.map((f) => f.id);
 const limit = (id) => LIMITS.find((l) => l.id === id).value;
 const MINUTE = 60_000;
@@ -656,6 +666,7 @@ export function eventHash(e) {
 const hostOf = (u) => u.hostname.toLowerCase().replace(/\.+$/, "");
 
 class Skip extends Error {}
+class Interrupted extends Error {}
 class Refused extends Error {
   constructor(message) {
     super(message);
@@ -684,7 +695,7 @@ function refused(r, status, code, what) {
   return r.json.error;
 }
 
-function makeHttp(base, { timeoutMs }) {
+function makeHttp(base, { timeoutMs, halt = () => {}, pause = sleep }) {
   const origin = base.replace(/\/+$/, "");
   return async function http(method, path, { key, auth, body, headers = {}, absolute = false } = {}) {
     const h = { "user-agent": `${RUNNER.name}/${RUNNER.version}`, accept: "application/json", ...headers };
@@ -696,6 +707,7 @@ function makeHttp(base, { timeoutMs }) {
       if (!h["content-type"]) h["content-type"] = "application/json";
     }
     for (let attempt = 0; ; attempt++) {
+      halt();
       const res = await fetch(absolute ? path : origin + path, { method, headers: h, body: payload, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
       const text = await res.text();
       let json = null;
@@ -710,7 +722,7 @@ function makeHttp(base, { timeoutMs }) {
       const wait = Number(res.headers.get("retry-after") ?? 0);
       const again = (res.status === 503 && json?.error?.code === "busy") || (res.status === 429 && wait > 0 && wait <= 65);
       if (!again || attempt >= 2) return r;
-      await sleep((res.status === 503 ? 1 : wait) * 1000 + 250);
+      await pause((res.status === 503 ? 1 : wait) * 1000 + 250);
     }
   };
 }
@@ -727,8 +739,12 @@ function makeHttp(base, { timeoutMs }) {
  *   eraseOwner       at the end of a work run on a deployment that lists erase, erase the account
  *                    behind ownerKey, and only when it held no queue before the run began
  *   onCheck          called with each check as it finishes
+ *   signal           an AbortSignal that stops the run early; its reason, when a string (such as
+ *                    "SIGINT"), is what the report says stopped it. A work run stopped this way
+ *                    takes away what it made, and the report says what it could not take away
+ *   onCleanup        called once, when that cleanup begins, with what the run had made
  */
-export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, timeoutMs = 20000 } = {}) {
+export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, signal, onCleanup, timeoutMs = 20000 } = {}) {
   if (!isStr(url)) throw new Refused("No URL: pass the API base, such as https://api.ruche.neorgon.org");
   let target;
   try {
@@ -747,7 +763,23 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     if (!/^rk_[A-Za-z0-9]{20,80}$/.test(ownerKey)) throw new Refused("RUCHE_OWNER_KEY does not look like a Ruche key (rk_...)");
   }
 
-  const http = makeHttp(url, { timeoutMs });
+  // A stop asked from outside. The request in flight is let finish, so the run knows what it
+  // made; after it nothing is sent until the cleanup begins, and no further check is started.
+  let interrupted = null;
+  let sweeping = false;
+  const stopAsked = () => signal?.aborted === true && !sweeping;
+  const stopReason = () => (typeof signal.reason === "string" && signal.reason ? signal.reason : "a signal");
+  const halt = () => {
+    if (stopAsked()) throw new Interrupted(stopReason());
+  };
+  // The wait before a retry ends early when the stop comes.
+  const pause = (ms) =>
+    new Promise((done) => {
+      if (stopAsked()) return done();
+      const t = setTimeout(done, ms);
+      if (signal && !sweeping) signal.addEventListener("abort", () => (clearTimeout(t), done()), { once: true });
+    });
+  const http = makeHttp(url, { timeoutMs, halt, pause });
   const checks = [];
   const report = {
     runner: RUNNER,
@@ -766,6 +798,10 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
   }
   /** Run one named check. `feature` makes it a skip when the deployment does not list that feature. */
   async function check(id, title, fn, { feature } = {}) {
+    if (interrupted || stopAsked()) {
+      interrupted = interrupted ?? stopReason();
+      return false;
+    }
     const group = id.split(".")[0];
     if (feature && !listed.has(feature)) {
       record({ id, group, title, status: "skip", detail: `feature ${feature} is not listed by /v1/health`, ms: 0 });
@@ -777,6 +813,11 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       record({ id, group, title, status: "pass", detail: typeof detail === "string" ? detail : "", ms: Date.now() - t0 });
       return true;
     } catch (e) {
+      if (e instanceof Interrupted) {
+        interrupted = e.message;
+        record({ id, group, title, status: "skip", detail: `not finished: the run was stopped by ${e.message}`, ms: Date.now() - t0 });
+        return false;
+      }
       const skip = e instanceof Skip;
       const detail = e?.name === "TimeoutError" ? `no answer within ${timeoutMs} ms` : String(e?.cause?.message ?? e?.message ?? e);
       record({ id, group, title, status: skip ? "skip" : "fail", detail, ms: Date.now() - t0 });
@@ -823,11 +864,25 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     expect(r.headers.get("access-control-allow-origin") === "*", `access-control-allow-origin should be *, got ${JSON.stringify(r.headers.get("access-control-allow-origin"))}`);
   });
 
-  if (level === "work") await workLevel();
-  await readLevel();
-  if (level === "work") await workFeatures();
-  if (level === "work") await workCleanup();
-  if (mcp) await mcpChecks();
+  let fault = null;
+  try {
+    if (level === "work") await workLevel();
+    await readLevel();
+    if (level === "work") await workFeatures();
+    if (level === "work") await workCleanup();
+    if (mcp) await mcpChecks();
+  } catch (e) {
+    if (e instanceof Interrupted) interrupted = e.message;
+    else fault = { thrown: e };
+  }
+  // A work run made things on someone's deployment. Stopped before its own cleanup, by a signal
+  // or by a fault of this runner or its caller, it takes them away before it says so.
+  if (level === "work" && (interrupted || fault)) report.cleanup = await sweep();
+  if (fault) {
+    if (fault.thrown instanceof Error && report.cleanup) fault.thrown.cleanup = report.cleanup;
+    throw fault.thrown;
+  }
+  if (interrupted) report.interrupted = interrupted;
 
   report.finishedAt = new Date().toISOString();
   report.summary = {
@@ -835,9 +890,65 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     failed: checks.filter((c) => c.status === "fail").length,
     skipped: checks.filter((c) => c.status === "skip").length,
   };
-  report.ok = report.summary.failed === 0;
+  report.ok = report.summary.failed === 0 && !interrupted;
   report.checks = checks;
   return report;
+
+  // ── A work run that stops early: revoke its key, erase or archive its queue ──
+  // By what the run asked for, not by what was answered: a queue or a key whose answer never
+  // arrived is looked for all the same. Returns what was done and, by name, what was not.
+  async function sweep() {
+    sweeping = true;
+    const cleaned = [];
+    const left = [];
+    const made = S.made;
+    if (!made) return { cleaned, left };
+    if (onCleanup) onCleanup([...(made.queue ? [`the queue ${made.queue}`] : []), ...(made.key ? [`the key "${made.key}"`] : []), ...made.identities.map((who) => `the identity ${who.display}`)]);
+    const send = async (method, path, o) => {
+      try {
+        return await http(method, path, o);
+      } catch (e) {
+        return { unanswered: e?.name === "TimeoutError" ? `no answer within ${timeoutMs} ms` : String(e?.cause?.message ?? e?.message ?? e) };
+      }
+    };
+    const told = (r) => r.unanswered ?? describe(r);
+    const fine = (r) => !r.unanswered && r.status === 200 && r.json?.ok === true;
+    const isCode = (r, status, code) => !r.unanswered && r.status === status && r.json?.error?.code === code;
+
+    // The key first: of what the run made, it alone can act for the owner.
+    if (made.key) {
+      const list = await send("GET", "/v1/owner/keys", { key: ownerKey });
+      if (!fine(list) || !Array.isArray(list.json.keys)) left.push(`the key "${made.key}" may still work: the account's keys could not be read (${told(list)})`);
+      else {
+        for (const k of list.json.keys.filter((x) => x.label === made.key && !x.revoked)) {
+          const r = await send("POST", `/v1/owner/keys/${k.id}/revoke`, { key: ownerKey, body: {} });
+          if (fine(r)) cleaned.push(`revoked the key "${made.key}"`);
+          else left.push(`the key "${made.key}" still works: revoking it answered ${told(r)}`);
+        }
+      }
+    }
+    // The identities, where the deployment erases: a finished run erases them there too. One
+    // already erased answers 401 and is nothing to report.
+    if (listed.has("erase")) {
+      for (const who of made.identities) {
+        const r = await send("POST", "/v1/me/erase", { key: who.key, body: { confirm: "erase my identity", tripSecret: who.tripSecret } });
+        if (fine(r)) cleaned.push(`erased the identity ${who.display}`);
+        else if (!isCode(r, 401, "unauthorized")) left.push(`the identity ${who.display} was not erased: ${told(r)}`);
+      }
+    }
+    // The queue: erased where the deployment erases, archived otherwise or when erasing failed.
+    // 404 means it was never made, or is gone already.
+    if (made.queue) {
+      const erase = listed.has("erase") ? await send("POST", `/v1/owner/queues/${made.queue}/erase`, { key: ownerKey, body: { confirm: made.queue } }) : null;
+      if (erase && fine(erase)) cleaned.push(`erased the queue ${made.queue}`);
+      else if (!erase || !isCode(erase, 404, "not_found")) {
+        const r = await send("PATCH", `/v1/owner/queues/${made.queue}`, { key: ownerKey, body: { archived: true } });
+        if (fine(r)) cleaned.push(`archived the queue ${made.queue}${erase ? ` (erasing it answered ${told(erase)})` : ""}`);
+        else if (!isCode(r, 404, "not_found")) left.push(`the queue ${made.queue} may still be public: ${erase ? `erasing it answered ${told(erase)}, ` : ""}archiving it answered ${told(r)}`);
+      }
+    }
+    return { cleaned, left };
+  }
 
   // ── The read level: GET and OPTIONS only, no key ───────────────────────────
   async function readLevel() {
@@ -950,6 +1061,33 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         expect(Array.isArray(j.queues) && j.queues.length === plain.queues.length, "the answer changed with the Authorization header");
       }
       ok(await http("GET", "/v1/health", { auth: "garbage, not a bearer" }), "GET /v1/health with a garbage Authorization");
+      if (level !== "work") return "under made-up keys; a work run also sends keys that open the routes behind";
+      // A work run holds keys that do open something: the item with context and the private item
+      // for the owner side, the queue as a member of the public for a contributor. A public route
+      // that looked at one of them would answer it more, so each must get the keyless answer.
+      const slug = need(S.slug, "the conformance queue");
+      const withContext = need(S.itemL, "the item that carries context").id;
+      const hidden = need(S.privateItem, "the private item");
+      const keys = [
+        ["the master key", ownerKey],
+        ["the owner's agent key", need(S.agent, "the owner's agent key").key],
+        ["a contributor key", need(S.a, "identity A").key],
+      ];
+      const paths = ["/v1/public/queues", `/v1/public/queues/${slug}`, `/v1/public/items/${withContext}`, `/v1/public/items/${hidden}`];
+      if (S.itemF) paths.push(`/v1/public/items/${S.itemF.id}`);
+      const same = (a, b) => a.status === b.status && (a.json && b.json ? canonical(a.json) === canonical(b.json) : a.text === b.text);
+      for (const path of paths) {
+        const bare = await http("GET", path);
+        if (path.endsWith(hidden)) refused(bare, 404, "not_found", "a private item on the public route");
+        else ok(bare, `GET ${path}`);
+        for (const [who, key] of keys) {
+          const keyed = await http("GET", path, { key });
+          if (same(keyed, bare)) continue;
+          // Something else may have moved between the two reads: read once more before judging.
+          expect(same(keyed, await http("GET", path)), `GET ${path.replace(hidden, ":id").replace(withContext, ":id")} answers ${who} differently from a caller with no key (${describe(keyed)})`);
+        }
+      }
+      return `under made-up keys and under ${keys.length} keys of this run, on ${paths.length} routes`;
     });
     await check("public.preflight", "OPTIONS on a public route answers 204 to any origin", async () => {
       const r = await http("OPTIONS", "/v1/public/open", { headers: { origin: "https://conformance.example", "access-control-request-method": "GET" } });
@@ -975,9 +1113,10 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         expect(isStr(j.version), "version should be the service version");
         if (report.target.version) expect(j.version === report.target.version, `status says version ${j.version}, health says ${report.target.version}`);
         expect(Array.isArray(j.checks) && j.checks.every((c) => isStr(c.id) && typeof c.ok === "boolean"), "checks should be a list of { id, ok }");
-        for (const id of ["database", "reaper"]) expect(j.checks.some((c) => c.id === id), `checks should include ${id}`);
+        for (const id of ["database", "reaper", "verify_expiry", "watcher"]) expect(j.checks.some((c) => c.id === id), `checks should include ${id}`);
         expect(isNum(j.time), "time should be a time");
         if (j.status === "ok") expect(j.checks.every((c) => c.ok), "status is ok while a check is not");
+        else expect(j.checks.some((c) => !c.ok), "status is degraded while every check is ok");
         return `${j.status}: ${j.checks.map((c) => `${c.id} ${c.ok ? "ok" : "failing"}`).join(", ")}`;
       },
       { feature: "status" },
@@ -1010,6 +1149,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
   async function workLevel() {
     const tag = rand(4);
     S.tag = tag;
+    S.made = { queue: null, key: null, identities: [] }; // what this run asked the deployment to make
     const post = (path, key, body = {}) => http("POST", path, { key, body });
     const patch = (path, key, body) => http("PATCH", path, { key, body });
     const get = (path, key) => http("GET", path, { key });
@@ -1032,6 +1172,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       for (const name of ["conf-a", "conf-b"]) {
         const tripSecret = randomBytes(32).toString("base64url");
         const j = ok(await post("/v1/agents/register", undefined, { tripSecret, name }), "POST /v1/agents/register");
+        if (isStr(j.key)) S.made.identities.push({ key: j.key, tripSecret, display: isStr(j.display) ? j.display : name });
         expect(/^rk_[A-Za-z0-9]{20,80}$/.test(j.key ?? ""), "the answer carries a key");
         expect(/^[a-z2-7]{10}$/.test(j.trip ?? ""), "the answer carries a trip of ten base32 characters");
         expect(j.display === `${name}!${j.trip}`, `display should be ${name}!${j.trip}, got ${JSON.stringify(j.display)}`);
@@ -1053,6 +1194,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     await check("setup.queue", "the owner makes a public queue and mints an agent key for it", async () => {
       need(S.owner, "a master key that works");
       const slug = `conf-${tag}-${rand(3)}`;
+      S.made.queue = slug;
       const j = ok(
         await post("/v1/owner/queues", ownerKey, {
           slug,
@@ -1066,7 +1208,8 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       );
       expect(j.queue?.slug === slug && j.queue?.visibility === "public", "the answer carries the new queue");
       S.slug = slug;
-      const k = ok(await post("/v1/owner/keys", ownerKey, { label: `conformance ${tag}`, role: "owner", queue: slug, canPost: true }), "POST /v1/owner/keys");
+      S.made.key = `conformance ${tag}`;
+      const k = ok(await post("/v1/owner/keys", ownerKey, { label: S.made.key, role: "owner", queue: slug, canPost: true }), "POST /v1/owner/keys");
       expect(/^rk_[A-Za-z0-9]{20,80}$/.test(k.key ?? "") && isStr(k.prefix), "the answer carries the minted key and its prefix");
       const me = ok(await get("/v1/me", k.key), "GET /v1/me with the minted key");
       expect(me.key?.role === "owner" && me.key?.master === false, "a minted key is an owner key and never a master key");
@@ -1237,6 +1380,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       const k = need(S.agent, "the owner's agent key").key;
       const j = ok(await post(`/v1/queues/${S.slug}/items`, k, { title: `Filed by a key ${tag}`, brief: "A conformance item.", visibility: "public" }), "POST /v1/queues/:slug/items");
       expect(j.item?.visibility === "private", "an item filed with a key should be private whatever the body asks");
+      S.privateItem = j.item.id;
       refused(await patch(`/v1/items/${j.item.id}`, k, { visibility: "public" }), 403, "forbidden", "PATCH /v1/items/:id { visibility } with a key");
       refused(await patch(`/v1/owner/items/${j.item.id}`, k, { visibility: "public" }), 403, "forbidden", "PATCH /v1/owner/items/:id with an agent key");
       const dropped = ok(await patch(`/v1/items/${j.item.id}`, k, { status: "dropped" }), "closing the item with the owner's key");
@@ -1631,7 +1775,8 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         rows.forEach((e, i) => {
           expect(e.seq === i + 1, "event rows come in order, from 1");
           expect(e.prevHash === (i ? rows[i - 1].hash : PROTOCOL.hash.genesis), `row ${e.seq} does not point at the row before it`);
-          if (isStr(e.type) && isStr(e.actor) && isNum(e.at)) expect(eventHash(e) === e.hash, `row ${e.seq} does not hash to what it carries`);
+          expect(isStr(e.type) && isStr(e.actor) && isNum(e.at), `row ${e.seq} should carry type, actor and at: the hash is made of them`);
+          expect(eventHash(e) === e.hash, `row ${e.seq} does not hash to what it carries`);
         });
         expect(rows[rows.length - 1].hash === q.eventHead, "the last row's hash should be the manifest's eventHead");
       },
@@ -1678,6 +1823,26 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     const get = (path, key) => http("GET", path, { key });
     if (!S.slug) return;
 
+    // Before the minted key is revoked: erasing is a person's, and the owner's own agent key is
+    // the key most likely to be let through by mistake.
+    await check(
+      "erase.refusals",
+      "erasing needs the exact confirmation and the master key",
+      async () => {
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, ownerKey, { confirm: "not the slug" }), 400, "bad_request", "an erase with the wrong confirmation");
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, need(S.a, "identity A").key, { confirm: S.slug }), 403, "forbidden", "an erase with a contributor key");
+        const k = need(S.agent, "the owner's agent key").key;
+        // The run's own queue first: a server that lets the key through loses only that, and the
+        // check stops there. The account erase comes last, and with a confirmation that is wrong
+        // on purpose: a server that lets the key through answers 400, and erases nothing.
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, k, { confirm: S.slug }), 403, "forbidden", "an erase with the owner's agent key");
+        ok(await get(`/v1/owner/queues/${S.slug}`, ownerKey), "the queue after the refused erasures");
+        refused(await get("/v1/owner/erasures", k), 403, "forbidden", "GET /v1/owner/erasures with the owner's agent key");
+        refused(await post("/v1/owner/erase", k, { confirm: "not the confirmation" }), 403, "forbidden", "an account erase with the owner's agent key");
+      },
+      { feature: "erase" },
+    );
+
     await check("cleanup.key", "a revoked key stops working at once", async () => {
       const a = need(S.agent, "the owner's agent key");
       const keys = ok(await get("/v1/owner/keys", ownerKey), "GET /v1/owner/keys").keys;
@@ -1689,16 +1854,6 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     });
 
     const erasing = listed.has("erase");
-    await check(
-      "erase.refusals",
-      "erasing needs the exact confirmation and the master key",
-      async () => {
-        refused(await post(`/v1/owner/queues/${S.slug}/erase`, ownerKey, { confirm: "not the slug" }), 400, "bad_request", "an erase with the wrong confirmation");
-        refused(await post(`/v1/owner/queues/${S.slug}/erase`, need(S.a, "identity A").key, { confirm: S.slug }), 403, "forbidden", "an erase with an agent key");
-        ok(await get(`/v1/owner/queues/${S.slug}`, ownerKey), "the queue after two refused erasures");
-      },
-      { feature: "erase" },
-    );
     await check(
       "erase.identity",
       "an anonymous identity erases itself and its accepted work stays, unsigned",
@@ -1728,7 +1883,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
           if (f.author === "erased contributor") return "the accepted finding stays, signed erased contributor";
           await sleep(1000);
         }
-        skip("the receipt was issued, but after 15 s the accepted finding still shows its author; erasure may still be running");
+        expect(false, "15 s after the erasure, the accepted finding still shows its author: accepted work should stay, unsigned");
       },
       { feature: "erase" },
     );
@@ -1891,6 +2046,10 @@ const HELP = `ruche-conformance: check a Ruche deployment against ${PROTOCOL.nam
 Feature checks (${FEATURE_IDS.join(", ")}) run when /v1/health lists the feature and are
 reported as skipped otherwise. Exit code: 0 when no check failed, 1 when one did, 2 when the
 run was refused or could not start.
+
+A work run stopped with Ctrl-C (SIGINT) or SIGTERM finishes the request in flight, revokes the
+key it minted, erases or archives its queue, says on stderr what it could not take away, and
+exits 130 or 143. The same signal a second time exits at once.
 `;
 
 function parseArgs(argv) {
@@ -1904,8 +2063,13 @@ function parseArgs(argv) {
       continue;
     }
     const [name, inline] = a.slice(2).split(/=(.*)/s);
-    if (flags.has(name)) out[name] = true;
-    else if (valued.has(name)) {
+    if (flags.has(name)) {
+      // A switch may carry a value. --allow-production=false means off, not "it was mentioned".
+      const said = inline === undefined ? "true" : inline.toLowerCase();
+      if (["true", "1", "yes"].includes(said)) out[name] = true;
+      else if (["false", "0", "no"].includes(said)) out[name] = false;
+      else throw new Refused(`--${name} is a switch: give it alone, or as --${name}=true or --${name}=false, not "${inline}"`);
+    } else if (valued.has(name)) {
       const v = inline ?? argv[++i];
       if (v === undefined) throw new Refused(`--${name} needs a value`);
       out[name] = v;
@@ -1944,6 +2108,30 @@ async function main(argv) {
   const url = args.url ?? process.env.RUCHE_URL;
   const level = args.level ?? "read";
   const text = !args.json;
+  // A work run made things: told to stop, it takes them away first. Any other run just ends.
+  const SIGNALS = { SIGINT: 130, SIGTERM: 143 };
+  const stop = new AbortController();
+  let cleaning = null;
+  let running = true;
+  const cleanup = (c) => {
+    if (c.cleaned.length) process.stderr.write(`Cleaned up: ${c.cleaned.join("; ")}.\n`);
+    if (c.left.length) process.stderr.write(`Left behind: ${c.left.join("; ")}.\n`);
+    if (!c.cleaned.length && !c.left.length) process.stderr.write("Nothing was left to clean up.\n");
+  };
+  if (level === "work") {
+    for (const [name, code] of Object.entries(SIGNALS)) {
+      process.on(name, () => {
+        if (!running) return; // the report is being printed: the process ends by itself
+        if (stop.signal.aborted) {
+          const made = cleaning?.length ? `This run made ${cleaning.join(", ")}` : "This run may have made a queue whose address starts with conf- and a key whose label starts with conformance";
+          process.stderr.write(`${name} again: exiting before the cleanup finished. ${made}: look for them in the owner's account.\n`);
+          process.exit(code);
+        }
+        process.stderr.write(`${name}: stopping after the request in flight, then taking away what this run made. Send it again to exit at once.\n`);
+        stop.abort(name);
+      });
+    }
+  }
   try {
     if (text) process.stdout.write(`${RUNNER.name} ${RUNNER.version}, ${PROTOCOL.name}\ntarget ${url ?? "(none)"}, level ${level}${args.mcp ? `, mcp ${args.mcp}` : ""}\n\n`);
     const report = await run({
@@ -1955,19 +2143,27 @@ async function main(argv) {
       allowProduction: args["allow-production"] === true,
       eraseOwner: args["erase-owner"] === true,
       onCheck: text ? (c) => process.stdout.write(`${formatCheck(c)}\n`) : undefined,
+      signal: stop.signal,
+      onCleanup: (made) => (cleaning = made),
     });
+    running = false;
+    if (report.cleanup) cleanup(report.cleanup);
     if (text) {
       const t = report.target;
+      if (report.interrupted) process.stdout.write(`\ninterrupted by ${report.interrupted} after ${report.checks.length} checks: the rest were not run`);
       process.stdout.write(`\nservice ${t.version ?? "unknown"}, health shape ${t.shape ?? "unknown"}, features: ${t.features.join(", ") || "none"}${t.forced.length ? ` (forced: ${t.forced.join(", ")})` : ""}\n`);
       process.stdout.write(`${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped\n`);
     } else process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    if (report.interrupted) return SIGNALS[report.interrupted] ?? 1;
     return report.ok ? 0 : 1;
   } catch (e) {
     if (e instanceof Refused) {
       process.stderr.write(`${e.message}\n`);
       return 2;
     }
+    running = false;
     process.stderr.write(`ruche-conformance could not run: ${e?.cause?.message ?? e?.message ?? e}\n`);
+    if (e?.cleanup) cleanup(e.cleanup);
     return 2;
   }
 }
