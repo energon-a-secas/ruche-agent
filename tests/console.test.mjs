@@ -582,6 +582,47 @@ test("a refused deletion changes nothing on the page but the message, and is dis
   assert.equal(fire.disabled, false);
 });
 
+test("a deletion says nothing was deleted only when the service refused it", async () => {
+  const armAndFire = async () => {
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    type(zone.querySelector("input"), "q1");
+    const fire = button(zone, "Delete for good");
+    fire.click();
+    fire.click();
+    await settle();
+    return { zone, fire };
+  };
+  try {
+    // No answer at all: the request may have reached the service, so the page does not say it did not.
+    data.initData({ queueErased: async () => {} });
+    await open({
+      health: HEALTH_030,
+      more: (path) => {
+        if (path === "/v1/owner/queues/q1/erase") throw new TypeError("fetch failed");
+        return undefined;
+      },
+    });
+    const lost = await armAndFire();
+    assert.match(lost.zone.textContent, /cannot tell whether the deletion went through/);
+    assert.doesNotMatch(lost.zone.textContent, /Nothing was deleted/);
+    assert.equal(lost.fire.textContent, "Delete for good", "disarmed");
+
+    // The service said yes and the page then failed to move on: the receipt is shown where the
+    // owner is, the controls stay off, and nothing says that nothing was deleted.
+    data.initData({ queueErased: async () => { throw new Error("the view could not be drawn"); } });
+    await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/queues/q1/erase" ? { ok: true, receipt: RECEIPT } : undefined) });
+    const gone = await armAndFire();
+    assert.match(gone.zone.textContent, /Deleted for good/);
+    assert.doesNotMatch(gone.zone.textContent, /Nothing was deleted/);
+    assert.match(gone.zone.querySelector(".receipt").textContent, /er_1/);
+    assert.equal(gone.fire.disabled, true);
+    assert.equal(gone.zone.querySelector("input").disabled, true);
+  } finally {
+    data.initData({ queueErased: async () => {} });
+    state.erased = null;
+  }
+});
+
 test("Delete my owner account needs the phrase typed and two presses, and closes on a receipt that can be saved", async () => {
   const closed = [];
   data.initData({ accountErased: (receipt) => closed.push(receipt) });
@@ -749,6 +790,21 @@ test("recovery sends recover: true and says that it retires the earlier master k
   assert.match(panel.textContent, /The earlier master key of this owner no longer works/);
   assert.doesNotMatch(panel.textContent, /keep working/);
   assert.equal(input.value, "");
+
+  // The page claims a retirement only on the service's own count: none to retire, and no count at all.
+  const answer = (extra) => {
+    env.routes = (path) => (path === "/v1/owners/register"
+      ? { ok: true, key, trip: "abcdefghij", display: "maintainer!abcdefghij", recoverable: true, returning: true, ...extra }
+      : undefined);
+    input.value = "the-right-recovery-secret";
+    form.dispatchEvent(new Event("submit"));
+    return settle();
+  };
+  await answer({ retired: 0 });
+  assert.match(panel.textContent, /had no earlier master key still working/);
+  await answer({});
+  assert.match(panel.textContent, /did not say that it retired the earlier ones/);
+  assert.doesNotMatch(panel.textContent, /no longer work/);
   panel.remove();
 });
 
