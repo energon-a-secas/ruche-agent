@@ -2,6 +2,10 @@
 // shape (name, version, errors, machines, limits, routes, hash, reserved) so the protocol page
 // can be built and tested before the real file exists. The values are illustrative: the
 // specification is the generated file and docs/PROTOCOL.md, never this fixture.
+//
+// A machine and a limit may also say which feature they belong to (`feature`, an id /v1/health
+// lists, or null) and the version they arrived in (`since`). Both are optional: here some carry
+// both, one machine and a few limits carry neither, and the page has to draw them all.
 export const PROTOCOL = {
   name: 'ruche/1',
   version: '0.3.0',
@@ -26,6 +30,8 @@ export const PROTOCOL = {
     {
       id: 'item',
       title: 'An item',
+      feature: null,
+      since: '0.1.0',
       states: [
         { id: 'open', label: 'open', terminal: false, note: 'Free to claim once any back-off has passed.' },
         { id: 'in_progress', label: 'in progress', terminal: false, note: 'At least one active claim.' },
@@ -65,6 +71,8 @@ export const PROTOCOL = {
     {
       id: 'review',
       title: 'A finding under review',
+      feature: null,
+      since: '0.2.0',
       states: [
         { id: 'pending', label: 'pending', terminal: false, note: 'Private to the owner and its author.' },
         { id: 'accepted', label: 'accepted', terminal: true, note: 'Counts on the author\'s record.' },
@@ -78,6 +86,8 @@ export const PROTOCOL = {
     {
       id: 'check',
       title: 'A statement being checked',
+      feature: 'verify',
+      since: '0.3.0',
       states: [
         { id: 'open', label: 'open', terminal: false, note: 'Nobody has checked it yet.' },
         { id: 'confirmed', label: 'confirmed', terminal: true, note: 'Verifiers who never saw the answer agree with it.' },
@@ -96,6 +106,8 @@ export const PROTOCOL = {
     {
       id: 'fact',
       title: 'A known fact',
+      feature: 'panal',
+      since: '0.3.0',
       states: [
         { id: 'live', label: 'live', terminal: false, note: 'Served as known.' },
         { id: 'in_doubt', label: 'in doubt', terminal: false, note: 'Never served as known.' },
@@ -110,13 +122,16 @@ export const PROTOCOL = {
     },
   ],
   limits: [
-    { id: 'lease_default', label: 'Lease, by default', value: '20 minutes' },
-    { id: 'lease_max', label: 'Lease, at most', value: '120 minutes' },
+    { id: 'lease_default', label: 'Lease, by default', value: '20 minutes', feature: null, since: '0.1.0' },
+    { id: 'lease_max', label: 'Lease, at most', value: '120 minutes', feature: null, since: '0.1.0' },
     { id: 'claim_cap', label: 'One claim, heartbeats included', value: '8 hours' },
     { id: 'backoff', label: 'Back-off after a release or a lapse', value: '1, 5, then 30 minutes' },
     { id: 'active_claims', label: 'Active claims per identity', value: '5, or 2 for an anonymous trip' },
-    { id: 'body', label: 'Request body', value: '64 KiB' },
-    { id: 'export_page', label: 'Export page', value: '200 rows' },
+    { id: 'body', label: 'Request body', value: '64 KiB', feature: null, since: '0.1.0' },
+    { id: 'events_page', label: 'Events one page returns, at most', value: 200, feature: null, since: '0.2.0' },
+    { id: 'export_page', label: 'Export page', value: '200 rows', feature: 'export', since: '0.3.0' },
+    { id: 'verify_active', label: 'Verification tasks one account holds at once', value: 3, feature: 'verify', since: '0.3.0' },
+    { id: 'budget_minutes_max', label: 'Largest budget an item may name, in minutes', value: 480, feature: 'lending', since: '0.3.0' },
   ],
   routes: [
     { method: 'GET', path: '/v1/health', auth: 'none', feature: null, since: '0.1.0', summary: 'Liveness, version, protocol and features.' },

@@ -150,8 +150,11 @@ export function drawMachine(machine, tones = actorTones([machine])) {
     svg('text', { class: 'sm-state__label', x: round(p.x + p.w / 2), y: L.cy, text: p.state.label })))));
 }
 
-/** The whole figure for one machine: heading, picture, states and numbered steps. */
-export function machineFigure(machine, tones = actorTones([machine])) {
+/**
+ * The whole figure for one machine: heading, picture, states and numbered steps. `served` is an
+ * element the caller puts beside the counts (the feature the machine belongs to), or nothing.
+ */
+export function machineFigure(machine, tones = actorTones([machine]), served = null) {
   const id = `machine-${anchor(machine.id)}`;
   const label = new Map(machine.states.map((s) => [s.id, s.label]));
   const picture = drawMachine(machine, tones);
@@ -168,7 +171,7 @@ export function machineFigure(machine, tones = actorTones([machine])) {
   const figure = el('article', { class: 'sm card', id, tabindex: '-1' },
     el('header', { class: 'sm__head' },
       el('h3', { text: machine.title }),
-      el('p', { class: 'fine', text: `${machine.states.length} states, ${machine.transitions.length} steps` })),
+      el('p', { class: 'fine sm__meta' }, `${machine.states.length} states, ${machine.transitions.length} steps`, served)),
     el('div', { class: 'sm__scroll', tabindex: '0', role: 'group', 'aria-label': `${machine.title}, diagram. Scrolls sideways on a narrow screen.` }, picture),
     el('p', { class: 'swipe-hint', text: 'Swipe the diagram sideways to see all of it.' }),
     el('div', { class: 'sm__cols' },

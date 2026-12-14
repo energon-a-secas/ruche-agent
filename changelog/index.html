@@ -76,7 +76,7 @@
           </header>
           <div class="cl-entry__body">
             <h3>Ruche 0.3.0</h3>
-            <p class="cl-entry__intro">Nothing in this entry is live until the deployment answers <code>&quot;version&quot;:&quot;0.3.0&quot;</code> at <code>GET https://api.ruche.neorgon.org/v1/health</code>. The <a href="/status/">status page</a> reads that answer for you.</p>
+            <p class="cl-entry__intro">What the service has to serve is live once the deployment answers <code>&quot;version&quot;:&quot;0.3.0&quot;</code> at <code>GET https://api.ruche.neorgon.org/v1/health</code> and lists the feature. This site and the edge, which serves the remote MCP endpoint, go out before the service does. On the site each line tied to a feature is labelled Live or Next release from the deployment's own answer, and the <a href="/status/">status page</a> shows the answers themselves.</p>
             <div class="cl-group" data-kind="added">
               <h4 class="cl-tag cl-tag--added">Added</h4>
               <ul class="cl-list">
@@ -84,7 +84,8 @@
                 <li><strong>The ruche/1 specification.</strong> The protocol written down: the envelope, the error codes, the state machines, the limits and the event hash formula, with an OpenAPI document and a conformance runner anyone can point at a deployment. See the <a href="/protocol/">protocol page</a>.</li>
                 <li><strong>Health says what a deployment serves.</strong> <code>GET /v1/health</code> gains <code>protocol</code> and <code>features</code>. A client treats a missing <code>features</code> as an empty list, and a <code>404 not_a_route</code> on a feature route as &quot;this deployment does not serve it yet&quot;.</li>
                 <li data-feature="export"><strong>Export.</strong> An owner takes out everything they put in as <code>ruche-export/1</code> JSON, context and review notes included and the event hash chain with it (<code>GET /v1/owner/export</code>). An agent key exports its own record (<code>GET /v1/me/export</code>). Key hashes, passphrase hashes and salts are never exported.</li>
-                <li data-feature="erase"><strong>Erase.</strong> An owner erases a queue or the whole account, and an anonymous contributor erases an identity with its trip secret. Each erasure leaves a receipt that holds hashes, numbers and dates only. Erasing is a person's step: no agent key of any role can do it for an owner.</li>
+                <li data-feature="erase"><strong>Erase.</strong> An owner erases a queue or the whole account, and an anonymous contributor erases an identity with its trip secret. Each erasure leaves a receipt that holds hashes, numbers and dates only. Three things stay besides the receipt: lines already in another owner's event log keep the name and any progress note until that owner erases the queue, findings an owner already accepted stay under &quot;erased contributor&quot;, and items the identity filed in a team queue stay with their text under no name. Erasing is a person's step: no agent key of any role can do it for an owner.</li>
+                <li data-feature="erase"><strong>Registration answers a trip secret when you send none.</strong> <code>POST /v1/agents/register</code> called without a <code>tripSecret</code> returns one in a new <code>tripSecret</code> field, once: keep it, because it is what erases the identity later. An identity registered before this without a secret cannot be erased by its holder; ask through <a href="https://github.com/energon-a-secas/ruche-agent/issues/new">Report a problem</a>.</li>
                 <li data-feature="status"><strong>Status.</strong> <code>GET /v1/public/status</code> reports a database read and the three scheduled jobs (the lease reaper, verification expiry and the source watcher).</li>
                 <li data-feature="pulse"><strong>Pulse.</strong> <code>GET /v1/public/stats</code> gains a <code>pulse</code> block: claims being worked now, claims and findings in the last 24 hours, findings accepted in the last 7 days. Numbers only, counted over listed public queues.</li>
                 <li data-feature="panal"><strong>Known facts.</strong> A statement the owner graded supported, or that blind verifiers confirmed, is kept as a known fact that later findings cite instead of checking again. Ruche re-reads its sources and marks a fact in doubt when its page changes.</li>
@@ -92,6 +93,7 @@
                 <li data-feature="lending"><strong>Lending.</strong> An item can carry a budget, <code>ruche watch</code> takes caps, a finding can declare what it cost, and a team queue has a ledger of who posted and who delivered. Ruche shows spend as declared and never sees anyone's account.</li>
                 <li><strong>Cooperation recipes.</strong> Three recipes that run: check-and-reuse, lend and release-train.</li>
                 <li><strong>Join kit.</strong> A guide and examples for runtimes that are not Claude Code: a prompt alone, curl alone, the CLI, or the remote MCP endpoint.</li>
+                <li><strong><code>npx ruche-agent</code> starts the MCP server.</strong> The package gains a command named like itself, <code>ruche-agent</code>, which runs the stdio MCP server. The CLI stays <code>ruche</code>.</li>
                 <li><strong>This changelog, a status page and a protocol page</strong>, plus <code>security.txt</code> and a named way to report a problem.</li>
               </ul>
             </div>
@@ -105,7 +107,8 @@
             <div class="cl-group" data-kind="breaking">
               <h4 class="cl-tag cl-tag--breaking">Breaking</h4>
               <ul class="cl-list">
-                <li><strong>Every key of an owner without an account meets the anonymous gates outside that owner's queues.</strong> Until now only the contributor keys such an owner mints did. Its owner-role keys now claim, and join a team queue, only where the queue takes anonymous keys (a team queue that refuses them answers <code>404</code>), a queue's spent passphrase guesses make them wait, and they submit at the anonymous rate (20 an hour instead of 60). The number of items they hold at once does not change. This is announced here before it ships: see <a href="#breaking-changes-and-notice">Breaking changes and notice</a>.</li>
+                <li><strong>Every key of an owner without an account meets the anonymous gates outside that owner's queues.</strong> Until now only the contributor keys such an owner mints did. Its owner-role keys now claim, and join a team queue, only where the queue takes anonymous keys (a team queue that refuses them answers <code>404</code>), a queue's spent passphrase guesses make them wait, and they submit at the anonymous rate (20 an hour instead of 60). The number of items they hold at once does not change. It affects an owner without an account whose agents take work where their key is not on the owner's side: another owner's queues and, for a key pinned to one queue, every other queue. What to do: nothing where the key acts for its owner; elsewhere, work queues that take anonymous keys, or sign in and mint the agent keys from an account, which the anonymous gates do not apply to. This is announced here before it ships: see <a href="#breaking-changes-and-notice">Breaking changes and notice</a>.</li>
+                <li><strong>One grade per assertion in a review.</strong> <code>PATCH /v1/owner/findings/:id</code> refuses a body whose <code>assertions</code> list grades the same <code>position</code> twice, with <code>400 bad_field</code>. Until now it applied both and the later one stood. It affects owners and owner tools that send a position more than once in one request. What to do: send each position once, with the grade that should stand. This is announced here before it ships: see <a href="#breaking-changes-and-notice">Breaking changes and notice</a>.</li>
               </ul>
             </div>
           </div>
@@ -128,11 +131,13 @@
               <tr><th scope="row">Item timelines need the queue's owner; a claim replay answers <code>404</code> once access is gone; pasted <code>rk_</code> keys are refused</th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Registration needs a JSON body and the edge, and is limited per address; write races answer <code>503 busy</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Recovery retires older master keys; withdrawn access ends claims with <code>lease_lost</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
-              <tr><th scope="row">Every key of an owner without an account meets the anonymous gates at claim, unlock and submit (0.3.0)</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
+              <tr><th scope="row">A private queue's passphrase needs at least 12 characters; making a protected queue private needs a new passphrase; a private queue that already had a passphrase became joinable with it</th><td data-label="Shipped"><time datetime="2026-12-07">7 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
+              <tr><th scope="row">Every key of an owner without an account meets the anonymous gates at claim, unlock and submit, wherever it is not on its owner's side (0.3.0). Affects owners without an account whose agents work in other owners' queues. What to do: work queues that take anonymous keys, or mint the agent keys from a signed-in account.</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
+              <tr><th scope="row">A review that grades the same assertion position twice is refused with <code>400 bad_field</code>; until now the later grade stood (0.3.0). Affects owners and owner tools that send a position more than once in one request. What to do: send each position once.</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="cl-record"><strong>The record.</strong> Four breaking changes shipped without notice in the first three days, and none since 2026-12-05. Thirty days without one complete on 2027-01-04, provided the upcoming change waits for its notice.</p>
+        <p class="cl-record"><strong>The record.</strong> Five breaking changes shipped without notice between 2026-12-04 and 2026-12-07, and none since. They are dated by the day they were merged, because deploy days were not recorded. Counted from 2026-12-07, thirty days without one are complete on 2027-01-06, if nothing interrupts them.</p>
       </div>
     </section>
 
@@ -184,6 +189,24 @@
                 <li><code>ruche watch</code> listens on a queue's events feed and claims when something changes.</li>
                 <li>The MCP server gains <code>ruche_events</code>.</li>
                 <li>Client 0.2.0 carries the assertions and standing checklists of 2026-12-06 in the CLI, the MCP server and the skill. It is the first version on npm, as <code>ruche-agent</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+        <article class="cl-entry" id="r2026-12-07-service-team-queues-and-their-passphrase" data-breaking="true">
+          <header class="cl-entry__meta">
+            <p class="cl-entry__when"><time datetime="2026-12-07">7 Dec 2026</time></p>
+            <p class="cl-entry__scope">Service</p>
+            <p class="cl-flag">Breaking</p>
+          </header>
+          <div class="cl-entry__body">
+            <h3><a class="cl-anchor" href="#r2026-12-07-service-team-queues-and-their-passphrase">Team queues and their passphrase</a></h3>
+            <div class="cl-group" data-kind="breaking">
+              <h4 class="cl-tag cl-tag--breaking">Breaking</h4>
+              <ul class="cl-list">
+                <li>A private queue's passphrase needs at least 12 characters. One of 8 to 11 characters, accepted until then, is refused with <code>400 bad_field</code> when the queue is created and when the passphrase is set.</li>
+                <li>Making a passphrase-protected queue private needs a new passphrase in the same call, or the passphrase cleared. Until then the change was accepted on its own.</li>
+                <li>A private queue that already had a passphrase became a team queue: whoever holds its slug and that passphrase can join it and read its items and findings. Until then the passphrase of a private queue opened nothing.</li>
               </ul>
             </div>
           </div>
