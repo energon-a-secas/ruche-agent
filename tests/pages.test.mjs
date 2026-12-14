@@ -167,76 +167,113 @@ test('status: without script the page still says how to ask, and claims nothing'
 
 // ── Changelog ──────────────────────────────────────────────────────────────────
 
+// The release this site describes is in CHANGELOG.md in one of two states: "upcoming, not
+// released" until the service is deployed, then a dated entry in the form docs/LAUNCH.md gives
+// ("## YYYY-MM-DD Ruche 0.3.0: a few words", and its rows of the notice table get their two
+// dates in the same edit). Every changelog test holds in both states. While the entry is still
+// upcoming, each test that reads the file or the page runs a second time on a copy dated in
+// memory the way release day dates it, so that day turns nothing red. The two days are
+// stand-ins for the test, not a schedule.
+const NOTICE_DAY = '2026-12-20';
+const SHIP_DAY = '2027-01-20';
+const UPCOMING_HEADING = /^## (\d+\.\d+\.\d+) \(upcoming, not released\)$/m;
+const WAITING_ROW = /^(\|.*)\| Not shipped \|[^|\n]*\|$/gm;
+const releaseDay = (md) => md.replace(UPCOMING_HEADING, `## ${SHIP_DAY} Ruche $1: the release, dated`).replace(WAITING_ROW, `$1| ${SHIP_DAY} | ${NOTICE_DAY} |`);
+const pageParts = { landing, shell: html.status };
+function changelogStates() {
+  const md = read('CHANGELOG.md');
+  const states = [{ name: 'the file as it is', md, page: html.changelog }];
+  if (changelogBuild.parse(md).upcoming) {
+    const dated = releaseDay(md);
+    states.push({ name: 'the entry dated, as on release day', md: dated, page: changelogBuild.render(dated, pageParts) });
+  }
+  return states;
+}
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const breakingOf = (entry) => entry.sections.find((s) => s.name === 'Breaking')?.items.map((i) => i.md) ?? [];
+const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
 test('changelog: the page on disk is what the generator writes from CHANGELOG.md', () => {
   assert.equal(html.changelog, changelogBuild.build(), 'run node scripts/build-changelog.mjs');
 });
 
 test('changelog: the file has the shape the generator reads, and says what the page must say', () => {
-  const doc = changelogBuild.parse(read('CHANGELOG.md'));
-  assert.equal(doc.upcoming.version, SITE_VERSION, 'the top entry is the version the pages describe');
-  assert.deepEqual(doc.upcoming.sections.map((s) => s.name), ['Added', 'Changed', 'Breaking']);
-  assert.ok(doc.releases.length >= 10);
-  assert.deepEqual(doc.releases.map((r) => r.to || r.from), doc.releases.map((r) => r.to || r.from).sort().reverse(), 'newest first');
-  const table = doc.notice.blocks.find((b) => b.type === 'table');
-  assert.deepEqual(table.head, ['Change', 'Shipped', 'Announced']);
-  const unannounced = table.rows.filter((r) => r[2] === 'Not announced');
-  assert.equal(unannounced.length, 5, 'the five that shipped without notice');
-  // The record is counted, not typed: thirty days from the last change that shipped unannounced.
-  // The days are the days the pull requests merged, which the record says in so many words.
-  const days = unannounced.map((r) => r[1]).sort();
-  const [first, last] = [days[0], days[days.length - 1]];
-  const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-  assert.deepEqual([first, last, plusDays(last, 30)], ['2026-12-04', '2026-12-07', '2027-01-06']);
-  const record = doc.notice.blocks.find((b) => b.type === 'p' && b.md.startsWith('The record: ')).md;
-  assert.ok(record.startsWith(`The record: five breaking changes shipped without notice between ${first} and ${last}, and none since.`), record);
-  assert.match(record, /dated by the day they were merged, because deploy days were not recorded/);
-  assert.ok(record.includes(`Counted from ${last}, thirty days without one are complete on ${plusDays(last, 30)}, if nothing interrupts them.`), record);
-  assert.doesNotMatch(read('CHANGELOG.md'), /2027-01-04|2026-12-05\. Thirty/, 'the old count is nowhere in the file');
-  // Every breaking list in the history is in the table, and the other way round.
-  const breaking = doc.releases.filter((r) => r.sections.some((s) => s.name === 'Breaking'));
-  assert.equal(breaking.length, 5);
-  assert.deepEqual(breaking.map((r) => r.from).sort(), days);
-  // The fifth is the service's team-queue change of 2026-12-07: a longer passphrase for a private
-  // queue, a new one when a protected queue goes private, and a passphrase that began to open a
-  // private queue it had not opened before (service commit 239505a).
-  const team = breaking.find((r) => r.from === '2026-12-07').sections.find((s) => s.name === 'Breaking').items.map((i) => i.md).join('\n');
-  assert.match(team, /at least 12 characters/);
-  assert.match(team, /private needs a new passphrase in the same call/);
-  assert.match(unannounced.find((r) => r[1] === '2026-12-07')[0], /passphrase/);
-  // The entry does not say nothing in it is live until the service is: this site and the edge,
-  // with its remote MCP endpoint, are deployed before the notice period and the service after.
-  const intro = doc.upcoming.intro.join(' ');
-  assert.doesNotMatch(intro, /Nothing in this entry is live/);
-  assert.match(intro, /This site and the edge, which serves the remote MCP endpoint, go out before the service does\./);
-  assert.match(intro, /live once the deployment answers `"version":"0\.3\.0"` at `GET https:\/\/api\.ruche\.neorgon\.org\/v1\/health` and lists the feature/);
-  // The notice for the upcoming release: every breaking change the branch carries has an entry
-  // and a row of its own, and a change the notice leaves out is one more shipped unannounced.
-  // There are two (swept from the service's diff against what production runs). Each row says
-  // what changes, who is affected and what to do.
-  const promised = doc.upcoming.sections.find((s) => s.name === 'Breaking').items.map((i) => i.md);
-  const rows = table.rows.filter((r) => r[1] === 'Not shipped');
-  assert.equal(promised.length, 2);
-  assert.equal(rows.length, promised.length, 'one row for each breaking change of the upcoming release');
-  for (const r of rows) assert.match(r[0], /\(0\.3\.0\)\. Affects [^.]+\. What to do: [^.]+\.$/, r[0]);
-  for (const item of promised) assert.match(item, /This is announced here before it ships: see \[Breaking changes and notice\]\(#breaking-changes-and-notice\)\.$/);
-  // The first names every gate it moves. The service applies it at claim as well as at unlock
-  // and submit (convex/lib/access.ts claimBlocker).
-  const gates = promised.find((i) => /owner without an account/.test(i));
-  assert.match(gates, /claim, and join a team queue, only where the queue takes anonymous keys/);
-  assert.match(gates, /submit at the anonymous rate \(20 an hour instead of 60\)/);
-  assert.ok(rows.some((r) => /at claim, unlock and submit/.test(r[0])));
-  // The second: PATCH /v1/owner/findings/:id refuses a position graded twice, where the deployed
-  // service applies both grades and answers 200 (convex/lib/ops.ts reviewFinding).
-  const grades = promised.find((i) => /graded twice|grades the same/.test(i));
-  assert.ok(grades, 'the one-grade-per-position refusal has its entry');
-  assert.match(grades, /`PATCH \/v1\/owner\/findings\/:id`/);
-  assert.match(grades, /`400 bad_field`/);
-  assert.ok(rows.some((r) => /grade/.test(r[0]) && /position/.test(r[0])));
+  for (const { name, md } of changelogStates()) {
+    const doc = changelogBuild.parse(md);
+    const release = doc.upcoming ?? doc.releases.find((r) => r.version === SITE_VERSION);
+    assert.ok(release, `${name}: the version the pages describe has an entry, upcoming or dated`);
+    assert.equal(release.version, SITE_VERSION, name);
+    assert.deepEqual(release.sections.map((s) => s.name), ['Added', 'Changed', 'Breaking'], name);
+    assert.ok(doc.releases.length >= 10, name);
+    assert.deepEqual(doc.releases.map((r) => r.to || r.from), doc.releases.map((r) => r.to || r.from).sort().reverse(), `${name}: newest first`);
+    const table = doc.notice.blocks.find((b) => b.type === 'table');
+    assert.deepEqual(table.head, ['Change', 'Shipped', 'Announced'], name);
+    const unannounced = table.rows.filter((r) => r[2] === 'Not announced');
+    assert.equal(unannounced.length, 5, `${name}: the five that shipped without notice`);
+    // The record is counted, not typed: thirty days from the last change that shipped unannounced.
+    // The days are the days the pull requests merged, which the record says in so many words.
+    const days = unannounced.map((r) => r[1]).sort();
+    const [first, last] = [days[0], days[days.length - 1]];
+    assert.deepEqual([first, last, plusDays(last, 30)], ['2026-12-04', '2026-12-07', '2027-01-06'], name);
+    const record = doc.notice.blocks.find((b) => b.type === 'p' && b.md.startsWith('The record: ')).md;
+    assert.ok(record.startsWith(`The record: five breaking changes shipped without notice between ${first} and ${last}, and none since.`), record);
+    assert.match(record, /dated by the day they were merged, because deploy days were not recorded/);
+    assert.ok(record.includes(`Counted from ${last}, thirty days without one are complete on ${plusDays(last, 30)}, if nothing interrupts them.`), record);
+    assert.doesNotMatch(md, /2027-01-04|2026-12-05\. Thirty/, `${name}: the old count is nowhere in the file`);
+    // Every breaking list in the history is in the table, and the other way round.
+    const history = doc.releases.filter((r) => r !== release && breakingOf(r).length);
+    assert.equal(history.length, 5, name);
+    assert.deepEqual(history.map((r) => r.to || r.from).sort(), days, name);
+    // The fifth is the service's team-queue change of 2026-12-07: a longer passphrase for a private
+    // queue, a new one when a protected queue goes private, and a passphrase that began to open a
+    // private queue it had not opened before (service commit 239505a).
+    const team = breakingOf(history.find((r) => r.from === '2026-12-07')).join('\n');
+    assert.match(team, /at least 12 characters/);
+    assert.match(team, /private needs a new passphrase in the same call/);
+    assert.match(unannounced.find((r) => r[1] === '2026-12-07')[0], /passphrase/);
+    // While the release is upcoming its entry does not say nothing in it is live until the service
+    // is: this site and the edge, with its remote MCP endpoint, go out before the notice period
+    // and the service after it. Once dated, the paragraph is the owner's to rewrite.
+    if (doc.upcoming) {
+      const intro = doc.upcoming.intro.join(' ');
+      assert.doesNotMatch(intro, /Nothing in this entry is live/);
+      assert.match(intro, /This site and the edge, which serves the remote MCP endpoint, go out before the service does\./);
+      assert.match(intro, /live once the deployment answers `"version":"0\.3\.0"` at `GET https:\/\/api\.ruche\.neorgon\.org\/v1\/health` and lists the feature/);
+    }
+    // The notice for this release: every breaking change the branch carries has an entry and a
+    // row of its own, and a change the notice leaves out is one more shipped unannounced. There
+    // are two (swept from the service's diff against what production runs). Each row says what
+    // changes, who is affected and what to do. Until the release its rows say "Not shipped";
+    // after it they carry the day it shipped and the day the notice went live, which is earlier.
+    const promised = breakingOf(release);
+    const rows = doc.upcoming ? table.rows.filter((r) => r[1] === 'Not shipped') : table.rows.filter((r) => r[1] === (release.to || release.from));
+    assert.equal(promised.length, 2, name);
+    assert.equal(rows.length, promised.length, `${name}: one row for each breaking change of this release`);
+    assert.equal(table.rows.filter((r) => r[1] === 'Not shipped').length, doc.upcoming ? promised.length : 0, `${name}: a row waits to ship only while its release does`);
+    for (const r of rows) assert.match(r[0], /\(0\.3\.0\)\. Affects [^.]+\. What to do: [^.]+\.$/, r[0]);
+    for (const r of table.rows.filter((x) => ISO_DAY.test(x[2]))) assert.ok(ISO_DAY.test(r[1]) && r[2] < r[1], `${name}: "${r[0].slice(0, 40)}" was announced before the day it shipped`);
+    if (!doc.upcoming) assert.ok(rows.every((r) => ISO_DAY.test(r[2])), `${name}: the rows of a dated release say when the notice went live`);
+    for (const item of promised) assert.match(item, /This is announced here before it ships: see \[Breaking changes and notice\]\(#breaking-changes-and-notice\)\.$/);
+    // The first names every gate it moves. The service applies it at claim as well as at unlock
+    // and submit (convex/lib/access.ts claimBlocker).
+    const gates = promised.find((i) => /owner without an account/.test(i));
+    assert.match(gates, /claim, and join a team queue, only where the queue takes anonymous keys/);
+    assert.match(gates, /submit at the anonymous rate \(20 an hour instead of 60\)/);
+    assert.ok(rows.some((r) => /at claim, unlock and submit/.test(r[0])), name);
+    // The second: PATCH /v1/owner/findings/:id refuses a position graded twice, where the deployed
+    // service applies both grades and answers 200 (convex/lib/ops.ts reviewFinding).
+    const grades = promised.find((i) => /graded twice|grades the same/.test(i));
+    assert.ok(grades, `${name}: the one-grade-per-position refusal has its entry`);
+    assert.match(grades, /`PATCH \/v1\/owner\/findings\/:id`/);
+    assert.match(grades, /`400 bad_field`/);
+    assert.ok(rows.some((r) => /grade/.test(r[0]) && /position/.test(r[0])), name);
+  }
 });
 
 test('changelog: nothing says every breaking change was announced, because five were not', () => {
   const claim = /breaking changes? (?:is |are |was |were )?announced (?:there |here )?before (?:it|they) ships?/i;
-  for (const [name, body] of [['changelog/index.html', html.changelog], ['llms.txt', read('llms.txt')], ['.well-known/agents.txt', read('.well-known/agents.txt')]]) {
+  const pages = changelogStates().map((s) => [`changelog/index.html (${s.name})`, s.page]);
+  for (const [name, body] of [...pages, ['llms.txt', read('llms.txt')], ['.well-known/agents.txt', read('.well-known/agents.txt')]]) {
     const flat = body.replace(/\s+/g, ' ');
     assert.doesNotMatch(flat, claim, `${name} does not claim a record the table on the page contradicts`);
     assert.doesNotMatch(flat, /each breaking change announced/i, name);
@@ -246,75 +283,114 @@ test('changelog: nothing says every breaking change was announced, because five 
 });
 
 test('changelog: the generator stops on a shape it does not know', () => {
-  const ok = read('CHANGELOG.md');
-  const pages = { landing, shell: html.status };
-  assert.doesNotThrow(() => changelogBuild.render(ok, pages));
-  const broken = [
-    [ok.replace(/^### Added$/m, '### Improved'), /not one of Added/],
-    [ok.replace(/^## 2026-12-07 /m, '## December 7th '), /an entry heading this script does not know/],
-    [ok.replace('<!-- feature:export -->', '<!-- feature:teleport -->'), /not a feature id/],
-    [ok.replace(/^## 2026-12-03 /m, '## 2026-12-25 '), /newest first/],
-    [ok.replace('The record: ', 'For the record: '), /exactly one paragraph that starts with "The record: "/],
-    [ok.replace(/^## Breaking changes and notice$/m, '## Notes'), /does not know/],
-    [`${ok}\n## 2026-12-01 Late\n\n### Added\n\n- x\n`, /has to be the last section/],
-    [ok.replace('](https://ruche.neorgon.org/status/)', '](javascript:alert(1))'), /only https links/],
-  ];
-  for (const [md, why] of broken) {
-    assert.notEqual(md, ok, 'the edit changed the file');
-    assert.throws(() => changelogBuild.render(md, pages), why);
+  for (const { name, md: ok } of changelogStates()) {
+    assert.doesNotThrow(() => changelogBuild.render(ok, pageParts), name);
+    // Each edit is one that does not depend on what an entry says, so the list holds once the
+    // release is dated and its paragraph rewritten.
+    const broken = [
+      [ok.replace(/^### Added$/m, '### Improved'), /not one of Added/],
+      [ok.replace(/^## 2026-12-07 /m, '## December 7th '), /an entry heading this script does not know/],
+      [ok.replace(/^### Added\n\n/m, '### Added\n\n- x <!-- feature:teleport -->\n'), /not a feature id/],
+      [ok.replace(/^## 2026-12-03 /m, '## 2026-12-25 '), /newest first/],
+      [ok.replace('The record: ', 'For the record: '), /exactly one paragraph that starts with "The record: "/],
+      [ok.replace(/^## Breaking changes and notice$/m, '## Notes'), /does not know/],
+      [`${ok}\n## 2026-12-01 Late\n\n### Added\n\n- x\n`, /has to be the last section/],
+      [ok.replace(/^### Added\n\n/m, '### Added\n\n- [x](javascript:alert(1))\n'), /only https links/],
+      [ok.replace(/^\| Change \| Shipped \|/m, '| Change | Out |'), /a column named Shipped/],
+    ];
+    // The release-day edit done by halves: the heading and the rows of the table move together.
+    if (changelogBuild.parse(ok).upcoming) {
+      broken.push([ok.replace(UPCOMING_HEADING, `## ${SHIP_DAY} Ruche $1: dated, the table left alone`), /marked "Not shipped" and no entry is upcoming/]);
+      broken.push([ok.replace(new RegExp(WAITING_ROW.source, 'm'), `$1| ${SHIP_DAY} | ${NOTICE_DAY} |`), /lists 2 breaking changes and the notice table marks 1 row "Not shipped"/]);
+    } else {
+      broken.push([ok.replace(/^(\|[^|\n]*\| )\d{4}-\d{2}-\d{2}( \|[^|\n]*\|)$/m, '$1Not shipped$2'), /marked "Not shipped" and no entry is upcoming/]);
+    }
+    for (const [md, why] of broken) {
+      assert.notEqual(md, ok, `${name}: the edit changed the file`);
+      assert.throws(() => changelogBuild.render(md, pageParts), why, name);
+    }
   }
 });
 
-test('changelog: readable without script, and honest about the release that is not out', () => {
-  const page = html.changelog;
-  assert.match(page, /<p class="cl-entry__state" id="releaseState">Upcoming, not released<\/p>/);
-  assert.match(page, /<h2 id="noticeTitle">Breaking changes and notice<\/h2>/);
-  assert.match(page, /id="breaking-changes-and-notice"/, 'the anchor CHANGELOG.md links to');
-  assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 5);
-  assert.match(page, /Counted from 2026-12-07, thirty days without one are complete on 2027-01-06/);
-  assert.doesNotMatch(page, /2027-01-04/);
-  assert.doesNotMatch(page, /feature-badge/);
-  assert.equal((page.match(/<article class="cl-entry"/g) || []).length, changelogBuild.parse(read('CHANGELOG.md')).releases.length);
+test('changelog: readable without script, and honest about whether the release is out', () => {
+  for (const { name, md, page } of changelogStates()) {
+    const doc = changelogBuild.parse(md);
+    if (doc.upcoming) {
+      assert.match(page, /<p class="cl-entry__state" id="releaseState">Upcoming, not released<\/p>/, name);
+      assert.match(page, /<a href="#upcoming">Upcoming<\/a>/, name);
+      assert.match(page, new RegExp(`<article class="cl-entry cl-entry--upcoming" id="v${SITE_VERSION.replace(/\./g, '\\.')}" `), name);
+    } else {
+      assert.doesNotMatch(page, /id="releaseState"|id="upcoming"|href="#upcoming"|not released|cl-entry--upcoming/i, `${name}: nothing still calls the release upcoming`);
+      assert.doesNotMatch(page, /Not shipped/, name);
+      assert.match(page, new RegExp(`<article class="cl-entry" id="v${SITE_VERSION.replace(/\./g, '\\.')}" data-breaking="true">`), `${name}: the dated entry keeps the anchor the upcoming one had`);
+    }
+    assert.equal((page.match(new RegExp(` id="v${SITE_VERSION.replace(/\./g, '\\.')}"`, 'g')) || []).length, 1, `${name}: one entry answers to #v${SITE_VERSION}`);
+    assert.match(page, /<h2 id="noticeTitle">Breaking changes and notice<\/h2>/);
+    assert.match(page, /id="breaking-changes-and-notice"/, 'the anchor CHANGELOG.md links to');
+    assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 5, name);
+    assert.match(page, /Counted from 2026-12-07, thirty days without one are complete on 2027-01-06/);
+    assert.doesNotMatch(page, /2027-01-04/);
+    assert.doesNotMatch(page, /feature-badge/);
+    assert.equal((page.match(/<article class="cl-entry"/g) || []).length, doc.releases.length, name);
+    const ids = [...page.matchAll(/<article class="cl-entry[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, `${name}: every entry has an anchor of its own`);
+  }
 });
 
-test('changelog: the upcoming entry and its features are labelled from what the deployment reports', async () => {
-  openPage('changelog/index.html');
-  let calls = stubFetch(OLD);
-  await changelogPage.start();
-  assert.equal(text($('releaseState')), 'Not live yet: this deployment reports 0.1.0');
-  assert.equal($('releaseState').dataset.tone, 'next');
-  let all = badges();
-  assert.ok(all.length >= 8, 'the entry ties its lines to features');
-  assert.ok(all.every((b) => !b.live));
-  assertOnlyKeylessReads(calls);
+test('changelog: the release and its features are labelled from what the deployment reports', async () => {
+  for (const { name, md, page } of changelogStates()) {
+    const upcoming = Boolean(changelogBuild.parse(md).upcoming);
+    openPage('changelog/index.html', page);
+    let calls = stubFetch(OLD);
+    await changelogPage.start();
+    if (upcoming) {
+      assert.equal(text($('releaseState')), 'Not live yet: this deployment reports 0.1.0');
+      assert.equal($('releaseState').dataset.tone, 'next');
+    } else assert.equal($('releaseState'), null, `${name}: a dated entry carries no "upcoming" state to rewrite`);
+    let all = badges();
+    assert.ok(all.length >= 8, `${name}: the entry ties its lines to features`);
+    assert.ok(all.every((b) => !b.live && b.text === 'Next release'), `${name}: a deployment that serves none of it has nothing called live`);
+    // Found by attribute: the shim reads "#v0.3.0" as an id followed by two classes.
+    const entry = document.querySelectorAll('.cl-entry').find((e) => e.getAttribute('id') === `v${SITE_VERSION}`);
+    assert.ok(entry.querySelectorAll('[data-feature]').length >= 8, `${name}: and they are the lines of this release`);
+    assertOnlyKeylessReads(calls);
 
-  openPage('changelog/index.html');
-  calls = stubFetch(NEW);
-  await changelogPage.start();
-  assert.equal(text($('releaseState')), 'Live: this deployment reports 0.3.0');
-  all = badges();
-  assert.ok(all.every((b) => b.live && b.text === 'Live'));
+    openPage('changelog/index.html', page);
+    calls = stubFetch(NEW);
+    await changelogPage.start();
+    if (upcoming) assert.equal(text($('releaseState')), 'Live: this deployment reports 0.3.0');
+    all = badges();
+    assert.ok(all.every((b) => b.live && b.text === 'Live'), name);
 
-  openPage('changelog/index.html');
-  stubFetch(null);
-  await changelogPage.start();
-  assert.equal(text($('releaseState')), 'Upcoming, not released', 'no answer changes nothing');
+    openPage('changelog/index.html', page);
+    stubFetch(null);
+    await changelogPage.start();
+    if (upcoming) assert.equal(text($('releaseState')), 'Upcoming, not released', 'no answer changes nothing');
+    assert.ok(badges().every((b) => !b.live), `${name}: silence is never read as "live"`);
+  }
 });
 
 test('changelog: the history narrows to the entries that broke something', async () => {
-  openPage('changelog/index.html');
-  stubFetch(OLD);
-  await changelogPage.start();
-  const entries = $('releaseList').children;
-  const chip = $('onlyBreaking');
-  assert.equal(chip.hidden, false);
-  chip.click();
-  assert.equal(chip.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(entries.filter((e) => !e.hidden).map((e) => e.dataset.breaking), ['true', 'true', 'true', 'true', 'true']);
-  assert.match(text($('releaseCount')), /^Showing the 5 of \d+ entries/);
-  chip.click();
-  assert.ok(entries.every((e) => !e.hidden));
-  assert.equal(text($('releaseCount')), '');
+  for (const { name, md, page } of changelogStates()) {
+    const doc = changelogBuild.parse(md);
+    const breaking = doc.releases.filter((r) => breakingOf(r).length).length;
+    // Five in the history, and the release itself once it is dated and listed with them.
+    assert.equal(breaking, doc.upcoming ? 5 : 6, name);
+    openPage('changelog/index.html', page);
+    stubFetch(OLD);
+    await changelogPage.start();
+    const entries = $('releaseList').children;
+    assert.equal(entries.length, doc.releases.length, name);
+    const chip = $('onlyBreaking');
+    assert.equal(chip.hidden, false);
+    chip.click();
+    assert.equal(chip.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(entries.filter((e) => !e.hidden).map((e) => e.dataset.breaking), Array(breaking).fill('true'), name);
+    assert.equal(text($('releaseCount')), `Showing the ${breaking} of ${entries.length} entries that carry a breaking change.`, name);
+    chip.click();
+    assert.ok(entries.every((e) => !e.hidden));
+    assert.equal(text($('releaseCount')), '');
+  }
 });
 
 // ── Protocol ───────────────────────────────────────────────────────────────────

@@ -108,11 +108,12 @@ export function parseHtml(html) {
 
 /**
  * A fresh document holding one page of the site, with the globals the page modules use and the
- * shim lacks. Returns { events } where every "ruche:features" detail is collected.
+ * shim lacks. Returns { events } where every "ruche:features" detail is collected. `source` is
+ * the page's HTML when it is not the file on disk (a page generated in memory).
  */
-export function openPage(path) {
+export function openPage(path, source = read(path)) {
   installDom();
-  const html = parseHtml(read(path));
+  const html = parseHtml(source);
   const head = html.children.find((n) => n.localName === 'head');
   const body = html.children.find((n) => n.localName === 'body');
   document.head.replaceChildren(...head.childNodes);

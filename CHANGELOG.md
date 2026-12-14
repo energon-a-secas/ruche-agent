@@ -16,7 +16,13 @@ on anything it does not recognise, so keep to these forms:
 
 A list item is one line. Inline: `code`, **bold**, [text](https://...). A comment of the form
 feature:<id> at the end of a list item ties it to a feature the deployment reports, so the page
-can label it from the live answer. When a release ships, its heading becomes a dated entry.
+can label it from the live answer.
+
+While a release is upcoming, each item of its Breaking list has a row of its own in the table,
+with "Not shipped" in the Shipped column. When the release ships, its heading becomes a dated
+entry in the form "## YYYY-MM-DD Ruche 0.3.0: a few words", and in the same edit those rows get
+the day the change shipped and, under Announced, the day the notice went live. The script stops
+when only half of that edit was made.
 -->
 
 ## 0.3.0 (upcoming, not released)

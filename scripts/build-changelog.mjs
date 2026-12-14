@@ -18,6 +18,8 @@ const SECTIONS = ['Added', 'Changed', 'Fixed', 'Breaking'];
 export const FEATURE_IDS = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'mcp-remote'];
 const NOTICE = 'Breaking changes and notice';
 const NOTICE_ID = 'breaking-changes-and-notice';
+// What the Shipped cell of the notice table says while a release that carries the change waits.
+const NOT_SHIPPED = 'Not shipped';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -80,10 +82,12 @@ export function parse(md) {
         const prev = doc.releases[doc.releases.length - 1];
         if (prev && (to || from) > (prev.to || prev.from)) fail(n, 'entries run newest first');
         const colon = label.indexOf(': ');
+        const scope = colon > 0 ? label.slice(0, colon) : '';
         entry = {
-          kind: 'dated', from, to: to || null, label,
-          scope: colon > 0 ? label.slice(0, colon) : '',
+          kind: 'dated', from, to: to || null, label, scope,
           title: colon > 0 ? label.slice(colon + 2) : label,
+          // A release of the whole product ("Ruche 0.3.0: ...") keeps its number, as it had while upcoming.
+          version: /^Ruche (\d+\.\d+\.\d+)$/.exec(scope)?.[1] ?? null,
           intro: [], sections: [],
         };
         doc.releases.push(entry);
@@ -142,6 +146,21 @@ export function parse(md) {
   if (!doc.notice.blocks.some((b) => b.type === 'table')) throw new Error(`"${NOTICE}" needs its table`);
   if (doc.notice.blocks.filter((b) => b.type === 'p' && b.md.startsWith('The record: ')).length !== 1) {
     throw new Error(`"${NOTICE}" needs exactly one paragraph that starts with "The record: "`);
+  }
+  // The table and the entries change together. While a release is upcoming, each breaking change
+  // it lists has a row that says "Not shipped"; the edit that dates the release gives those rows
+  // the day the notice went live and the day the change shipped. Half of that edit stops here.
+  const notice = doc.notice.blocks.find((b) => b.type === 'table');
+  const shipped = notice.head.indexOf('Shipped');
+  if (shipped < 0) throw new Error(`CHANGELOG.md line ${notice.line}: the table of "${NOTICE}" needs a column named Shipped`);
+  const waiting = notice.rows.filter((r) => r[shipped] === NOT_SHIPPED).length;
+  const promised = doc.upcoming?.sections.find((s) => s.name === 'Breaking')?.items.length ?? 0;
+  const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  if (waiting && !doc.upcoming) {
+    throw new Error(`CHANGELOG.md line ${notice.line}: ${count(waiting, 'row')} of the notice table marked "${NOT_SHIPPED}" and no entry is upcoming; when a release is dated, its rows get the day the notice went live and the day the change shipped`);
+  }
+  if (waiting !== promised) {
+    throw new Error(`CHANGELOG.md line ${notice.line}: the upcoming entry lists ${count(promised, 'breaking change')} and the notice table marks ${count(waiting, 'row')} "${NOT_SHIPPED}"; each change needs a row of its own`);
   }
   return doc;
 }
@@ -209,7 +228,9 @@ ${groups(e, '            ')}
 }
 
 function releaseHTML(e, ids) {
-  let id = `r${e.from}-${slug(e.label)}`;
+  // A release of the whole product answers to the anchor its upcoming entry had (#v0.3.0), so a
+  // link made during the notice period still lands on it once the entry is dated.
+  let id = e.version ? `v${e.version}` : `r${e.from}-${slug(e.label)}`;
   while (ids.has(id)) id += '-2';
   ids.add(id);
   const breaking = e.sections.some((s) => s.name === 'Breaking');
@@ -240,7 +261,7 @@ function noticeHTML(notice) {
       const cells = r.map((c, i) => {
         const iso = /^\d{4}-\d{2}-\d{2}$/.test(c);
         const body = iso ? `<time datetime="${c}">${day(c)}</time>` : inline(c);
-        const tone = /^Not (announced|shipped)$/.test(c) ? ` class="cl-cell--${c === 'Not announced' ? 'bad' : 'muted'}"` : '';
+        const tone = c === 'Not announced' ? ' class="cl-cell--bad"' : c === NOT_SHIPPED ? ' class="cl-cell--muted"' : '';
         return i === 0 ? `<th scope="row">${body}</th>` : `<td data-label="${esc(b.head[i])}"${tone}>${body}</td>`;
       }).join('');
       return `              <tr>${cells}</tr>`;
