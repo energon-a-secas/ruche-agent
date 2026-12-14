@@ -33,12 +33,14 @@ if (args.has("--help") || args.has("-h")) {
   process.exit(0);
 }
 
-// Each writes files that are committed; `--check` exits non-zero when one is stale.
+// Each writes files that are committed; `--check` exits non-zero when one is stale. The third
+// entry is what the generator takes to write: two of them refuse to run without a mode, so the
+// hint a failure prints has to carry it.
 const GENERATORS = [
-  ["contract", "scripts/build-contract.mjs"],
-  ["changelog", "scripts/build-changelog.mjs"],
-  ["discovery", "scripts/build-discovery.mjs"],
-  ["cookbook", "scripts/cookbook.mjs"],
+  ["contract", "scripts/build-contract.mjs", "--write"],
+  ["changelog", "scripts/build-changelog.mjs", ""],
+  ["discovery", "scripts/build-discovery.mjs", ""],
+  ["cookbook", "scripts/cookbook.mjs", "--write"],
 ];
 const TWINS = ["cli", "skill"];
 const EM_DASH = Buffer.from([0xe2, 0x80, 0x94]); // U+2014 in UTF-8, spelled as bytes so this file passes its own scan
@@ -55,7 +57,7 @@ function node(argv, cwd = root) {
 
 // ── 1. Generators ─────────────────────────────────────────────────────────────────────────────
 
-for (const [name, script] of GENERATORS) {
+for (const [name, script, write] of GENERATORS) {
   const id = `generator ${name}`;
   if (!existsSync(join(root, script))) {
     record(id, "skipped", `${script} is not in this checkout yet`);
@@ -63,7 +65,7 @@ for (const [name, script] of GENERATORS) {
   }
   const r = node([script, "--check"]);
   if (r.ok) record(id, "ok", `${script} --check`);
-  else record(id, "failed", `${script} --check failed: run node ${script} and commit what it writes`, tail(r.out));
+  else record(id, "failed", `${script} --check failed: run node ${[script, write].filter(Boolean).join(" ")} and commit what it writes`, tail(r.out));
 }
 
 // ── 2. The channel table ──────────────────────────────────────────────────────────────────────
