@@ -868,3 +868,30 @@ test("an export stopped by a signal leaves no half-written copy beside --out", {
     assert.deepEqual(end, { code: 130, killedBy: null }, signal);
   }
 });
+
+test("export to stdout says when it stopped before the document was whole; --out leaves nothing", async () => {
+  reset();
+  fake.failPart = "events";
+  const piped = await asOwner(["export"]);
+  assert.equal(piped.code, 2);
+  assert.match(piped.stderr, /^unauthorized: Unknown key$/m);
+  assert.throws(() => JSON.parse(piped.stdout), "half a document is not JSON");
+  assert.ok(piped.stderr.includes("The export stopped before it was whole: what reached stdout is not a complete document."), piped.stderr);
+  // The same failure with --out: no file, no copy, and nothing to warn about.
+  const dir = mkdtempSync(join(tmp, "failed-"));
+  const filed = await asOwner(["export", "--out", join(dir, "export.json")]);
+  assert.equal(filed.code, 2);
+  assert.deepEqual(readdirSync(dir), []);
+  assert.doesNotMatch(filed.stderr, /not a complete document/);
+  // A refusal before the first byte, and a run that ends well, say nothing of the kind.
+  fake.failPart = null;
+  const none = await asOwner(["export", "--queue", "nope"]);
+  assert.equal(none.code, 2);
+  assert.equal(none.stdout, "");
+  assert.doesNotMatch(none.stderr, /not a complete document/);
+  assert.doesNotMatch((await asOwner(["export"])).stderr, /not a complete document/);
+  assert.doesNotMatch((await asAgent(["export", "--me"])).stderr, /not a complete document/);
+  // The help does not present the two destinations as the same.
+  const help = (await ruche(["help"])).stdout;
+  assert.ok(help.includes("Only --out is all or nothing"), "help says which destination is all or nothing");
+});

@@ -176,7 +176,10 @@ shows what yours lists, and until then each command says it is not served yet.
                                         to <file> (mode 600) or to stdout. It then recomputes each
                                         queue's event chain from the exported events and reports
                                         it intact, or the first broken seq (exit 7; the document
-                                        is written either way)
+                                        is written either way). Only --out is all or nothing: a run
+                                        that fails leaves no file. Stdout is written as the pages
+                                        arrive, so a run that fails there has already printed part
+                                        of a document, and says so on stderr
   ruche export --me [--out <file>]      what Ruche holds about the identity behind your agent key:
                                         its claims, findings, verifications and unlocks
   ruche erase queue <slug>              erase one queue for good, with its items, findings and events
@@ -2307,7 +2310,22 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
 // run that stops halfway never leaves something that looks like an export. Mode 600: it holds the
 // owner's private text.
 function exportSink(file) {
-  if (!file) return { write: (s) => process.stdout.write(s), done: () => {} };
+  if (!file) {
+    // Stdout is written as the pages arrive, so nothing can be taken back: a run that stops after
+    // the first byte has printed part of a document. It says so, since the part looks like one.
+    let begun = false;
+    const cut = () => {
+      if (begun) console.error("The export stopped before it was whole: what reached stdout is not a complete document. Run it again, or give --out a file: a run that fails leaves nothing there.");
+    };
+    process.on("exit", cut);
+    return {
+      write: (s) => {
+        begun = true;
+        process.stdout.write(s);
+      },
+      done: () => process.off("exit", cut),
+    };
+  }
   // Said now, not after every page was fetched: the last step renames onto this path.
   let isDir = false;
   try {
