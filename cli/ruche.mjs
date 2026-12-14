@@ -621,6 +621,8 @@ const ownerKey = () => process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey;
 // Print a refusal the way every command does and exit: 2, or 3 for a conflict. A feature route
 // the deployment lacks gets the sentence that explains it instead of the raw 404.
 async function refused(r, hint) {
+  // No answer at all: a network failure, which exits 1 here as it does everywhere else.
+  if (r.status === 0) die(hint ? `${r.error.message}\n${hint}` : r.error.message);
   if (r.feature) {
     const s = await serverInfo();
     // A deployment that lists the feature has its routes: what matched none of them is an id or a
@@ -2132,7 +2134,8 @@ async function versionCommand() {
   if (!s.reachable) process.exit(1);
 }
 
-const stamp = (t) => (Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 19).replace("T", " ")} UTC` : "an unstated time");
+// A time no Date can hold (a wrong server may send any number) is an unstated one, not a crash.
+const stamp = (t) => (Number.isFinite(t) && Math.abs(t) <= 8.64e15 ? `${new Date(t).toISOString().slice(0, 19).replace("T", " ")} UTC` : "an unstated time");
 
 // GET /v1/public/status: the deployment checks itself. Exit 0 when it says ok, 1 when it says
 // degraded or cannot be reached. A deployment without the route still has its health check.
@@ -2231,10 +2234,11 @@ async function chainCommand() {
   if (!slug || !SLUG_RE.test(slug)) die("ruche queue chain <slug> [--json]");
   // The head first: the events read after it always reach it, since the log only grows.
   const q = (await own("GET", `/v1/owner/queues/${slug}`)).queue;
-  const walk = chainCheck(anchorOf(q.events, q.eventHead));
+  const walk = chainCheck(anchorOf(q?.events, q?.eventHead));
   let after = 0;
   for (;;) {
     const page = await own("GET", `/v1/owner/queues/${slug}/events?after=${after}&limit=200`);
+    if (!Array.isArray(page.events)) die(`The server's events feed for ${slug} has no events list; the chain was not checked`, 2);
     for (const e of page.events) walk.feed(e);
     if (!page.events.length || !(page.after > after) || page.after >= page.head) break;
     after = page.after;
@@ -2269,7 +2273,9 @@ function exportSink(file) {
   const tmp = `${file}.tmp-${process.pid}`;
   let fd;
   try {
-    fd = openSync(tmp, "w", 0o600);
+    // "wx": the copy is created here or not at all, so a file or a link someone left under this
+    // name in a shared folder is never written through.
+    fd = openSync(tmp, "wx", 0o600);
   } catch (e) {
     die(`cannot write ${file}: ${e.message}`);
   }
@@ -2354,6 +2360,7 @@ async function exportCommand() {
   w(`${queues.length ? "\n  " : ""}],\n  "parts": {`);
   const counted = new Map(queues.map((q) => [q.slug, {}]));
   const chains = new Map();
+  const rewritten = new Set();
   const left = [];
   let written = 0;
   for (const part of m.parts.map(String)) {
@@ -2374,7 +2381,10 @@ async function exportCommand() {
         w(`${i ? "," : ""}\n      ${JSON.stringify(q.slug)}: [`);
         await exportRows(part, q.slug, (row) => {
           walk?.feed(row);
+          const before = scrub.hits();
           w(`${n++ ? "," : ""}\n        ${JSON.stringify(row)}`);
+          // The walk read the event as the server sent it; the document now holds another.
+          if (walk && scrub.hits() > before) rewritten.add(q.slug);
         });
         w(`${n ? "\n      " : ""}]`);
         counted.get(q.slug)[part] = n;
@@ -2400,10 +2410,13 @@ async function exportCommand() {
     const rows = ["items", "findings", "events"].filter((p) => n[p] !== undefined).map((p) => `${p} ${n[p]}${Number.isInteger(q.counts?.[p]) && q.counts[p] > n[p] ? ` (the manifest counted ${q.counts[p]})` : ""}`);
     const chain = chains.get(q.slug);
     if (chain && !chain.intact) broken++;
-    say(`  ${String(q.slug).padEnd(24)} ${rows.join(", ")}${rows.length ? "; " : ""}${chain ? chainText(chain) : "chain not checked: the export has no events part"}`);
+    say(`  ${short(q.slug, 48).padEnd(24)} ${rows.join(", ")}${rows.length ? "; " : ""}${chain ? chainText(chain) : "chain not checked: the export has no events part"}`);
   }
-  if (left.length) say(`Left out with --queue, since they belong to the whole account: ${left.join(", ")}`);
+  if (left.length) say(`Left out with --queue, since they belong to the whole account: ${left.map((p) => short(p, 40)).join(", ")}`);
   if (scrub.hits()) console.error(`warning: ${scrub.hits()} place(s) in the export repeated a secret this machine holds (a key or the trip secret); each was removed before writing.`);
+  // A removal inside an event changes what that event hashes to: say so, since the line above
+  // reports the chain as the server sent it.
+  if (rewritten.size) console.error(`warning: a removal fell inside an event of ${[...rewritten].map((s) => short(s, 48)).join(", ")}. Its chain was checked as the server sent it; recomputed from the written document it breaks at that event.`);
   if (broken) {
     console.error(`${broken} queue${broken === 1 ? "'s chain does" : "s' chains do"} not check out. The document was written as the server sent it.`);
     process.exitCode = CHAIN_BROKEN;
@@ -2431,6 +2444,8 @@ async function exportIdentity(outFile) {
 // or a fixed phrase. With no terminal the command refuses, unless --confirm carries that exact
 // text. All of this happens before anything is sent.
 const ERASE_PHRASE = { owner: "erase my account", me: "erase my identity" };
+// An erase that got no answer is not known to have failed: the request may have landed.
+const NO_ANSWER = "No answer came back, so the request may or may not have arrived.";
 
 async function typedConfirmation(expected, warning) {
   const given = flags.confirm;
@@ -2482,7 +2497,7 @@ async function eraseCommand() {
     if (!ownerKey()) die(NO_OWNER_KEY);
     await typedConfirmation(slug, `This erases the queue ${slug} for good: its items, findings, events and everything else it holds.\nIt cannot be undone. \`ruche export --queue ${slug} --out <file>\` keeps a copy first.`);
     const r = await call("POST", `/v1/owner/queues/${slug}/erase`, { confirm: slug }, { owner: true, soft: true, exact: true });
-    if (!r.ok) await refused(r, r.error.code === "not_found" ? "If this queue was erased a moment ago, `ruche erase status` lists the receipt." : undefined);
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} \`ruche erase status\` lists a receipt if it did.` : r.error.code === "not_found" ? "If this queue was erased a moment ago, `ruche erase status` lists the receipt." : undefined);
     return flags.json ? out(r) : printReceipt(r.receipt, `Erasing the queue ${slug}: it answers not_found from now on.`);
   }
   if (what === "owner") {
@@ -2490,7 +2505,7 @@ async function eraseCommand() {
     if (!ownerKey()) die(NO_OWNER_KEY);
     await typedConfirmation(ERASE_PHRASE.owner, "This erases every queue of this owner for good, then its keys, standing, reliability records and private facts.\nThe master key stops working. It cannot be undone. `ruche export --out <file>` keeps a copy first.");
     const r = await call("POST", "/v1/owner/erase", { confirm: ERASE_PHRASE.owner }, { owner: true, soft: true, exact: true });
-    if (!r.ok) await refused(r);
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, the master key no longer works.` : undefined);
     if (flags.json) return out(r);
     printReceipt(r.receipt, "Erasing this owner's account: every queue, then the keys and records.", KEEP_RECEIPT);
     console.log(`The master key that asked no longer works${process.env.RUCHE_OWNER_KEY ? "" : `; it is still saved as ownerKey in ${CONFIG_FILE}, where it is now only a dead string`}.`);
@@ -2505,7 +2520,7 @@ async function eraseCommand() {
     }
     await typedConfirmation(ERASE_PHRASE.me, "This erases the identity behind your key for good: its claims are released, its pending and rejected findings deleted, its unlocks and standing removed, and every key of the trip deleted.\nFindings an owner accepted stay with that owner, their author shown as an erased contributor. It cannot be undone. `ruche export --me --out <file>` keeps a copy first.");
     const r = await call("POST", "/v1/me/erase", { confirm: ERASE_PHRASE.me, tripSecret }, { soft: true, exact: true });
-    if (!r.ok) await refused(r);
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, this key no longer works.` : undefined);
     if (flags.json) return out(r);
     printReceipt(r.receipt, "Erasing this identity.", KEEP_RECEIPT);
     console.log("Every key of this identity is deleted, so the key this command used no longer works.");
