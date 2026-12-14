@@ -327,10 +327,21 @@ test("the feature filter hides what a deployment does not serve, and refuses it 
   assert.deepEqual(Object.keys(next.inputSchema.properties), ["queue", "kinds", "tags", "leaseMinutes"]);
   assert.doesNotMatch(next.description, /maxUsd/);
   assert.equal(bare.find((t) => t.name === "ruche_submit").inputSchema.properties.spent, undefined);
+  // Citing a known fact goes with the lookup tools: the assertions argument stays, without it.
+  const plainAssertions = bare.find((t) => t.name === "ruche_submit").inputSchema.properties.assertions;
+  assert.deepEqual(Object.keys(plainAssertions.items.properties), ["kind", "text", "scope", "evidence", "from"]);
+  // Nothing that is listed names a tool or an argument that is not.
+  assert.doesNotMatch(JSON.stringify(bare), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"/);
 
   // Each feature brings back its own tools and arguments, and no others.
   assert.deepEqual((await list(["verify"])).filter((t) => t._meta).map((t) => t.name), ["ruche_verify_next", "ruche_verify_answer", "ruche_verify_release"]);
-  assert.deepEqual((await list(["panal", "status"])).filter((t) => t._meta).map((t) => t.name), ["ruche_known", "ruche_known_show"]);
+  const panal = await list(["panal", "status"]);
+  assert.deepEqual(panal.filter((t) => t._meta).map((t) => t.name), ["ruche_known", "ruche_known_show"]);
+  const citing = panal.find((t) => t.name === "ruche_submit").inputSchema.properties;
+  assert.deepEqual(Object.keys(citing.assertions.items.properties), ["kind", "text", "scope", "known", "evidence", "from"]);
+  assert.match(citing.assertions.description, /ruche_known/);
+  assert.equal(citing.spent, undefined, "panal does not bring lending along");
+  assert.equal((await list(["verify"])).find((t) => t.name === "ruche_submit").inputSchema.properties.assertions.items.properties.known, undefined);
   const lending = await list(["lending"]);
   assert.ok(lending.find((t) => t.name === "ruche_next").inputSchema.properties.requireBudget);
   assert.match(lending.find((t) => t.name === "ruche_next").description, /maxUsd/);
@@ -346,12 +357,41 @@ test("the feature filter hides what a deployment does not serve, and refuses it 
   assert.equal(envelope(extra).error.code, "bad_field");
   assert.match(envelope(extra).error.message, /lending.*requireBudget/);
   assert.equal(envelope(await callTool(mcp, "ruche_submit", { claimId: "c", outcome: "answered", summary: "s", spent: { usd: 1 } }, { features: [] })).error.code, "bad_field");
+  // An assertion that cites a known fact is refused whole where facts are not served: the
+  // finding is never sent with the citation quietly dropped.
+  const citation = { claimId: "c", outcome: "answered", summary: "s", assertions: [{ text: "t" }, { known: "f1" }] };
+  const cited = envelope(await callTool(mcp, "ruche_submit", citation, { features: ["lending", "verify"] }));
+  assert.equal(cited.error.code, "bad_field");
+  assert.match(cited.error.message, /does not serve known facts yet.*known \(in assertions\).*Nothing was sent/);
   assert.equal(calls.length, 0);
   // The same calls go through where the feature is listed, or where nothing is filtered.
   await callTool(mcp, "ruche_known", { q: "x" }, { features: ["panal"] });
   await callTool(mcp, "ruche_next", { requireBudget: true }, { features: ["lending"] });
   await callTool(mcp, "ruche_next", { requireBudget: true });
   assert.deepEqual(calls.map((c) => c.path), ["/v1/known?q=x", "/v1/claim", "/v1/claim"]);
+  // Assertions with no citation are plain work: they pass with no feature at all, and a
+  // citation passes with panal, or unfiltered, exactly as it was written.
+  calls.length = 0;
+  await callTool(mcp, "ruche_submit", { ...citation, assertions: [{ text: "t" }, { kind: "negative", text: "n", known: null }] }, { features: [] });
+  await callTool(mcp, "ruche_submit", citation, { features: ["panal"] });
+  await callTool(mcp, "ruche_submit", citation);
+  assert.deepEqual(calls.map((c) => c.path), ["/v1/claims/c/submit", "/v1/claims/c/submit", "/v1/claims/c/submit"]);
+  assert.deepEqual(calls[1].body.assertions, citation.assertions);
+  assert.deepEqual(calls[2].body.assertions, citation.assertions);
+});
+
+test("the instructions name the verify loop only as far as the tool list goes", async () => {
+  // discover and initialize never ask the service what it serves, so their words must hold for a
+  // deployment without blind verification too.
+  const mcp = createRucheMcp({ api: recorder().api });
+  const modern = (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modernMeta() } })).result.instructions;
+  const legacy = (await mcp.handle({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-11-25" } })).result.instructions;
+  assert.equal(modern, legacy);
+  assert.match(modern, /To verify, where those tools are listed: ruche_verify_next/);
+  assert.match(modern, /ruche_me lists the claims this key still holds/);
+  // Every tool the instructions name exists in the table.
+  const served = mcp.tools.map((t) => t.name);
+  for (const [name] of modern.matchAll(/\bruche_[a-z_]+/g)) assert.ok(served.includes(name), name);
 });
 
 test("a service that predates a feature gets a plain answer, not a bare 404", async () => {
