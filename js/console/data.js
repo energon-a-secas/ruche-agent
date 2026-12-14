@@ -172,6 +172,19 @@ function exportControl({ slug = null, action, about }) {
 // ── Delete for good ───────────────────────────────────────────────────────────
 
 /**
+ * What a deletion that failed may claim. Only the service's own refusal proves that nothing
+ * changed. A request that got no answer ("offline"), or an answer that was not the service's
+ * envelope ("error": a gateway's page, a cut connection), may still have gone through.
+ */
+function refusal(e) {
+  if (notServed(e)) return 'This deployment does not serve deletion yet. Nothing was deleted.';
+  if (e?.code === 'offline' || e?.code === 'error') {
+    return 'No answer came back from the service, so this page cannot tell whether the deletion went through. Reload the page and look before you try again.';
+  }
+  return `${e?.message || 'The request failed.'} Nothing was deleted.`;
+}
+
+/**
  * A deletion armed twice. The button stays off until `phrase` is typed exactly; the first press
  * arms it and says what the second will do; the second press runs `go`. Typing again, Cancel and
  * Escape all disarm. There is no form around it on purpose: Enter in the field does nothing, so
@@ -221,13 +234,23 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     const controls = [input, fire, cancel];
     controls.forEach((c) => { c.disabled = true; });
     say(status, 'Deleting.');
+    let out;
     try {
-      const out = await go(input.value.trim());
-      await done(out?.receipt ?? null);
+      out = await go(input.value.trim());
     } catch (e) {
       controls.forEach((c) => { c.disabled = false; });
       disarm();
-      say(status, notServed(e) ? 'This deployment does not serve deletion yet. Nothing was deleted.' : `${e.message || 'The request failed.'} Nothing was deleted.`, 'error');
+      say(status, refusal(e), 'error');
+      return;
+    }
+    // The service said yes: from here on nothing may say that nothing was deleted. If the page
+    // cannot move on to the receipt's own view, the receipt is shown here and the controls stay off.
+    const receipt = out?.receipt ?? null;
+    try {
+      await done(receipt);
+    } catch {
+      say(status, 'Deleted for good. This page could not move on by itself, so the receipt is here: keep it if you want it, then reload the page.', 'error');
+      zone.append(receiptCard(receipt));
     }
   });
   const zone = el('div', { class: 'danger-zone stack stack--tight', role: 'group', 'aria-labelledby': `${id}Title` },
