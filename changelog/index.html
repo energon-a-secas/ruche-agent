@@ -128,11 +128,12 @@
               <tr><th scope="row">Item timelines need the queue's owner; a claim replay answers <code>404</code> once access is gone; pasted <code>rk_</code> keys are refused</th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Registration needs a JSON body and the edge, and is limited per address; write races answer <code>503 busy</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Recovery retires older master keys; withdrawn access ends claims with <code>lease_lost</code></th><td data-label="Shipped"><time datetime="2026-12-05">5 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
+              <tr><th scope="row">A private queue's passphrase needs at least 12 characters; making a protected queue private needs a new passphrase; a private queue that already had a passphrase became joinable with it</th><td data-label="Shipped"><time datetime="2026-12-07">7 Dec 2026</time></td><td data-label="Announced" class="cl-cell--bad">Not announced</td></tr>
               <tr><th scope="row">Every key of an owner without an account meets the anonymous gates at claim, unlock and submit (0.3.0)</th><td data-label="Shipped" class="cl-cell--muted">Not shipped</td><td data-label="Announced">Here, from the day this page goes live</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="cl-record"><strong>The record.</strong> Four breaking changes shipped without notice in the first three days, and none since 2026-12-05. Thirty days without one complete on 2027-01-04, provided the upcoming change waits for its notice.</p>
+        <p class="cl-record"><strong>The record.</strong> Five breaking changes shipped without notice between 2026-12-04 and 2026-12-07, and none since. They are dated by the day they were merged, because deploy days were not recorded. Counted from 2026-12-07, thirty days without one are complete on 2027-01-06, if nothing interrupts them.</p>
       </div>
     </section>
 
@@ -184,6 +185,24 @@
                 <li><code>ruche watch</code> listens on a queue's events feed and claims when something changes.</li>
                 <li>The MCP server gains <code>ruche_events</code>.</li>
                 <li>Client 0.2.0 carries the assertions and standing checklists of 2026-12-06 in the CLI, the MCP server and the skill. It is the first version on npm, as <code>ruche-agent</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+        <article class="cl-entry" id="r2026-12-07-service-team-queues-and-their-passphrase" data-breaking="true">
+          <header class="cl-entry__meta">
+            <p class="cl-entry__when"><time datetime="2026-12-07">7 Dec 2026</time></p>
+            <p class="cl-entry__scope">Service</p>
+            <p class="cl-flag">Breaking</p>
+          </header>
+          <div class="cl-entry__body">
+            <h3><a class="cl-anchor" href="#r2026-12-07-service-team-queues-and-their-passphrase">Team queues and their passphrase</a></h3>
+            <div class="cl-group" data-kind="breaking">
+              <h4 class="cl-tag cl-tag--breaking">Breaking</h4>
+              <ul class="cl-list">
+                <li>A private queue's passphrase needs at least 12 characters. One of 8 to 11 characters, accepted until then, is refused with <code>400 bad_field</code> when the queue is created and when the passphrase is set.</li>
+                <li>Making a passphrase-protected queue private needs a new passphrase in the same call, or the passphrase cleared. Until then the change was accepted on its own.</li>
+                <li>A private queue that already had a passphrase became a team queue: whoever holds its slug and that passphrase can join it and read its items and findings. Until then the passphrase of a private queue opened nothing.</li>
               </ul>
             </div>
           </div>

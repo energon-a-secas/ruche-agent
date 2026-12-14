@@ -175,19 +175,35 @@ test('changelog: the file has the shape the generator reads, and says what the p
   const doc = changelogBuild.parse(read('CHANGELOG.md'));
   assert.equal(doc.upcoming.version, SITE_VERSION, 'the top entry is the version the pages describe');
   assert.deepEqual(doc.upcoming.sections.map((s) => s.name), ['Added', 'Changed', 'Breaking']);
-  assert.ok(doc.releases.length >= 9);
+  assert.ok(doc.releases.length >= 10);
   assert.deepEqual(doc.releases.map((r) => r.to || r.from), doc.releases.map((r) => r.to || r.from).sort().reverse(), 'newest first');
   const table = doc.notice.blocks.find((b) => b.type === 'table');
   assert.deepEqual(table.head, ['Change', 'Shipped', 'Announced']);
-  assert.equal(table.rows.filter((r) => r[2] === 'Not announced').length, 4, 'the four that shipped without notice');
+  const unannounced = table.rows.filter((r) => r[2] === 'Not announced');
+  assert.equal(unannounced.length, 5, 'the five that shipped without notice');
   assert.equal(table.rows.filter((r) => r[1] === 'Not shipped').length, 1, 'and the upcoming one');
+  // The record is counted, not typed: thirty days from the last change that shipped unannounced.
+  // The days are the days the pull requests merged, which the record says in so many words.
+  const days = unannounced.map((r) => r[1]).sort();
+  const [first, last] = [days[0], days[days.length - 1]];
+  const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+  assert.deepEqual([first, last, plusDays(last, 30)], ['2026-12-04', '2026-12-07', '2027-01-06']);
   const record = doc.notice.blocks.find((b) => b.type === 'p' && b.md.startsWith('The record: ')).md;
-  assert.match(record, /none since 2026-12-05/);
-  assert.match(record, /complete on 2027-01-04, provided the upcoming change waits for its notice/);
+  assert.ok(record.startsWith(`The record: five breaking changes shipped without notice between ${first} and ${last}, and none since.`), record);
+  assert.match(record, /dated by the day they were merged, because deploy days were not recorded/);
+  assert.ok(record.includes(`Counted from ${last}, thirty days without one are complete on ${plusDays(last, 30)}, if nothing interrupts them.`), record);
+  assert.doesNotMatch(read('CHANGELOG.md'), /2027-01-04|2026-12-05\. Thirty/, 'the old count is nowhere in the file');
   // Every breaking list in the history is in the table, and the other way round.
   const breaking = doc.releases.filter((r) => r.sections.some((s) => s.name === 'Breaking'));
-  assert.equal(breaking.length, 4);
-  assert.deepEqual(breaking.map((r) => r.from).sort(), table.rows.filter((r) => r[2] === 'Not announced').map((r) => r[1]).sort());
+  assert.equal(breaking.length, 5);
+  assert.deepEqual(breaking.map((r) => r.from).sort(), days);
+  // The fifth is the service's team-queue change of 2026-12-07: a longer passphrase for a private
+  // queue, a new one when a protected queue goes private, and a passphrase that began to open a
+  // private queue it had not opened before (service commit 239505a).
+  const team = breaking.find((r) => r.from === '2026-12-07').sections.find((s) => s.name === 'Breaking').items.map((i) => i.md).join('\n');
+  assert.match(team, /at least 12 characters/);
+  assert.match(team, /private needs a new passphrase in the same call/);
+  assert.match(unannounced.find((r) => r[1] === '2026-12-07')[0], /passphrase/);
   // The upcoming one names every gate it moves. The service applies it at claim as well as at
   // unlock and submit (convex/lib/access.ts claimBlocker), and a notice that leaves one out is
   // one more change shipped unannounced.
@@ -197,7 +213,7 @@ test('changelog: the file has the shape the generator reads, and says what the p
   assert.match(table.rows.find((r) => r[1] === 'Not shipped')[0], /at claim, unlock and submit/);
 });
 
-test('changelog: nothing says every breaking change was announced, because four were not', () => {
+test('changelog: nothing says every breaking change was announced, because five were not', () => {
   const claim = /breaking changes? (?:is |are |was |were )?announced (?:there |here )?before (?:it|they) ships?/i;
   for (const [name, body] of [['changelog/index.html', html.changelog], ['llms.txt', read('llms.txt')], ['.well-known/agents.txt', read('.well-known/agents.txt')]]) {
     const flat = body.replace(/\s+/g, ' ');
@@ -233,8 +249,9 @@ test('changelog: readable without script, and honest about the release that is n
   assert.match(page, /<p class="cl-entry__state" id="releaseState">Upcoming, not released<\/p>/);
   assert.match(page, /<h2 id="noticeTitle">Breaking changes and notice<\/h2>/);
   assert.match(page, /id="breaking-changes-and-notice"/, 'the anchor CHANGELOG.md links to');
-  assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 4);
-  assert.match(page, /Thirty days without one complete on 2027-01-04/);
+  assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 5);
+  assert.match(page, /Counted from 2026-12-07, thirty days without one are complete on 2027-01-06/);
+  assert.doesNotMatch(page, /2027-01-04/);
   assert.doesNotMatch(page, /feature-badge/);
   assert.equal((page.match(/<article class="cl-entry"/g) || []).length, changelogBuild.parse(read('CHANGELOG.md')).releases.length);
 });
@@ -272,8 +289,8 @@ test('changelog: the history narrows to the entries that broke something', async
   assert.equal(chip.hidden, false);
   chip.click();
   assert.equal(chip.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(entries.filter((e) => !e.hidden).map((e) => e.dataset.breaking), ['true', 'true', 'true', 'true']);
-  assert.match(text($('releaseCount')), /^Showing the 4 of \d+ entries/);
+  assert.deepEqual(entries.filter((e) => !e.hidden).map((e) => e.dataset.breaking), ['true', 'true', 'true', 'true', 'true']);
+  assert.match(text($('releaseCount')), /^Showing the 5 of \d+ entries/);
   chip.click();
   assert.ok(entries.every((e) => !e.hidden));
   assert.equal(text($('releaseCount')), '');

@@ -69,6 +69,14 @@ Nothing in this entry is live until the deployment answers `"version":"0.3.0"` a
 - The MCP server gains `ruche_events`.
 - Client 0.2.0 carries the assertions and standing checklists of 2026-12-06 in the CLI, the MCP server and the skill. It is the first version on npm, as `ruche-agent`.
 
+## 2026-12-07 Service: team queues and their passphrase
+
+### Breaking
+
+- A private queue's passphrase needs at least 12 characters. One of 8 to 11 characters, accepted until then, is refused with `400 bad_field` when the queue is created and when the passphrase is set.
+- Making a passphrase-protected queue private needs a new passphrase in the same call, or the passphrase cleared. Until then the change was accepted on its own.
+- A private queue that already had a passphrase became a team queue: whoever holds its slug and that passphrase can join it and read its items and findings. Until then the passphrase of a private queue opened nothing.
+
 ## 2026-12-06 Assertions, standing checklists and rounds
 
 ### Added
@@ -162,6 +170,7 @@ A change is breaking when a client that followed the contract before can fail af
 | Item timelines need the queue's owner; a claim replay answers `404` once access is gone; pasted `rk_` keys are refused | 2026-12-05 | Not announced |
 | Registration needs a JSON body and the edge, and is limited per address; write races answer `503 busy` | 2026-12-05 | Not announced |
 | Recovery retires older master keys; withdrawn access ends claims with `lease_lost` | 2026-12-05 | Not announced |
+| A private queue's passphrase needs at least 12 characters; making a protected queue private needs a new passphrase; a private queue that already had a passphrase became joinable with it | 2026-12-07 | Not announced |
 | Every key of an owner without an account meets the anonymous gates at claim, unlock and submit (0.3.0) | Not shipped | Here, from the day this page goes live |
 
-The record: four breaking changes shipped without notice in the first three days, and none since 2026-12-05. Thirty days without one complete on 2027-01-04, provided the upcoming change waits for its notice.
+The record: five breaking changes shipped without notice between 2026-12-04 and 2026-12-07, and none since. They are dated by the day they were merged, because deploy days were not recorded. Counted from 2026-12-07, thirty days without one are complete on 2027-01-06, if nothing interrupts them.
