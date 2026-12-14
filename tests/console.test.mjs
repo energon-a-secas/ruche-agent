@@ -1208,6 +1208,95 @@ test("the page's entry module loads every console module and opens the console w
   assert.equal(state.view, "queue");
 });
 
+// What a browser does with Enter on the element that has the focus: a keydown there and, unless a
+// handler prevented it, a click of that element if it is a button that is switched on. A key held
+// down sends the keydown again and again with `repeat` set.
+function pressEnter({ repeat = false } = {}) {
+  const at = document.activeElement;
+  const down = new Event("keydown", { bubbles: true });
+  down.key = "Enter";
+  down.repeat = repeat;
+  at.dispatchEvent(down);
+  if (down.defaultPrevented || at.localName !== "button" || at.disabled) return;
+  const click = new Event("click", { bubbles: true });
+  click.detail = 0;
+  at.dispatchEvent(click);
+}
+async function holdEnter(repeats = 3) {
+  pressEnter();
+  await settle();
+  for (let n = 0; n < repeats; n++) {
+    pressEnter({ repeat: true });
+    await settle();
+  }
+}
+// The second click of a double click: it lands on whatever is under the pointer by then, with detail 2.
+async function secondClick(node) {
+  if (!node.disabled) {
+    const click = new Event("click", { bubbles: true });
+    click.detail = 2;
+    node.dispatchEvent(click);
+  }
+  await settle();
+}
+async function openItemPanel() {
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  $("itemsSlot").querySelector("[data-item]").click();
+  await settle();
+  return $("itemPanel");
+}
+const reviews = () => callsTo("/v1/owner/findings/finding1").map((c) => c.body);
+
+test("a held Enter or a double click on Publish never carries through the leak warning", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  const before = reviews().length;
+  button(panel, "Publish").focus();
+  await holdEnter();
+  // One request, the one the warning answered. Nothing was sent with confirm.
+  assert.deepEqual(reviews().slice(before), [{ review: "accepted", visibility: "public" }]);
+  const warning = panel.querySelector(".notice--warn");
+  assert.match(warning.textContent, /may leak something private.*a home directory path.*localhost/);
+  // The warning itself has the focus, not a button the key still held down would press.
+  assert.equal(document.activeElement, warning);
+  assert.equal(warning.getAttribute("tabindex"), "-1");
+  // On the confirming button a repeated key is refused, and so is the second click of a double click.
+  const anyway = button(panel, "Publish anyway");
+  anyway.focus();
+  pressEnter({ repeat: true });
+  await settle();
+  await secondClick(anyway);
+  assert.equal(reviews().length, before + 1);
+  assert.equal(svc.finding.visibility, "private");
+  // Keep it private puts the warning away and says so.
+  button(panel, "Keep it private").click();
+  assert.equal(panel.querySelector(".notice--warn"), null);
+  assert.match(panel.textContent, /Kept private\./);
+
+  // Two decisions publish: Publish, then one press of Publish anyway.
+  button(panel, "Publish").click();
+  await settle();
+  button(panel, "Publish anyway").focus();
+  pressEnter();
+  await settle();
+  assert.deepEqual(reviews().slice(before + 1), [{ review: "accepted", visibility: "public" }, { review: "accepted", visibility: "public", confirm: true }]);
+  assert.equal(svc.finding.visibility, "public");
+
+  // Unpublish now sits where Publish was, and the other way round after it. The second click of a
+  // double click lands on whichever took the place, and is not a decision either way.
+  const sent = reviews().length;
+  await secondClick(button(panel, "Unpublish"));
+  assert.equal(reviews().length, sent);
+  button(panel, "Unpublish").click();
+  await settle();
+  await secondClick(button(panel, "Publish"));
+  assert.deepEqual(reviews().slice(sent), [{ visibility: "private" }]);
+  assert.equal(svc.finding.visibility, "private");
+  panel.close();
+});
+
 // ── The page itself ───────────────────────────────────────────────────────────
 
 test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {
