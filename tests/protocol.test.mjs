@@ -594,7 +594,7 @@ test("a switch given a value is read: =false, =0 and =no turn it off, and anythi
 // A stand-in for a Ruche deployment: just enough of the public surface for the read level, in
 // either health shape, with switches that break one rule each. `mcp` adds a remote MCP endpoint
 // and the edge descriptor on the same origin.
-function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAuthorization = false, noCors = false, mcp = null } = {}) {
+function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAuthorization = false, noCors = false, status = null, mcp = null } = {}) {
   const seen = [];
   const queue = { id: "queue0001abcdefgh", slug: "demo", name: "Demo", description: "", visibility: "public", acceptsContributors: true };
   const item = (extra = {}) => ({ id: "item0001abcdefgh", ref: "demo#1", queue: "demo", title: "Read the release notes", brief: "Say what changed.", kind: "research", status: "open", ...extra });
@@ -674,7 +674,9 @@ function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAut
       if (path.startsWith("/v1/public/items/")) return fail(404, "not_found", "No such item", cors);
       if (path.startsWith("/v1/public/trips/")) return fail(404, "not_found", "No such trip", cors);
       if (path === "/v1/public/status" && features.includes("status")) {
-        return send(200, { ok: true, status: "ok", version: "0.3.0", checks: [{ id: "database", ok: true }, { id: "reaper", ok: true, lagSeconds: 4 }, { id: "verify_expiry", ok: true, lagSeconds: 9 }, { id: "watcher", ok: true, lagSeconds: 120 }], time: Date.now() }, cors);
+        const honest = { ok: true, status: "ok", version: "0.3.0", checks: [{ id: "database", ok: true }, { id: "reaper", ok: true, lagSeconds: 4 }, { id: "verify_expiry", ok: true, lagSeconds: 9 }, { id: "watcher", ok: true, lagSeconds: 120 }], time: Date.now() };
+        // `status` changes the honest answer: a deployment whose status answer is wrong, or one that is truly behind.
+        return send(200, status ? status(honest) : honest, cors);
       }
       if (path === "/v1/public/known" && features.includes("panal")) return send(200, { ok: true, facts: [] }, cors);
     }
@@ -750,6 +752,31 @@ test("a deployment that breaks a public rule fails the check that names it", asy
       const report = await run({ url: s.url });
       assert.equal(report.ok, false, id);
       assert.equal(statusOf(report, id), "fail", id);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test("the status check wants all four checks, and a status that follows from them", async () => {
+  const late = (id) => (j) => ({ ...j, status: "degraded", checks: j.checks.map((c) => (c.id === id ? { ...c, ok: false, lagSeconds: 7200 } : c)) });
+  const cases = [
+    // A watcher that fell behind, said so: degraded is an honest answer and passes.
+    ["one check failing, degraded", late("watcher"), "pass"],
+    ["the database unreachable, degraded", (j) => ({ ...j, status: "degraded", checks: j.checks.map((c) => (c.id === "database" ? { id: c.id, ok: false } : { ...c, ok: false, lagSeconds: null })) }), "pass"],
+    ["verify_expiry and watcher missing", (j) => ({ ...j, checks: j.checks.slice(0, 2) }), "fail"],
+    ["watcher missing", (j) => ({ ...j, checks: j.checks.filter((c) => c.id !== "watcher") }), "fail"],
+    ["verify_expiry missing", (j) => ({ ...j, checks: j.checks.filter((c) => c.id !== "verify_expiry") }), "fail"],
+    ["degraded while every check is ok", (j) => ({ ...j, status: "degraded" }), "fail"],
+    ["two checks, and degraded while both are ok", (j) => ({ ...j, status: "degraded", checks: j.checks.slice(0, 2) }), "fail"],
+    ["ok while a check is failing", (j) => ({ ...late("reaper")(j), status: "ok" }), "fail"],
+  ];
+  for (const [what, status, want] of cases) {
+    const s = await standIn({ features: ["status"], status });
+    try {
+      const report = await run({ url: s.url });
+      assert.equal(statusOf(report, "status.shape"), want, `${what}: ${report.checks.find((c) => c.id === "status.shape").detail}`);
+      assert.deepEqual(failures(report).filter((f) => !f.startsWith("status.shape")), [], what);
     } finally {
       await s.close();
     }

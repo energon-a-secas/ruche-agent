@@ -643,6 +643,8 @@ const rand = (n) => randomBytes(n).toString("hex");
 const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 const isNum = (x) => typeof x === "number" && Number.isFinite(x);
 const isStr = (x) => typeof x === "string" && x.length > 0;
+// One answer as text whatever order its fields came in, to tell two answers apart.
+const canonical = (x) => JSON.stringify(x, (_k, v) => (isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
 const FEATURE_IDS = FEATURES.map((f) => f.id);
 const limit = (id) => LIMITS.find((l) => l.id === id).value;
 const MINUTE = 60_000;
@@ -950,6 +952,33 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         expect(Array.isArray(j.queues) && j.queues.length === plain.queues.length, "the answer changed with the Authorization header");
       }
       ok(await http("GET", "/v1/health", { auth: "garbage, not a bearer" }), "GET /v1/health with a garbage Authorization");
+      if (level !== "work") return "under made-up keys; a work run also sends keys that open the routes behind";
+      // A work run holds keys that do open something: the item with context and the private item
+      // for the owner side, the queue as a member of the public for a contributor. A public route
+      // that looked at one of them would answer it more, so each must get the keyless answer.
+      const slug = need(S.slug, "the conformance queue");
+      const withContext = need(S.itemL, "the item that carries context").id;
+      const hidden = need(S.privateItem, "the private item");
+      const keys = [
+        ["the master key", ownerKey],
+        ["the owner's agent key", need(S.agent, "the owner's agent key").key],
+        ["a contributor key", need(S.a, "identity A").key],
+      ];
+      const paths = ["/v1/public/queues", `/v1/public/queues/${slug}`, `/v1/public/items/${withContext}`, `/v1/public/items/${hidden}`];
+      if (S.itemF) paths.push(`/v1/public/items/${S.itemF.id}`);
+      const same = (a, b) => a.status === b.status && (a.json && b.json ? canonical(a.json) === canonical(b.json) : a.text === b.text);
+      for (const path of paths) {
+        const bare = await http("GET", path);
+        if (path.endsWith(hidden)) refused(bare, 404, "not_found", "a private item on the public route");
+        else ok(bare, `GET ${path}`);
+        for (const [who, key] of keys) {
+          const keyed = await http("GET", path, { key });
+          if (same(keyed, bare)) continue;
+          // Something else may have moved between the two reads: read once more before judging.
+          expect(same(keyed, await http("GET", path)), `GET ${path.replace(hidden, ":id").replace(withContext, ":id")} answers ${who} differently from a caller with no key (${describe(keyed)})`);
+        }
+      }
+      return `under made-up keys and under ${keys.length} keys of this run, on ${paths.length} routes`;
     });
     await check("public.preflight", "OPTIONS on a public route answers 204 to any origin", async () => {
       const r = await http("OPTIONS", "/v1/public/open", { headers: { origin: "https://conformance.example", "access-control-request-method": "GET" } });
@@ -975,9 +1004,10 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         expect(isStr(j.version), "version should be the service version");
         if (report.target.version) expect(j.version === report.target.version, `status says version ${j.version}, health says ${report.target.version}`);
         expect(Array.isArray(j.checks) && j.checks.every((c) => isStr(c.id) && typeof c.ok === "boolean"), "checks should be a list of { id, ok }");
-        for (const id of ["database", "reaper"]) expect(j.checks.some((c) => c.id === id), `checks should include ${id}`);
+        for (const id of ["database", "reaper", "verify_expiry", "watcher"]) expect(j.checks.some((c) => c.id === id), `checks should include ${id}`);
         expect(isNum(j.time), "time should be a time");
         if (j.status === "ok") expect(j.checks.every((c) => c.ok), "status is ok while a check is not");
+        else expect(j.checks.some((c) => !c.ok), "status is degraded while every check is ok");
         return `${j.status}: ${j.checks.map((c) => `${c.id} ${c.ok ? "ok" : "failing"}`).join(", ")}`;
       },
       { feature: "status" },
@@ -1237,6 +1267,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       const k = need(S.agent, "the owner's agent key").key;
       const j = ok(await post(`/v1/queues/${S.slug}/items`, k, { title: `Filed by a key ${tag}`, brief: "A conformance item.", visibility: "public" }), "POST /v1/queues/:slug/items");
       expect(j.item?.visibility === "private", "an item filed with a key should be private whatever the body asks");
+      S.privateItem = j.item.id;
       refused(await patch(`/v1/items/${j.item.id}`, k, { visibility: "public" }), 403, "forbidden", "PATCH /v1/items/:id { visibility } with a key");
       refused(await patch(`/v1/owner/items/${j.item.id}`, k, { visibility: "public" }), 403, "forbidden", "PATCH /v1/owner/items/:id with an agent key");
       const dropped = ok(await patch(`/v1/items/${j.item.id}`, k, { status: "dropped" }), "closing the item with the owner's key");
@@ -1631,7 +1662,8 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         rows.forEach((e, i) => {
           expect(e.seq === i + 1, "event rows come in order, from 1");
           expect(e.prevHash === (i ? rows[i - 1].hash : PROTOCOL.hash.genesis), `row ${e.seq} does not point at the row before it`);
-          if (isStr(e.type) && isStr(e.actor) && isNum(e.at)) expect(eventHash(e) === e.hash, `row ${e.seq} does not hash to what it carries`);
+          expect(isStr(e.type) && isStr(e.actor) && isNum(e.at), `row ${e.seq} should carry type, actor and at: the hash is made of them`);
+          expect(eventHash(e) === e.hash, `row ${e.seq} does not hash to what it carries`);
         });
         expect(rows[rows.length - 1].hash === q.eventHead, "the last row's hash should be the manifest's eventHead");
       },
@@ -1678,6 +1710,25 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     const get = (path, key) => http("GET", path, { key });
     if (!S.slug) return;
 
+    // Before the minted key is revoked: erasing is a person's, and the owner's own agent key is
+    // the key most likely to be let through by mistake.
+    await check(
+      "erase.refusals",
+      "erasing needs the exact confirmation and the master key",
+      async () => {
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, ownerKey, { confirm: "not the slug" }), 400, "bad_request", "an erase with the wrong confirmation");
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, need(S.a, "identity A").key, { confirm: S.slug }), 403, "forbidden", "an erase with a contributor key");
+        const k = need(S.agent, "the owner's agent key").key;
+        // The account erase is asked with a confirmation that is wrong on purpose: a server that
+        // lets the key through answers 400 here, and erases nothing.
+        refused(await post("/v1/owner/erase", k, { confirm: "not the confirmation" }), 403, "forbidden", "an account erase with the owner's agent key");
+        refused(await get("/v1/owner/erasures", k), 403, "forbidden", "GET /v1/owner/erasures with the owner's agent key");
+        refused(await post(`/v1/owner/queues/${S.slug}/erase`, k, { confirm: S.slug }), 403, "forbidden", "an erase with the owner's agent key");
+        ok(await get(`/v1/owner/queues/${S.slug}`, ownerKey), "the queue after the refused erasures");
+      },
+      { feature: "erase" },
+    );
+
     await check("cleanup.key", "a revoked key stops working at once", async () => {
       const a = need(S.agent, "the owner's agent key");
       const keys = ok(await get("/v1/owner/keys", ownerKey), "GET /v1/owner/keys").keys;
@@ -1689,16 +1740,6 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     });
 
     const erasing = listed.has("erase");
-    await check(
-      "erase.refusals",
-      "erasing needs the exact confirmation and the master key",
-      async () => {
-        refused(await post(`/v1/owner/queues/${S.slug}/erase`, ownerKey, { confirm: "not the slug" }), 400, "bad_request", "an erase with the wrong confirmation");
-        refused(await post(`/v1/owner/queues/${S.slug}/erase`, need(S.a, "identity A").key, { confirm: S.slug }), 403, "forbidden", "an erase with an agent key");
-        ok(await get(`/v1/owner/queues/${S.slug}`, ownerKey), "the queue after two refused erasures");
-      },
-      { feature: "erase" },
-    );
     await check(
       "erase.identity",
       "an anonymous identity erases itself and its accepted work stays, unsigned",
@@ -1728,7 +1769,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
           if (f.author === "erased contributor") return "the accepted finding stays, signed erased contributor";
           await sleep(1000);
         }
-        skip("the receipt was issued, but after 15 s the accepted finding still shows its author; erasure may still be running");
+        expect(false, "15 s after the erasure, the accepted finding still shows its author: accepted work should stay, unsigned");
       },
       { feature: "erase" },
     );

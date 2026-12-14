@@ -849,6 +849,8 @@ It checks:
 - a finding is private to its author and the owner until a person publishes it, no key can
   publish, and nothing is published before it is accepted,
 - a master key is refused on the agent routes and an agent key on the owner routes,
+- a public route gives the master key, the owner's agent key and a contributor key exactly the
+  answer it gives a caller with no key, a private item's `404` included,
 - the cap on items held at once,
 - the events cursor only moves forward, and the chain recomputes to the head.
 
