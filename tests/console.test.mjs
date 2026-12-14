@@ -1297,6 +1297,66 @@ test("a held Enter or a double click on Publish never carries through the leak w
   panel.close();
 });
 
+test("a held Enter or a double click on Revoke arms it and revokes nothing; a second decision revokes once", async () => {
+  await loadConsole();
+  resetService();
+  const keys = await import("../js/console/keys.js");
+  sideButton("Keys").click();
+  await settle();
+  const revokes = () => env.calls.filter((c) => /^\/v1\/owner\/keys\/\w+\/revoke$/.test(c.path));
+  const before = revokes().length;
+  const revoke = (label) => $("keysSlot").querySelectorAll("button").find((b) => new RegExp(`evoke ${label}$`).test(b.getAttribute("aria-label") || ""));
+  // Every key that is not revoked has the button, the master key of this tab among them.
+  for (const label of ["laptop", "outside scout", "maintainer!abcdefghij"]) assert.ok(revoke(label), `Revoke ${label}`);
+
+  for (const label of ["laptop", "maintainer!abcdefghij"]) {
+    // Enter held down: the first keydown arms, and the key's repeats are refused.
+    const b = revoke(label);
+    b.focus();
+    await holdEnter();
+    assert.equal(revokes().length, before, `${label}: a held Enter sends nothing`);
+    assert.equal(b.textContent, "Confirm revoke");
+    assert.equal(b.getAttribute("aria-label"), `Confirm: revoke ${label}`);
+    assert.match($("keysSlot").textContent, new RegExp(`Press again within \\d+ seconds to revoke ${label}\\.`));
+    // Focus leaving the button disarms it.
+    b.dispatchEvent(new Event("blur"));
+    assert.equal(b.textContent, "Revoke");
+    assert.equal(b.getAttribute("aria-label"), `Revoke ${label}`);
+    assert.match($("keysSlot").textContent, /Disarmed\. Nothing was revoked\./);
+    // A double click: the first click arms, the second is not a second decision.
+    b.click();
+    await secondClick(b);
+    assert.equal(revokes().length, before, `${label}: a double click sends nothing`);
+    assert.equal(b.textContent, "Confirm revoke");
+    b.dispatchEvent(new Event("blur"));
+  }
+
+  // Left armed with nobody pressing again, it goes back by itself.
+  const wait = keys.arming.ms;
+  try {
+    keys.arming.ms = 20;
+    const b = revoke("outside scout");
+    b.click();
+    assert.equal(b.textContent, "Confirm revoke");
+    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    assert.equal(b.textContent, "Revoke");
+    assert.match($("keysSlot").textContent, /Nothing was revoked\./);
+    assert.equal(revokes().length, before);
+  } finally {
+    keys.arming.ms = wait;
+  }
+
+  // Two presses, two decisions: one request, and the row reads Revoked.
+  revoke("laptop").click();
+  revoke("laptop").click();
+  await settle();
+  assert.deepEqual(revokes().slice(before).map((c) => [c.method, c.path]), [["POST", "/v1/owner/keys/key1/revoke"]]);
+  assert.equal(revoke("laptop"), undefined);
+  assert.match($("keysSlot").textContent, /Revoked/);
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
 // ── The page itself ───────────────────────────────────────────────────────────
 
 test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {

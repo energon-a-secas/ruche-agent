@@ -91,20 +91,48 @@ function keyTable(keys) {
   return el('div', { class: 'stack stack--tight' }, table, status);
 }
 
+// How long an armed Revoke waits for its second press before it goes back.
+export const arming = { ms: 10000 };
+
 function revokeButton(k, status) {
-  const b = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Revoke', 'aria-label': `Revoke ${k.label}` });
-  b.addEventListener('click', async () => {
-    // Two steps: the first press arms, the second revokes.
+  const b = el('button', { type: 'button', class: 'btn btn--secondary btn--sm key-revoke', text: 'Revoke', 'aria-label': `Revoke ${k.label}` });
+  let timer = null;
+  // True from the second press until the service has answered.
+  let sent = false;
+  const disarm = (why) => {
+    clearTimeout(timer);
+    timer = null;
+    if (b.dataset.armed !== '1' || sent) return;
+    delete b.dataset.armed;
+    b.className = 'btn btn--secondary btn--sm key-revoke';
+    b.textContent = 'Revoke';
+    b.setAttribute('aria-label', `Revoke ${k.label}`);
+    if (why) say(status, why);
+  };
+  // Two presses means two decisions: a held Enter key repeats, and the second click of a double
+  // click arrives on its own. Neither counts as the second press.
+  b.addEventListener('keydown', (event) => { if (event.repeat) event.preventDefault(); });
+  // An armed button nobody presses again goes back: when focus leaves it, or after a while.
+  b.addEventListener('blur', () => disarm('Disarmed. Nothing was revoked.'));
+  b.addEventListener('click', async (event) => {
+    // The first press arms, the second revokes.
     if (b.dataset.armed !== '1') {
       b.dataset.armed = '1';
-      b.className = 'btn btn--danger btn--sm';
+      b.className = 'btn btn--danger btn--sm key-revoke';
       b.textContent = 'Confirm revoke';
       b.setAttribute('aria-label', `Confirm: revoke ${k.label}`);
-      say(status, `Press again to revoke ${k.label}. Agents using it stop at once.`);
+      say(status, `Press again within ${Math.round(arming.ms / 1000)} seconds to revoke ${k.label}. Agents using it stop at once.`);
+      timer = setTimeout(() => disarm('Disarmed: it was not pressed again. Nothing was revoked.'), arming.ms);
       return;
     }
+    if (event.detail > 1 || sent) return;
+    sent = true;
+    clearTimeout(timer);
     const out = await run(b, status, () => mutation('owner:revokeKey', { keyId: k.id }), { done: 'Key revoked' });
+    sent = false;
     if (out) showKeys();
+    // Refused: the reason stays in the status line, and the button is back to its first step.
+    else disarm();
   });
   return b;
 }
