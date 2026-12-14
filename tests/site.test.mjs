@@ -515,6 +515,73 @@ test("the page keeps to its content security policy and carries no em dash", () 
   for (const f of mine) assert.ok(!read(f).includes(EM_DASH), `em dash in ${f}`);
 });
 
+// ── Small labels against their backgrounds, computed from the style sheet ─────────────────────
+// WCAG contrast: relative luminance of the text colour against the background it is drawn on,
+// with a translucent tint composited over the surface behind it. Both schemes come from the
+// tokens in css/site.css, so a token or a rule that drifts under 4.5:1 fails here.
+const sheet = read("css/site.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const tokensOf = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const DARK = tokensOf(/:root\s*\{([\s\S]*?)\n\}/.exec(sheet)[1]);
+const LIGHT = { ...DARK, ...tokensOf(/@media \(prefers-color-scheme: light\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}/.exec(sheet)[1]) };
+
+/** A token or a colour as [r, g, b, a], following var() through the scheme's tokens. */
+function colour(value, scheme) {
+  let v = value;
+  for (let m; (m = /^var\((--[\w-]+)\)$/.exec(v)); ) {
+    assert.ok(scheme[m[1]], `css/site.css defines ${m[1]}`);
+    v = scheme[m[1]];
+  }
+  const hex = /^#([0-9a-f]{6})$/i.exec(v);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(1);
+  const rgba = /^rgba?\(([^)]+)\)$/.exec(v);
+  assert.ok(rgba, `${value} resolves to a colour this test reads (${v})`);
+  const parts = rgba[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+}
+const over = (top, bottom) => bottom.map((b, i) => (i === 3 ? 1 : top[i] * top[3] + b * (1 - top[3])));
+function contrast(text, background) {
+  const lum = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [a, b] = [lum(over(text, background)), lum(background)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+/** The `color` a rule of css/site.css declares, by its exact selector. */
+function colourOf(selector) {
+  const m = new RegExp(`(?:^|[},])\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(sheet);
+  assert.ok(m, `css/site.css has a rule for ${selector}`);
+  const c = /(?:^|;)\s*color:\s*([^;]+)/.exec(m[1]);
+  assert.ok(c, `the rule for ${selector} sets a colour`);
+  return c[1].trim();
+}
+
+test("the small honey labels and the tags of a selected tab or pressed chip keep 4.5:1 in both schemes", () => {
+  // The helper is right about known pairs: black on white, and the page's own body text.
+  assert.equal(contrast([0, 0, 0, 1], [255, 255, 255, 1]).toFixed(2), "21.00");
+  assert.ok(contrast(colour("var(--text)", LIGHT), colour("var(--bg)", LIGHT)) > 15);
+
+  // Where each label is drawn. A kicker sits straight on a section or a card; the others sit on
+  // the honey tint, which lets the surface behind it through.
+  const PLAIN = ["--bg", "--bg-2", "--surface"];
+  const labels = [
+    [".kicker", false],
+    [".kind", true],
+    [".how__n", true],
+    ["ol.steps > li::before", true],
+    [".connect__tabs [role=\"tab\"][aria-selected=\"true\"] .way__tag", true],
+    [".chip[aria-pressed=\"true\"] b", true],
+  ];
+  for (const [selector, tinted] of labels) {
+    const declared = colourOf(selector);
+    for (const [name, scheme] of [["dark", DARK], ["light", LIGHT]]) {
+      for (const surface of PLAIN) {
+        const behind = colour(`var(${surface})`, scheme);
+        const background = tinted ? over(colour("var(--honey-soft)", scheme), behind) : behind;
+        const ratio = contrast(colour(declared, scheme), background);
+        assert.ok(ratio >= 4.5, `${selector} on ${tinted ? "the honey tint over " : ""}${surface}, ${name} scheme: ${ratio.toFixed(2)}:1 is under 4.5:1`);
+      }
+    }
+  }
+});
+
 // ── The page against a deployment ─────────────────────────────────────────────────────────────
 
 test("on production as it is today, every capability reads Next release and Remote MCP is not served yet", () => {
