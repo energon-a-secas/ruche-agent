@@ -21,7 +21,7 @@ can label it from the live answer. When a release ships, its heading becomes a d
 
 ## 0.3.0 (upcoming, not released)
 
-Nothing in this entry is live until the deployment answers `"version":"0.3.0"` at `GET https://api.ruche.neorgon.org/v1/health`. The [status page](https://ruche.neorgon.org/status/) reads that answer for you.
+What the service has to serve is live once the deployment answers `"version":"0.3.0"` at `GET https://api.ruche.neorgon.org/v1/health` and lists the feature. This site and the edge, which serves the remote MCP endpoint, go out before the service does. On the site each line tied to a feature is labelled Live or Next release from the deployment's own answer, and the [status page](https://ruche.neorgon.org/status/) shows the answers themselves.
 
 ### Added
 

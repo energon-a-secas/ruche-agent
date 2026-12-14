@@ -203,6 +203,12 @@ test('changelog: the file has the shape the generator reads, and says what the p
   assert.match(team, /at least 12 characters/);
   assert.match(team, /private needs a new passphrase in the same call/);
   assert.match(unannounced.find((r) => r[1] === '2026-12-07')[0], /passphrase/);
+  // The entry does not say nothing in it is live until the service is: this site and the edge,
+  // with its remote MCP endpoint, are deployed before the notice period and the service after.
+  const intro = doc.upcoming.intro.join(' ');
+  assert.doesNotMatch(intro, /Nothing in this entry is live/);
+  assert.match(intro, /This site and the edge, which serves the remote MCP endpoint, go out before the service does\./);
+  assert.match(intro, /live once the deployment answers `"version":"0\.3\.0"` at `GET https:\/\/api\.ruche\.neorgon\.org\/v1\/health` and lists the feature/);
   // The notice for the upcoming release: every breaking change the branch carries has an entry
   // and a row of its own, and a change the notice leaves out is one more shipped unannounced.
   // There are two (swept from the service's diff against what production runs). Each row says
