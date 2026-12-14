@@ -481,6 +481,11 @@ test("the runner refuses what it should, with exit code 2 and nothing sent", asy
     const r = cli(["--url", `https://${host}`, "--level", "work"], { RUCHE_OWNER_KEY: stand });
     assert.equal(r.status, 2, host);
     assert.match(r.stderr, /is production/);
+    // The root dot of a fully qualified name reaches the same host.
+    const dotted = cli(["--url", `https://${host}./`, "--level", "work"], { RUCHE_OWNER_KEY: stand });
+    assert.equal(dotted.status, 2, `${host}.`);
+    assert.match(dotted.stderr, /is production/);
+    assert.equal(dotted.stdout.includes("ok  "), false, "no check ran");
   }
   assert.ok(PRODUCTION_HOSTS.includes("api.ruche.neorgon.org"));
   // As a module: the refusal comes before any request.
@@ -493,6 +498,11 @@ test("the runner refuses what it should, with exit code 2 and nothing sent", asy
   try {
     await assert.rejects(run({ url: "https://api.ruche.neorgon.org", level: "work", ownerKey: stand }), /production/);
     await assert.rejects(run({ url: "https://API.RUCHE.NEORGON.ORG/", level: "work", ownerKey: stand }), /production/);
+    for (const host of PRODUCTION_HOSTS) {
+      for (const url of [`https://${host}.`, `https://${host}../v1`, `https://${host.toUpperCase()}.:443/`, `https://someone@${host}./`, `http://${host}%2e/`]) {
+        await assert.rejects(run({ url, level: "work", ownerKey: stand }), /production/, url);
+      }
+    }
     await assert.rejects(run({ url: "http://127.0.0.1:1", level: "work" }), /master key/);
   } finally {
     globalThis.fetch = realFetch;

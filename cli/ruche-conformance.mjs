@@ -651,6 +651,9 @@ export function eventHash(e) {
   return sha256([e.prevHash, e.seq, e.type, e.itemId ?? "", e.actor, e.detail ?? "", e.at].join("|"));
 }
 
+/** The host a URL names, as PRODUCTION_HOSTS spells it: lower case, without the root dot a fully qualified name may end in. */
+const hostOf = (u) => u.hostname.toLowerCase().replace(/\.+$/, "");
+
 class Skip extends Error {}
 class Refused extends Error {
   constructor(message) {
@@ -735,8 +738,8 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
   if (level !== "read" && level !== "work") throw new Refused(`Unknown level ${level}: use read or work`);
   for (const f of forced) if (!FEATURE_IDS.includes(f)) throw new Refused(`Unknown feature ${f}: the ids are ${FEATURE_IDS.join(", ")}`);
   if (level === "work") {
-    if (PRODUCTION_HOSTS.includes(target.hostname.toLowerCase()) && !allowProduction) {
-      throw new Refused(`The work level writes, and ${target.hostname} is production. Point it at a sandbox deployment, or pass --allow-production if you mean it.`);
+    if (PRODUCTION_HOSTS.includes(hostOf(target)) && !allowProduction) {
+      throw new Refused(`The work level writes, and ${hostOf(target)} is production. Point it at a sandbox deployment, or pass --allow-production if you mean it.`);
     }
     if (!isStr(ownerKey)) throw new Refused("The work level needs a master key: set RUCHE_OWNER_KEY to the master key of a sandbox owner");
     if (!/^rk_[A-Za-z0-9]{20,80}$/.test(ownerKey)) throw new Refused("RUCHE_OWNER_KEY does not look like a Ruche key (rk_...)");
