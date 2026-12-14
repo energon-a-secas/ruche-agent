@@ -10,6 +10,7 @@
 // version from status/index.html, so a change to either shows up here as a stale page.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PROTOCOL } from '../cli/ruche-conformance.mjs';
 
 const ROOT = new URL('../', import.meta.url);
 const SITE = 'https://ruche.neorgon.org';
@@ -18,12 +19,19 @@ const SECTIONS = ['Added', 'Changed', 'Fixed', 'Breaking'];
 export const FEATURE_IDS = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'mcp-remote'];
 const NOTICE = 'Breaking changes and notice';
 const NOTICE_ID = 'breaking-changes-and-notice';
-// What the Shipped cell of the notice table says while a release that carries the change waits.
+// What the Shipped cell of the notice table says while a release that carries the change waits:
+// the two words alone until the notice is live, then with the earliest day the change can ship.
 const NOT_SHIPPED = 'Not shipped';
+const WAITING = /^Not shipped(?:; earliest (\d{4}-\d{2}-\d{2}))?$/;
+// How many days a breaking change is announced before it ships. One number, kept in one place:
+// changes.noticeDays of PROTOCOL in cli/ruche-conformance.mjs. scripts/build-contract.mjs writes
+// it into docs/PROTOCOL.md, and this script holds every dated row of the notice table to it.
+export const NOTICE_DAYS = PROTOCOL.changes.noticeDays;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fail = (line, why) => { throw new Error(`CHANGELOG.md line ${line}: ${why}`); };
+const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 // ── Parse ──────────────────────────────────────────────────────────────────────
 
@@ -119,7 +127,7 @@ export function parse(md) {
       const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
       if (!table) {
         if (doc.notice.blocks.some((b) => b.type === 'table')) fail(n, 'a second table');
-        table = { type: 'table', head: cells, rows: [], line: n };
+        table = { type: 'table', head: cells, rows: [], at: [], line: n };
       } else if (cells.every((c) => /^:?-+:?$/.test(c))) {
         if (table.rows.length || table.ruled) fail(n, 'a rule in the middle of the table');
         table.ruled = true;
@@ -127,6 +135,7 @@ export function parse(md) {
         if (!table.ruled) fail(n, 'the table needs its |---| rule under the heading row');
         if (cells.length !== table.head.length) fail(n, `${cells.length} cells in a table of ${table.head.length} columns`);
         table.rows.push(cells);
+        table.at.push(n);
       }
       return;
     }
@@ -148,12 +157,33 @@ export function parse(md) {
     throw new Error(`"${NOTICE}" needs exactly one paragraph that starts with "The record: "`);
   }
   // The table and the entries change together. While a release is upcoming, each breaking change
-  // it lists has a row that says "Not shipped"; the edit that dates the release gives those rows
-  // the day the notice went live and the day the change shipped. Half of that edit stops here.
+  // it lists has a row that says "Not shipped". The day the site that carries the notice goes
+  // live, the row gets that day under Announced and the earliest day the change can ship beside
+  // "Not shipped"; the edit that dates the release puts the day it shipped there. Half of either
+  // edit stops here, and so does a day that comes sooner than the notice period.
   const notice = doc.notice.blocks.find((b) => b.type === 'table');
   const shipped = notice.head.indexOf('Shipped');
   if (shipped < 0) throw new Error(`CHANGELOG.md line ${notice.line}: the table of "${NOTICE}" needs a column named Shipped`);
-  const waiting = notice.rows.filter((r) => r[shipped] === NOT_SHIPPED).length;
+  const announced = notice.head.indexOf('Announced');
+  if (announced < 0) throw new Error(`CHANGELOG.md line ${notice.line}: the table of "${NOTICE}" needs a column named Announced`);
+  const isDay = (c) => /^\d{4}-\d{2}-\d{2}$/.test(c);
+  // Date.parse reads 2027-02-30 as 2 March, so a day is real only when it comes back unchanged.
+  const real = (n, d) => { if (Number.isNaN(Date.parse(`${d}T00:00:00Z`)) || plusDays(d, 0) !== d) fail(n, `${d} is not a date`); };
+  const short = (from, to) => `${Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)} days after it was announced on ${from}; docs/PROTOCOL.md publishes at least ${NOTICE_DAYS} (noticeDays in cli/ruche-conformance.mjs), which makes it ${plusDays(from, NOTICE_DAYS)} or later. To ship sooner, change noticeDays first and run node scripts/build-contract.mjs --write`;
+  notice.rows.forEach((r, i) => {
+    const n = notice.at[i];
+    const said = isDay(r[announced]) ? r[announced] : null;
+    const wait = WAITING.exec(r[shipped]);
+    for (const d of [said, wait?.[1], isDay(r[shipped]) ? r[shipped] : null]) if (d) real(n, d);
+    if (wait) {
+      if (Boolean(wait[1]) !== Boolean(said)) fail(n, `a row that waits to ship carries both days or neither: under Announced the day the notice went live, and under Shipped "${NOT_SHIPPED}; earliest YYYY-MM-DD"`);
+      if (said && wait[1] < plusDays(said, NOTICE_DAYS)) fail(n, `the earliest day this change can ship is given as ${wait[1]}, ${short(said, wait[1])}`);
+    } else if (said) {
+      if (!isDay(r[shipped])) fail(n, `a row with the day it was announced has, under Shipped, the day it shipped or "${NOT_SHIPPED}; earliest YYYY-MM-DD"`);
+      if (r[shipped] < plusDays(said, NOTICE_DAYS)) fail(n, `this change shipped on ${r[shipped]}, ${short(said, r[shipped])}`);
+    }
+  });
+  const waiting = notice.rows.filter((r) => WAITING.test(r[shipped])).length;
   const promised = doc.upcoming?.sections.find((s) => s.name === 'Breaking')?.items.length ?? 0;
   const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
   if (waiting && !doc.upcoming) {
@@ -190,6 +220,7 @@ export function inline(md) {
 }
 
 const day = (iso) => `${Number(iso.slice(8))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const time = (iso) => `<time datetime="${iso}">${day(iso)}</time>`;
 function when(e) {
   if (!e.to) return `<time datetime="${e.from}">${day(e.from)}</time>`;
   const sameMonth = e.from.slice(0, 7) === e.to.slice(0, 7);
@@ -265,8 +296,11 @@ function noticeHTML(notice) {
     const rows = b.rows.map((r) => {
       const cells = r.map((c, i) => {
         const iso = /^\d{4}-\d{2}-\d{2}$/.test(c);
-        const body = iso ? `<time datetime="${c}">${day(c)}</time>` : inline(c);
-        const tone = c === 'Not announced' ? ' class="cl-cell--bad"' : c === NOT_SHIPPED ? ' class="cl-cell--muted"' : '';
+        const wait = WAITING.exec(c);
+        // One element for the words and the day: on a narrow screen the cell is a flex row under
+        // its label, and a loose text beside a <time> would be set apart as two columns.
+        const body = iso ? time(c) : wait?.[1] ? `<span>${NOT_SHIPPED}; earliest ${time(wait[1])}</span>` : inline(c);
+        const tone = c === 'Not announced' ? ' class="cl-cell--bad"' : wait ? ' class="cl-cell--muted"' : '';
         return i === 0 ? `<th scope="row">${body}</th>` : `<td data-label="${esc(b.head[i])}"${tone}>${body}</td>`;
       }).join('');
       return `              <tr>${cells}</tr>`;

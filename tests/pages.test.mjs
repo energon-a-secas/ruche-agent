@@ -334,31 +334,58 @@ test('status: without script the page still says how to ask, and claims nothing'
 
 // ── Changelog ──────────────────────────────────────────────────────────────────
 
-// The release this site describes is in CHANGELOG.md in one of two states: "upcoming, not
-// released" until the service is deployed, then a dated entry in the form docs/LAUNCH.md gives
-// ("## YYYY-MM-DD Ruche 0.3.0: a few words", and its rows of the notice table get their two
-// dates in the same edit). Every changelog test holds in both states. While the entry is still
-// upcoming, each test that reads the file or the page runs a second time on a copy dated in
-// memory the way release day dates it, so that day turns nothing red. The two days are
-// stand-ins for the test, not a schedule.
+// The release this site describes is in CHANGELOG.md in one of three states. Until the site that
+// carries the notice is live it is "upcoming, not released" and its rows of the notice table say
+// "Not shipped" and name no day. On the day that site goes live the rows get the day they were
+// announced and the earliest day the change can ship, which is that day plus the notice period
+// docs/PROTOCOL.md publishes. Once the service is deployed the entry is dated in the form
+// docs/LAUNCH.md gives ("## YYYY-MM-DD Ruche 0.3.0: a few words") and the rows get the day the
+// change shipped. Every changelog test holds in all three. While the entry is still upcoming,
+// each test that reads the file or the page runs again on copies edited in memory the way those
+// two days edit it, so neither day turns anything red. The days are stand-ins for the test, not
+// a schedule.
+const { PROTOCOL: RUCHE_1 } = await import('../cli/ruche-conformance.mjs');
+const NOTICE_DAYS = RUCHE_1.changes.noticeDays;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const breakingOf = (entry) => entry.sections.find((s) => s.name === 'Breaking')?.items.map((i) => i.md) ?? [];
+const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const NOTICE_DAY = '2026-12-20';
-const SHIP_DAY = '2027-01-20';
+const EARLIEST_DAY = plusDays(NOTICE_DAY, NOTICE_DAYS);
+const SHIP_DAY = plusDays(EARLIEST_DAY, 1);
 const UPCOMING_HEADING = /^## (\d+\.\d+\.\d+) \(upcoming, not released\)$/m;
-const WAITING_ROW = /^(\|.*)\| Not shipped \|[^|\n]*\|$/gm;
+// A row that waits to ship: with no day yet, or with its two days. The first form only, for the
+// edit of the day the site goes live.
+const WAITING_ROW = /^(\|.*)\| Not shipped(?:; earliest \d{4}-\d{2}-\d{2})? \|[^|\n]*\|$/gm;
+const UNDATED_ROW = /^(\|.*)\| Not shipped \|[^|\n]*\|$/gm;
+const waits = (row) => /^Not shipped(?:; earliest \d{4}-\d{2}-\d{2})?$/.test(row[1]);
+const earliestOf = (row) => /^Not shipped; earliest (\d{4}-\d{2}-\d{2})$/.exec(row[1])?.[1] ?? null;
+const siteLiveDay = (md) => md.replace(UNDATED_ROW, `$1| Not shipped; earliest ${EARLIEST_DAY} | ${NOTICE_DAY} |`);
 const releaseDay = (md) => md.replace(UPCOMING_HEADING, `## ${SHIP_DAY} Ruche $1: the release, dated`).replace(WAITING_ROW, `$1| ${SHIP_DAY} | ${NOTICE_DAY} |`);
 const pageParts = { landing, shell: html.status };
 function changelogStates() {
   const md = read('CHANGELOG.md');
   const states = [{ name: 'the file as it is', md, page: html.changelog }];
-  if (changelogBuild.parse(md).upcoming) {
-    const dated = releaseDay(md);
+  if (UPCOMING_HEADING.test(md)) {
+    const announced = siteLiveDay(md);
+    if (announced !== md) states.push({ name: 'the notice dated, as on the day the site goes live', md: announced, page: changelogBuild.render(announced, pageParts) });
+    const dated = releaseDay(announced);
     states.push({ name: 'the entry dated, as on release day', md: dated, page: changelogBuild.render(dated, pageParts) });
   }
   return states;
 }
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const breakingOf = (entry) => entry.sections.find((s) => s.name === 'Breaking')?.items.map((i) => i.md) ?? [];
-const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+test('changelog: the generator holds the notice rows to the number the protocol publishes', () => {
+  assert.ok(Number.isInteger(NOTICE_DAYS) && NOTICE_DAYS > 0);
+  assert.equal(changelogBuild.NOTICE_DAYS, NOTICE_DAYS, 'one number: changes.noticeDays of PROTOCOL in cli/ruche-conformance.mjs');
+  assert.ok(read('docs/PROTOCOL.md').includes(`A breaking change is announced at least **${NOTICE_DAYS} days** before it takes effect.`));
+  // The stand-in days of these tests keep it, and the three states are all here while the
+  // release is upcoming and its rows name no day.
+  assert.ok(SHIP_DAY >= EARLIEST_DAY && EARLIEST_DAY === plusDays(NOTICE_DAY, NOTICE_DAYS));
+  const md = read('CHANGELOG.md');
+  if (UPCOMING_HEADING.test(md) && siteLiveDay(md) !== md) {
+    assert.deepEqual(changelogStates().map((x) => x.name), ['the file as it is', 'the notice dated, as on the day the site goes live', 'the entry dated, as on release day']);
+  }
+});
 
 test('changelog: the page on disk is what the generator writes from CHANGELOG.md', () => {
   assert.equal(html.changelog, changelogBuild.build(), 'run node scripts/build-changelog.mjs');
@@ -431,12 +458,19 @@ test('changelog: the file has the shape the generator reads, and says what the p
     // changes, who is affected and what to do. Until the release its rows say "Not shipped";
     // after it they carry the day it shipped and the day the notice went live, which is earlier.
     const promised = breakingOf(release);
-    const rows = doc.upcoming ? table.rows.filter((r) => r[1] === 'Not shipped') : table.rows.filter((r) => r[1] === (release.to || release.from));
+    const rows = doc.upcoming ? table.rows.filter(waits) : table.rows.filter((r) => r[1] === (release.to || release.from));
     assert.equal(promised.length, 2, name);
     assert.equal(rows.length, promised.length, `${name}: one row for each breaking change of this release`);
-    assert.equal(table.rows.filter((r) => r[1] === 'Not shipped').length, doc.upcoming ? promised.length : 0, `${name}: a row waits to ship only while its release does`);
+    assert.equal(table.rows.filter(waits).length, doc.upcoming ? promised.length : 0, `${name}: a row waits to ship only while its release does`);
     for (const r of rows) assert.match(r[0], /\(0\.3\.0\)\. Affects [^.]+\. What to do: [^.]+\.$/, r[0]);
-    for (const r of table.rows.filter((x) => ISO_DAY.test(x[2]))) assert.ok(ISO_DAY.test(r[1]) && r[2] < r[1], `${name}: "${r[0].slice(0, 40)}" was announced before the day it shipped`);
+    // A row that names the day it was announced kept the notice period the protocol publishes:
+    // it shipped that many days later or more, or it still waits and names an earliest day that
+    // far away. And a row that waits names both days or neither.
+    for (const r of table.rows.filter((x) => ISO_DAY.test(x[2]))) {
+      const due = waits(r) ? earliestOf(r) : r[1];
+      assert.ok(due && ISO_DAY.test(due) && due >= plusDays(r[2], NOTICE_DAYS), `${name}: "${r[0].slice(0, 40)}" was announced at least ${NOTICE_DAYS} days before the day it ${waits(r) ? 'can ship' : 'shipped'}`);
+    }
+    for (const r of table.rows.filter(waits)) assert.equal(Boolean(earliestOf(r)), ISO_DAY.test(r[2]), `${name}: "${r[0].slice(0, 40)}" names the day it was announced and the earliest day it can ship together`);
     if (!doc.upcoming) assert.ok(rows.every((r) => ISO_DAY.test(r[2])), `${name}: the rows of a dated release say when the notice went live`);
     for (const item of promised) assert.match(item, /This is announced here before it ships: see \[Breaking changes and notice\]\(#breaking-changes-and-notice\)\.$/);
     // The first names every gate it moves. The service applies it at claim as well as at unlock
@@ -482,13 +516,24 @@ test('changelog: the generator stops on a shape it does not know', () => {
       [`${ok}\n## 2026-12-01 Late\n\n### Added\n\n- x\n`, /has to be the last section/],
       [ok.replace(/^### Added\n\n/m, '### Added\n\n- [x](javascript:alert(1))\n'), /only https links/],
       [ok.replace(/^\| Change \| Shipped \|/m, '| Change | Out |'), /a column named Shipped/],
+      [ok.replace(/^(\| Change \| Shipped \|) Announced \|$/m, '$1 Said |'), /a column named Announced/],
     ];
+    const oneRow = new RegExp(WAITING_ROW.source, 'm');
+    const short = plusDays(NOTICE_DAY, NOTICE_DAYS - 1);
+    const tooSoon = new RegExp(`docs/PROTOCOL\\.md publishes at least ${NOTICE_DAYS} .*noticeDays in cli/ruche-conformance\\.mjs`);
     // The release-day edit done by halves: the heading and the rows of the table move together.
     if (changelogBuild.parse(ok).upcoming) {
       broken.push([ok.replace(UPCOMING_HEADING, `## ${SHIP_DAY} Ruche $1: dated, the table left alone`), /marked "Not shipped" and no entry is upcoming/]);
-      broken.push([ok.replace(new RegExp(WAITING_ROW.source, 'm'), `$1| ${SHIP_DAY} | ${NOTICE_DAY} |`), /lists 2 breaking changes and the notice table marks 1 row "Not shipped"/]);
+      broken.push([ok.replace(oneRow, `$1| ${SHIP_DAY} | ${NOTICE_DAY} |`), /lists 2 breaking changes and the notice table marks 1 row "Not shipped"/]);
+      // The edit of the day the site goes live, done by halves or with a day that comes too soon.
+      broken.push([ok.replace(oneRow, `$1| Not shipped | ${NOTICE_DAY} |`), /both days or neither/]);
+      broken.push([ok.replace(oneRow, `$1| Not shipped; earliest ${EARLIEST_DAY} | Here, from the day this page goes live |`), /both days or neither/]);
+      broken.push([ok.replace(oneRow, `$1| Not shipped; earliest ${short} | ${NOTICE_DAY} |`), tooSoon]);
+      broken.push([ok.replace(oneRow, `$1| Not shipped; earliest 2027-02-30 | ${NOTICE_DAY} |`), /2027-02-30 is not a date/]);
     } else {
       broken.push([ok.replace(/^(\|[^|\n]*\| )\d{4}-\d{2}-\d{2}( \|[^|\n]*\|)$/m, '$1Not shipped$2'), /marked "Not shipped" and no entry is upcoming/]);
+      // A change that shipped sooner after its notice than the protocol says it would.
+      broken.push([ok.replace(new RegExp(`\\| ${SHIP_DAY} \\| ${NOTICE_DAY} \\|$`, 'm'), `| ${short} | ${NOTICE_DAY} |`), tooSoon]);
     }
     for (const [md, why] of broken) {
       assert.notEqual(md, ok, `${name}: the edit changed the file`);
@@ -510,6 +555,19 @@ test('changelog: readable without script, and honest about whether the release i
       assert.match(page, new RegExp(`<article class="cl-entry" id="v${SITE_VERSION.replace(/\./g, '\\.')}" data-breaking="true">`), `${name}: the dated entry keeps the anchor the upcoming one had`);
     }
     assert.equal((page.match(new RegExp(` id="v${SITE_VERSION.replace(/\./g, '\\.')}"`, 'g')) || []).length, 1, `${name}: one entry answers to #v${SITE_VERSION}`);
+    // A row that waits says so in the Shipped column, muted, and once the notice is live it
+    // names both days as dates a program can read. The words and the day sit in one element: on
+    // a narrow screen the cell is a flex row under its label, and loose they were set apart as
+    // two columns.
+    const table = doc.notice.blocks.find((b) => b.type === 'table');
+    const waiting = table.rows.filter(waits);
+    const undated = waiting.filter((r) => !earliestOf(r)).length;
+    assert.equal((page.match(/<td data-label="Shipped" class="cl-cell--muted">Not shipped<\/td>/g) || []).length, undated, name);
+    assert.equal((page.match(/<td data-label="Shipped" class="cl-cell--muted"><span>Not shipped; earliest <time datetime="\d{4}-\d{2}-\d{2}">[^<]+<\/time><\/span><\/td><td data-label="Announced"><time datetime="\d{4}-\d{2}-\d{2}">[^<]+<\/time><\/td>/g) || []).length, waiting.length - undated, name);
+    if (name.startsWith('the notice dated')) {
+      assert.equal(waiting.length - undated, 2, name);
+      assert.ok(page.includes(`<span>Not shipped; earliest <time datetime="${EARLIEST_DAY}">`) && page.includes(`<td data-label="Announced"><time datetime="${NOTICE_DAY}">`), name);
+    }
     assert.match(page, /<h2 id="noticeTitle">Breaking changes and notice<\/h2>/);
     assert.match(page, /id="breaking-changes-and-notice"/, 'the anchor CHANGELOG.md links to');
     assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 5, name);
