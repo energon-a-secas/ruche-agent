@@ -24,7 +24,8 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche status [--json]                 the deployment's own checks (database, reaper, verify
                                         expiry, watcher); no key needed. Exit 0 when ok, 1 when
                                         degraded or unreachable. A deployment that does not serve
-                                        the deep status yet answers its health check, and this says so
+                                        the deep status yet answers its health check, and this says so.
+                                        With --json the answer is JSON in every one of these cases
   ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
              [--max-usd n] [--max-minutes n] [--require-budget]
                                         claim the best open item (prints JSON)
@@ -2167,6 +2168,12 @@ async function statusCommand() {
   const { url } = config();
   const r = await peek("/v1/public/status", url);
   const j = r.json;
+  // No Ruche answered. With --json that is said in JSON too, so a script reads stdout the same way
+  // whatever happened: http is what GET /v1/public/status answered, 0 when nothing did.
+  const down = (text) => {
+    if (flags.json) out({ ok: false, status: null, reachable: false, http: r.status, error: text });
+    die(text);
+  };
   if (j?.ok === true && typeof j.status === "string") {
     const fine = j.status === "ok";
     if (flags.json) out(j);
@@ -2193,9 +2200,9 @@ async function statusCommand() {
       }
       process.exit(0);
     }
-    die(`Ruche at ${url}: its health check did not answer as Ruche${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
+    down(`Ruche at ${url}: its health check did not answer as Ruche${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
   }
-  die(`Ruche at ${url}: unreachable${r.error ? `\n${networkError(r.error)}` : ` (GET /v1/public/status answered HTTP ${r.status}${j?.error?.code ? `, ${clip(tty(j.error.code), 40)}` : ""})`}`);
+  down(`Ruche at ${url}: unreachable${r.error ? `\n${networkError(r.error)}` : ` (GET /v1/public/status answered HTTP ${r.status}${j?.error?.code ? `, ${clip(tty(j.error.code), 40)}` : ""})`}`);
 }
 
 // ── The event chain ──────────────────────────────────────────────────────────

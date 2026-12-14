@@ -791,3 +791,38 @@ test("a --request-id already used for another claim files nothing, and the CLI s
   assert.deepEqual(fake.requests.slice(-1).map((q) => q.path), ["/v1/items/item_alpha_2/findings"]);
   assert.match((await asAgent(["help"])).stdout, /\[--request-id id\][^\n]*\n[^\n]*\n[^\n]*one id per claim/);
 });
+
+test("status --json prints JSON when nothing answers as Ruche, with the same exit code", async () => {
+  reset();
+  const read = (r) => {
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(j), ["ok", "status", "reachable", "http", "error"]);
+    assert.deepEqual([j.ok, j.status, j.reachable, typeof j.error], [false, null, false, "string"]);
+    return j;
+  };
+  // Nothing listening.
+  const down = await ruche(["status", "--json"], { RUCHE_URL: "http://127.0.0.1:9" });
+  assert.equal(down.code, 1);
+  assert.equal(read(down).http, 0);
+  assert.match(read(down).error, /unreachable\nnetwork: /);
+  assert.match(down.stderr, /unreachable/);
+  // The status route refuses.
+  fake.statusDown = 503;
+  const refused = await ruche(["status", "--json"]);
+  assert.equal(refused.code, 1);
+  assert.equal(read(refused).http, 503);
+  assert.match(read(refused).error, /GET \/v1\/public\/status answered HTTP 503, unavailable/);
+  // No status route, and what answers the health check is not Ruche.
+  reset();
+  fake.old = true;
+  fake.notRuche = true;
+  const other = await ruche(["status", "--json"]);
+  assert.equal(other.code, 1);
+  assert.equal(read(other).http, 404);
+  assert.match(read(other).error, /its health check did not answer as Ruche \(HTTP 200\)/);
+  // Without --json nothing changes: one line on stderr, nothing on stdout.
+  const plain = await ruche(["status"]);
+  assert.equal(plain.code, 1);
+  assert.equal(plain.stdout, "");
+  assert.match(plain.stderr, /did not answer as Ruche/);
+});
