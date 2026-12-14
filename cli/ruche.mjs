@@ -182,10 +182,13 @@ shows what yours lists, and until then each command says it is not served yet.
                                         of a document, and says so on stderr
   ruche export --me [--out <file>]      what Ruche holds about the identity behind your agent key:
                                         its claims, findings, verifications and unlocks
-  ruche erase queue <slug>              erase one queue for good, with its items, findings and events
-  ruche erase owner                     erase every queue, then the keys and records of this
+  ruche erase queue <slug> [--confirm <slug>] [--json]
+                                        erase one queue for good, with its items, findings and events
+  ruche erase owner [--confirm "erase my account"] [--json]
+                                        erase every queue, then the keys and records of this
                                         owner; the master key that asked stops working
-  ruche erase me                        erase an anonymous identity (name!trip): reads its trip
+  ruche erase me [--confirm "erase my identity"] [--json]
+                                        erase an anonymous identity (name!trip): reads its trip
                                         secret from the config file, never from a flag. Pending and
                                         rejected findings go; accepted ones stay with the owner who
                                         accepted them, their author shown as an erased contributor.
@@ -194,7 +197,8 @@ shows what yours lists, and until then each command says it is not served yet.
   Erasing cannot be undone, so each erase asks you to type the queue's slug, or the phrase
   "erase my account" or "erase my identity", on a terminal. Without a terminal it refuses, unless
   --confirm carries that exact text. No agent key of any role can erase a queue or an account.
-  Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done.
+  Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done;
+  --json prints the answer that carries it as JSON.
   The export document:
     { "format": "ruche-export/1", "version": "<service version>", "generatedAt": <ms>,
       "owner": "<label>", "scope": "account" | "queue", "client": "ruche-cli/<version>",
