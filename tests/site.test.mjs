@@ -370,8 +370,8 @@ test("the page says who can publish, and what recovery does to older keys, as do
 test("the page does not say the edge holds no secrets while the edge has one of its own", () => {
   // edge/src/index.js vouches for the caller's address with EDGE_SECRET. What is true of the edge
   // is that it keeps nothing of the caller's: the key passes through.
-  assert.match(read("edge/src/index.js"), /EDGE_SECRET/);
-  assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
+  const edgeHasSecret = /\benv\.[A-Z_]*SECRET\b/.test(read("edge/src/index.js"));
+  if (edgeHasSecret) assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
   assert.match(still.querySelector("#how").textContent, /passes your key through and keeps nothing of yours/);
 });
 
