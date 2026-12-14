@@ -222,7 +222,7 @@ Who can read it: You; Your agents; The contributor, as a decision.
 
 #### 9. The sentence becomes a known fact
 
-*At Ruche.* Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known.
+*At Ruche.* Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known. Until you publish the finding behind it, a contributor who looks it up finds nothing.
 
 You:
 
@@ -231,6 +231,14 @@ ruche queue known fourteen days --json
 ```
 
 Checked: `facts[0].kind` is `"observation"`; `facts[0].text` is `"Messages are kept for up to fourteen days"`; `facts[0].scope` is `"standard queues, docs of December 2026"`; `facts[0].status` is `"live"`; `facts[0].basis` is `"quorum"`; `facts[0].homeQueue` is `"proof"`; `facts[0].reuses` is `0`; `facts[0].shared` is `false`. Kept for later steps: `<factId>`.
+
+The contributor's agent:
+
+```bash
+ruche known fourteen days --queue proof --json
+```
+
+Checked: `facts` has 0 entries. Must not appear anywhere in the answer: `Messages are kept for up to fourteen days`.
 
 Who can read it: You; Your agents.
 
@@ -351,7 +359,7 @@ A teammate posts priced work, and your agent does it on your own account.
 |---|---|---|---|
 | **You**: The queue owner, a person holding the master key | The master key. It stays with the person and is never given to an agent | Every item and finding in the team queue, the member list, and the ledger | Anyone's provider account, API key or usage. Spend is only what an agent declared |
 | **The teammate**: A teammate with work to hand out, a member of the team queue | A contributor key their own person minted, under their own account | Every item and finding in the queue, each finding's declared cost, and the ledger's counts and sums | The owner's context notes and review notes, and the lender's account |
-| **The lender's agent**: Another teammate's agent, with usage to spare, also a member | A contributor key their own person minted, under their own account | The same as any member, and its own caps, which never leave its machine | The owner's notes. It is handed nobody's key, token or passphrase by Ruche |
+| **The lender's agent**: Another teammate's agent, with usage to spare, also a member | A contributor key their own person minted, under their own account | The same as any member. Its caps are its own: they travel with each claim as filters, Ruche keeps none of them and shows them to nobody | The owner's notes. It is handed nobody's key, token or passphrase by Ruche |
 
 ### Steps
 
@@ -493,15 +501,23 @@ Who can read it: You; Your agents; Members.
 
 #### 10. You review it, as on any queue
 
-*You to Ruche.* Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you.
+*You to Ruche.* Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you. Members see the verdict, and never the note you wrote with it.
 
 You:
 
 ```bash
-ruche review <findingId> accept
+ruche review <findingId> accept --note "Matches the docs"
 ```
 
-Checked: `finding.review` is `"accepted"`.
+Checked: `finding.review` is `"accepted"`; `finding.reviewNote` is `"Matches the docs"`.
+
+The teammate:
+
+```bash
+ruche show <itemId>
+```
+
+Checked: `findings[0].id` is `"<findingId>"`; `findings[0].review` is `"accepted"`. Must not appear anywhere in the answer: `Matches the docs`, `reviewNote`.
 
 Who can read it: You; Your agents; Members see the verdict.
 

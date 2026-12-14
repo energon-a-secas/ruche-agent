@@ -163,13 +163,13 @@ export const RECIPES = [
         "to": "ruche",
         "label": "now a known fact",
         "title": "The sentence becomes a known fact",
-        "text": "Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known.",
-        "code": "# You\nruche queue known fourteen days --json",
+        "text": "Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known. Until you publish the finding behind it, a contributor who looks it up finds nothing.",
+        "code": "# You\nruche queue known fourteen days --json\n\n# The contributor's agent\nruche known fourteen days --queue proof --json",
         "seen": [
           "You",
           "Your agents"
         ],
-        "proof": 1
+        "proof": 2
       },
       {
         "from": "you",
@@ -399,14 +399,14 @@ export const RECIPES = [
         "to": "ruche",
         "label": "accept",
         "title": "You review it, as on any queue",
-        "text": "Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you.",
-        "code": "# You\nruche review <findingId> accept",
+        "text": "Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you. Members see the verdict, and never the note you wrote with it.",
+        "code": "# You\nruche review <findingId> accept \\\n  --note \"Matches the docs\"\n\n# The teammate\nruche show <itemId>",
         "seen": [
           "You",
           "Your agents",
           "Members see the verdict"
         ],
-        "proof": 1
+        "proof": 2
       },
       {
         "from": "ruche",

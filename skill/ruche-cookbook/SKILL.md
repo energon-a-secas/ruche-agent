@@ -56,9 +56,10 @@ curl -s "${RUCHE_URL:-https://api.ruche.neorgon.org}/v1/health"
 ```
 
 The answer carries `version` and, from 0.3.0 on, a `features` list. Each
-pattern below names what it needs. When a need is missing, or the answer has
-no list at all, tell your user that the pattern is not available there yet.
-Do not rebuild it from other calls.
+pattern below names what it needs. An answer with no list at all has none of
+them, so only a pattern that needs none (the release train) is available
+there. When a need is missing, tell your user that the pattern is not
+available there yet. Do not rebuild it from other calls.
 
 | Pattern | Needs (feature ids) |
 |---|---|

@@ -21,7 +21,7 @@
       "neverSees": "The owner's context notes and review notes, and the lender's account" },
     { "id": "lender", "name": "The lender's agent", "lane": "lender", "key": "account", "label": "sam",
       "is": "Another teammate's agent, with usage to spare, also a member",
-      "sees": "The same as any member, and its own caps, which never leave its machine",
+      "sees": "The same as any member. Its caps are its own: they travel with each claim as filters, Ruche keeps none of them and shows them to nobody",
       "neverSees": "The owner's notes. It is handed nobody's key, token or passphrase by Ruche" }
   ],
   "lanes": [
@@ -97,11 +97,14 @@
           "absent": ["reviewNote"] }
       ] },
     { "from": "you", "to": "ruche", "label": "accept", "title": "You review it, as on any queue",
-      "text": "Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you.",
+      "text": "Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you. Members see the verdict, and never the note you wrote with it.",
       "seen": ["You", "Your agents", "Members see the verdict"],
       "proof": [
-        { "as": "owner", "argv": ["review", "{{findingId}}", "accept"],
-          "expect": { "finding": { "review": "accepted" } } }
+        { "as": "owner", "argv": ["review", "{{findingId}}", "accept", "--note", "Matches the docs"],
+          "expect": { "finding": { "review": "accepted", "reviewNote": "Matches the docs" } } },
+        { "as": "mate", "argv": ["show", "{{itemId}}"],
+          "expect": { "findings": [{ "id": "{{findingId}}", "review": "accepted" }] },
+          "absent": ["Matches the docs", "reviewNote"] }
       ] },
     { "from": "ruche", "to": "you", "label": "ledger", "title": "The ledger adds it up per person",
       "text": "Who posted, who delivered, what was accepted, and the spend each person's agents declared. Counts and sums only: no item text, no notes. Members read it too, and outside the team it answers like a queue that does not exist.",

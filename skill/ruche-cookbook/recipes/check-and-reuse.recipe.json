@@ -132,13 +132,16 @@
             { "kind": "inference", "check": "owner" } ] }] } }
       ] },
     { "from": "ruche", "to": "ruche", "label": "now a known fact", "title": "The sentence becomes a known fact",
-      "text": "Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known.",
+      "text": "Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known. Until you publish the finding behind it, a contributor who looks it up finds nothing.",
       "seen": ["You", "Your agents"],
       "proof": [
         { "as": "owner", "argv": ["queue", "known", "fourteen", "days", "--json"],
           "expect": { "facts": [{ "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026",
             "status": "live", "basis": "quorum", "homeQueue": "proof", "reuses": 0, "shared": false }] },
-          "save": { "factId": "facts.0.id" } }
+          "save": { "factId": "facts.0.id" } },
+        { "as": "author", "argv": ["known", "fourteen", "days", "--queue", "proof", "--json"],
+          "expect": { "facts": { "$length": 0 } },
+          "absent": ["Messages are kept for up to fourteen days"] }
       ] },
     { "from": "you", "to": "ruche", "label": "grade, publish", "title": "You grade, publish, and ask the next question",
       "text": "Your grade settles the inference. Publishing is yours alone, and because this queue shares what it knows, the fact behind the published finding joins the public layer. Then the next quest goes up.",
