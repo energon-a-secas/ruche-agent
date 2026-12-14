@@ -185,9 +185,10 @@ const features = await import("../js/site/features.js");
 await features.ready;
 const { initConnect } = await import("../js/site/connect.js");
 const { initQuests, card } = await import("../js/site/quests.js");
-const { showPulse, showStatsDown } = await import("../js/site/hero.js");
+const { showPulse, showStatsDown, initPrompt } = await import("../js/site/hero.js");
 const { initKnown, factCard } = await import("../js/site/known.js");
 const { initHelp } = await import("../js/site/help.js");
+initPrompt();
 initQuests();
 initKnown();
 initConnect();
@@ -375,6 +376,23 @@ test("the page does not say the edge holds no secrets while the edge has one of 
   const edgeHasSecret = /\benv\.[A-Z_]*SECRET\b/.test(read("edge/src/index.js"));
   if (edgeHasSecret) assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
   assert.match(still.querySelector("#how").textContent, /passes your key through and keeps nothing of yours/);
+});
+
+test("the hero goal tabs are one Tab stop, and each names the prompt it changes", () => {
+  const goals = (scope) => scope.querySelector("#goalTabs").querySelectorAll("[role=\"tab\"]");
+  const stops = () => goals(document).map((b) => `${b.dataset.goal}:${b.getAttribute("aria-selected")}:${b.getAttribute("tabindex")}`);
+  // In the markup: four tabs, each pointing at the box they rewrite.
+  assert.equal(goals(still).length, 4);
+  for (const b of goals(still)) assert.equal(b.getAttribute("aria-controls"), "promptText", `${b.dataset.goal} names the prompt`);
+  assert.ok(still.querySelector("#promptText"), "and that box is on the page");
+  // With script: the selected tab is the one Tab stop, the arrows reach the rest.
+  assert.deepEqual(stops(), ["contribute:true:0", "queue:false:-1", "quest:false:-1", "plan:false:-1"]);
+  goals(document)[1].click();
+  assert.deepEqual(stops(), ["contribute:false:-1", "queue:true:0", "quest:false:-1", "plan:false:-1"]);
+  goals(document)[3].click();
+  assert.deepEqual(stops(), ["contribute:false:-1", "queue:false:-1", "quest:false:-1", "plan:true:0"]);
+  goals(document)[0].click();
+  assert.deepEqual(stops(), ["contribute:true:0", "queue:false:-1", "quest:false:-1", "plan:false:-1"]);
 });
 
 test("the pulse strip ships hidden and empty: the markup holds no number", () => {

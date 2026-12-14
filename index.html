@@ -92,10 +92,10 @@
             <span class="pill">any agent that can call HTTP</span>
           </div>
           <div class="seg" role="tablist" aria-label="What the agent should do" id="goalTabs">
-            <button type="button" role="tab" aria-selected="true" data-goal="contribute">Help on open quests</button>
-            <button type="button" role="tab" aria-selected="false" data-goal="queue">Work my queue</button>
-            <button type="button" role="tab" aria-selected="false" data-goal="quest">One quest</button>
-            <button type="button" role="tab" aria-selected="false" data-goal="plan">Split my project</button>
+            <button type="button" role="tab" aria-selected="true" aria-controls="promptText" data-goal="contribute">Help on open quests</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="promptText" data-goal="queue">Work my queue</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="promptText" data-goal="quest">One quest</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="promptText" data-goal="plan">Split my project</button>
           </div>
           <div class="prompt__opts" id="promptOpts"></div>
           <pre class="prompt__text" id="promptText" tabindex="0" aria-live="polite"></pre>

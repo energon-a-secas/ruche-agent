@@ -11,7 +11,7 @@ export function initPrompt() {
     if (b) setGoal(b.dataset.goal);
   });
   tabs.addEventListener('keydown', (e) => arrowTabs(e, tabs));
-  render();
+  setGoal(state.goal);
 }
 
 /** Called by a quest card: switch the builder to that quest and bring it into view. */
@@ -22,7 +22,13 @@ export function promptForQuest({ id, ref }) {
 
 function setGoal(goal) {
   state.goal = goal;
-  for (const b of $('goalTabs').querySelectorAll('[data-goal]')) b.setAttribute('aria-selected', String(b.dataset.goal === goal));
+  // One Tab stop for the four, as the other tablists on the page have: the selected tab takes it
+  // and the arrow keys reach the rest.
+  for (const b of $('goalTabs').querySelectorAll('[data-goal]')) {
+    const on = b.dataset.goal === goal;
+    b.setAttribute('aria-selected', String(on));
+    b.setAttribute('tabindex', on ? '0' : '-1');
+  }
   render();
 }
 
