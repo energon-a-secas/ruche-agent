@@ -400,6 +400,14 @@ test('protocol: the fixture follows the contract the page reads', () => {
   assert.deepEqual(Object.keys(FIXTURE), ['name', 'version', 'errors', 'machines', 'limits', 'routes', 'hash', 'reserved']);
   assert.equal(FIXTURE.name, 'ruche/1');
   for (const r of FIXTURE.routes) assert.ok(r.feature === null || shell.FEATURES.includes(r.feature), `${r.path} names a known feature`);
+  // Machines and limits may say the same two things about themselves, or leave them out.
+  const tagged = [...FIXTURE.machines, ...FIXTURE.limits];
+  for (const x of tagged) assert.ok((x.feature ?? null) === null || shell.FEATURES.includes(x.feature), `${x.id} names a known feature`);
+  for (const group of [FIXTURE.machines, FIXTURE.limits]) {
+    assert.ok(group.some((x) => x.feature), 'one carries a feature');
+    assert.ok(group.some((x) => x.feature === null && x.since !== '0.1.0'), 'one has no feature and is newer than the first release');
+    assert.ok(group.some((x) => x.feature === undefined && x.since === undefined), 'and one says neither, as the data did before');
+  }
 });
 
 test('protocol: drawn from the data, with every feature labelled by the deployment', async () => {
@@ -433,12 +441,32 @@ test('protocol: drawn from the data, with every feature labelled by the deployme
   assert.equal(text($('vectorState')), 'Recomputed in this browser just now: the same hash.');
 
   const all = badges();
-  assert.equal(all.length, FIXTURE.routes.filter((r) => r.feature).length);
+  const featured = (list) => list.filter((x) => x.feature);
+  assert.equal(all.length, featured(FIXTURE.routes).length + featured(FIXTURE.machines).length + featured(FIXTURE.limits).length);
   assert.ok(all.every((b) => !b.live && b.text === 'Next release'));
-  // A route of no feature that is newer than the deployment is not called live either.
+  // A machine and a limit are labelled the way a route row is: the feature id, then the label.
+  // The page's top line promises that whatever the deployment does not serve is labelled, and
+  // the machines and limits of verify, panal and lending are not served by production either.
+  const labelOf = (node) => node.querySelectorAll('[data-feature]').map((n) => [n.dataset.feature, text(n)]);
+  for (const m of FIXTURE.machines) {
+    assert.deepEqual(labelOf($(`machine-${m.id}`).querySelector('.sm__head')), m.feature ? [[m.feature, `${m.feature} Next release`]] : [], `${m.id}: its heading says the feature it needs`);
+  }
+  const cards = document.querySelector('.pr-limits').children;
+  FIXTURE.limits.forEach((l, i) => {
+    assert.equal(cards[i].dataset.limit, l.id);
+    assert.deepEqual(labelOf(cards[i]), l.feature ? [[l.feature, `${l.feature} Next release`]] : [], `${l.id}: its card says the feature it needs`);
+    assert.deepEqual(cards[i].children.map((c) => c.localName).slice(0, 2), ['dt', 'dd']);
+    assert.equal(text(cards[i].children[0]), l.label);
+    assert.equal(text(cards[i].children[1]), String(l.value));
+  });
+  // A route, a machine or a limit of no feature that is newer than the deployment is not called
+  // live either. In the order the page shows them: machines, routes, limits.
   const late = document.querySelectorAll('[data-since]').filter((c) => c.children.some((b) => b.classList.contains('feature-badge--next')));
-  assert.deepEqual(late.map((c) => c.dataset.since), FIXTURE.routes.filter((r) => !r.feature && r.since !== '0.1.0').map((r) => r.since));
-  assert.ok(late.length > 0);
+  const newer = (list) => list.filter((x) => !x.feature && x.since !== undefined && x.since !== '0.1.0').map((x) => x.since);
+  assert.deepEqual(late.map((c) => c.dataset.since), [...newer(FIXTURE.machines), ...newer(FIXTURE.routes), ...newer(FIXTURE.limits)]);
+  assert.equal(newer(FIXTURE.machines).length, 1);
+  assert.equal(newer(FIXTURE.limits).length, 1);
+  assert.ok(newer(FIXTURE.routes).length > 0);
   assert.match(text($('deployLine')), /reports Ruche 0\.1\.0\. It does not name a protocol yet.*describes 0\.3\.0/);
   assert.equal(text($('openapiState')), has('openapi.json') ? text($('openapiState')) : 'Not served by this deployment yet');
   assertOnlyKeylessReads(calls);
@@ -450,6 +478,30 @@ test('protocol: drawn from the data, with every feature labelled by the deployme
   assert.equal(document.querySelectorAll('[data-since]').filter((c) => c.children.length).length, 0);
   assert.match(text($('deployLine')), /reports Ruche 0\.3\.0, protocol ruche\/1\.$/);
   assert.equal(text($('openapiState')), 'Served, OpenAPI 3.1.0');
+  assert.deepEqual($('machine-check').querySelector('.sm__head').querySelectorAll('[data-feature]').map((n) => text(n)), ['verify Live']);
+
+  // An API that cannot be asked proves nothing, so a machine and a limit keep the careful label.
+  openPage('protocol/index.html');
+  stubFetch(null);
+  await protocolPage.start({ load: async () => FIXTURE });
+  assert.ok(badges().every((b) => !b.live && /could not be asked/.test(b.title)));
+  assert.equal(badges().length, all.length);
+});
+
+test('protocol: data that says nothing about features on machines and limits draws without those labels', async () => {
+  // The generated file had neither field on a machine or a limit before 0.3.0 gave them both.
+  const bare = structuredClone(FIXTURE);
+  for (const x of [...bare.machines, ...bare.limits]) { delete x.feature; delete x.since; }
+  assert.deepEqual(protocolPage.problems(bare), []);
+  openPage('protocol/index.html');
+  stubFetch(OLD);
+  const result = await protocolPage.start({ load: async () => bare });
+  assert.equal(result.drawn, true);
+  assert.equal(document.querySelectorAll('.sm').length, bare.machines.length);
+  assert.equal(badges().length, bare.routes.filter((r) => r.feature).length, 'only the routes carry a feature');
+  for (const f of document.querySelectorAll('.sm')) assert.equal(f.querySelector('.sm__head').querySelectorAll('[data-feature], [data-since]').length, 0);
+  for (const card of document.querySelector('.pr-limits').children) assert.deepEqual(card.children.map((c) => c.localName), ['dt', 'dd']);
+  assert.equal(document.querySelectorAll('.pr-served').length, 0);
 });
 
 test('protocol: routes filter by key and by text, and a step can be picked on its diagram', async () => {
@@ -524,6 +576,10 @@ test('protocol: data that breaks the contract is named, not drawn', () => {
     [(p) => { p.routes[3].auth = 'admin'; }, /routes\[3\]/],
     [(p) => { p.routes[3].feature = undefined; }, /routes\[3\]/],
     [(p) => { p.limits[0].value = null; }, /limits\[0\]/],
+    [(p) => { p.limits[1].feature = 7; }, /limits\[1\]: feature is an id or null/],
+    [(p) => { p.limits[1].since = 3; }, /limits\[1\]: .*since is a version/],
+    [(p) => { p.machines[0].feature = ''; }, /machines\[0\]: feature is an id or null/],
+    [(p) => { p.machines[3].since = null; }, /machines\[3\]: .*since is a version/],
     [(p) => { p.hash.vector = null; }, /hash needs/],
     [(p) => { p.reserved[0].note = ''; }, /reserved\[0\]/],
   ];
@@ -540,6 +596,7 @@ test('protocol: the real data file, once it is in the checkout, follows the cont
   assert.deepEqual(protocolPage.problems(PROTOCOL), []);
   assert.equal(PROTOCOL.version, SITE_VERSION);
   for (const r of PROTOCOL.routes) assert.ok(r.feature === null || shell.FEATURES.includes(r.feature), `${r.path} names a known feature`);
+  for (const x of [...PROTOCOL.machines, ...PROTOCOL.limits]) assert.ok((x.feature ?? null) === null || shell.FEATURES.includes(x.feature), `${x.id} names a known feature`);
   openPage('protocol/index.html');
   stubFetch(OLD);
   const result = await protocolPage.start();
@@ -548,6 +605,41 @@ test('protocol: the real data file, once it is in the checkout, follows the cont
   assert.equal($('routeRows').children.length, PROTOCOL.routes.length);
   await settle();
   assert.notEqual($('vectorState').dataset.tone, 'bad', 'the test vector does not contradict its own hash');
+});
+
+// What production does not serve, by the ids the generated file uses: the machines and limits of
+// blind verification, known facts and lending. Against production as it is today each has to
+// carry the Next release label, or the page's top line promises something the page does not do.
+const UNSERVED_MACHINES = ['verification', 'check', 'fact'];
+const UNSERVED_LIMITS = ['rate.verify', 'rate.verify_anonymous', 'verify.lease_default', 'verify.lease_max', 'verify.active', 'verify.evidence',
+  'verify.confirm', 'verify.refute', 'verify.cap', 'verify.serve_cap', 'budget.usd_max', 'budget.minutes_max'];
+const realData = has('js/site/protocol-data.js') ? (await import('../js/site/protocol-data.js')).PROTOCOL : null;
+const realTagged = Boolean(realData) && [...realData.machines, ...realData.limits].some((x) => x.feature !== undefined || x.since !== undefined);
+
+test('protocol: the real machines and limits production does not serve are labelled Next release', {
+  skip: !realTagged && 'js/site/protocol-data.js carries no feature or since on machines and limits yet; the protocol generator adds them, and this test runs from then on',
+}, async () => {
+  for (const x of [...realData.machines, ...realData.limits]) {
+    assert.ok(x.feature === null || shell.FEATURES.includes(x.feature), `${x.id} says its feature, or null`);
+    assert.match(String(x.since), /^\d+\.\d+\.\d+$/, `${x.id} says the version it arrived in`);
+  }
+  openPage('protocol/index.html');
+  stubFetch(OLD);
+  await protocolPage.start();
+  const next = (node) => node.querySelectorAll('.feature-badge--next').length;
+  for (const id of UNSERVED_MACHINES) {
+    const figure = $(`machine-${id}`);
+    assert.ok(figure, `the data has a machine called ${id}`);
+    assert.equal(next(figure.querySelector('.sm__head')), 1, `${id}: labelled Next release`);
+  }
+  const cards = new Map(document.querySelector('.pr-limits').children.map((c) => [c.dataset.limit, c]));
+  for (const id of UNSERVED_LIMITS) {
+    assert.ok(cards.get(id), `the data has a limit called ${id}`);
+    assert.equal(next(cards.get(id)), 1, `${id}: labelled Next release`);
+  }
+  // And nothing production serves is labelled as missing.
+  for (const m of realData.machines.filter((x) => !x.feature && x.since === '0.1.0')) assert.equal(next($(`machine-${m.id}`).querySelector('.sm__head')), 0, m.id);
+  for (const l of realData.limits.filter((x) => !x.feature && x.since === '0.1.0')) assert.equal(next(cards.get(l.id)), 0, l.id);
 });
 
 test('protocol: every diagram is laid out with whole numbers and nothing on top of anything else', () => {

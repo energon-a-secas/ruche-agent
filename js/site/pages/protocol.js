@@ -13,6 +13,9 @@ const NOT_YET = `${NOT_SERVED.charAt(0).toUpperCase()}${NOT_SERVED.slice(1)}`;
 
 const str = (v) => typeof v === 'string' && v.length > 0;
 const list = (v) => Array.isArray(v);
+// A machine and a limit may say which feature they belong to and the version they arrived in.
+// Data written before those two fields existed has neither, and is still drawn.
+const tagOk = (x) => (x.feature === undefined || x.feature === null || str(x.feature)) && (x.since === undefined || str(x.since));
 
 /** What is wrong with the data, as sentences. An empty list means the page can draw it. */
 export function problems(p) {
@@ -31,8 +34,12 @@ export function problems(p) {
       if (!ids.has(t?.from) || !ids.has(t.to)) out.push(`machines[${i}].transitions[${k}] names a state the machine does not have`);
       else if (!str(t.by) || !str(t.when)) out.push(`machines[${i}].transitions[${k}] needs by and when`);
     });
+    if (!tagOk(m)) out.push(`machines[${i}]: feature is an id or null and since is a version, when they are there`);
   });
-  p.limits.forEach((l, i) => { if (!str(l?.id) || !str(l.label) || !(str(l.value) || Number.isFinite(l.value))) out.push(`limits[${i}] needs id, label and value`); });
+  p.limits.forEach((l, i) => {
+    if (!str(l?.id) || !str(l.label) || !(str(l.value) || Number.isFinite(l.value))) out.push(`limits[${i}] needs id, label and value`);
+    else if (!tagOk(l)) out.push(`limits[${i}]: feature is an id or null and since is a version, when they are there`);
+  });
   p.routes.forEach((r, i) => {
     if (!str(r?.method) || !str(r.path) || !r.path.startsWith('/') || !Object.hasOwn(AUTH, r.auth) || !(r.feature === null || str(r.feature)) || !str(r.since) || !str(r.summary)) {
       out.push(`routes[${i}] needs method, path, auth, feature, since and summary`);
@@ -61,11 +68,23 @@ const section = (id, alt, ...children) => el('section', { class: `pg-section${al
   el('div', { class: 'wrap' }, children));
 const code = (text) => el('code', { text });
 
+/**
+ * What a machine or a limit says about being served, written the way a route row says it: the
+ * feature it belongs to, which applyBadges labels Live or Next release, or for one of no feature
+ * the version it arrived in, which markSince labels when the deployment is older. Null when the
+ * data says neither.
+ */
+function servedTag(x) {
+  if (str(x.feature)) return el('span', { class: 'pr-feature', dataset: { feature: x.feature } }, code(x.feature));
+  if (str(x.since)) return el('span', { class: 'pr-since', dataset: { since: x.since } });
+  return null;
+}
+
 // ── State machines ─────────────────────────────────────────────────────────────
 
 function machinesSection(p) {
   const tones = actorTones(p.machines);
-  const figures = p.machines.map((m) => machineFigure(m, tones));
+  const figures = p.machines.map((m) => machineFigure(m, tones, servedTag(m)));
   return section('machines', true,
     head('States', 'machines', 'What can happen to each record',
       'Every record in the ledger is in exactly one state, and only the steps drawn here move it. The colour of a line says who causes the step.'),
@@ -129,7 +148,7 @@ function routesSection(p) {
     el('p', { class: 'fine' }, 'Paths are relative to ', code(API), '. A keyed route takes the key as ', code('Authorization: Bearer rk_...'), '.'));
 }
 
-/** Routes of no feature that are newer than the deployment get the careful label too. */
+/** Routes, machines and limits of no feature that are newer than the deployment get the careful label too. */
 function markSince() {
   const now = current();
   for (const cell of document.querySelectorAll('[data-since]')) {
@@ -160,9 +179,13 @@ function errorsSection(p) {
 function limitsSection(p) {
   return section('limits', false,
     head('Limits', 'limits', 'The numbers', 'What the ledger enforces, whoever the client is.'),
-    el('dl', { class: 'pr-limits' }, p.limits.map((l) => el('div', { dataset: { limit: l.id } },
-      el('dt', { text: l.label }),
-      el('dd', { text: l.value })))));
+    el('dl', { class: 'pr-limits' }, p.limits.map((l) => {
+      const tag = servedTag(l);
+      return el('div', { dataset: { limit: l.id } },
+        el('dt', { text: l.label }),
+        el('dd', { text: l.value }),
+        tag && el('dd', { class: 'pr-served' }, tag));
+    })));
 }
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
