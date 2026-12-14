@@ -1357,6 +1357,37 @@ test("a held Enter or a double click on Revoke arms it and revokes nothing; a se
   await settle();
 });
 
+test("the second click of a double click on a team member's Remove does not remove the next member", async () => {
+  await loadConsole();
+  resetService();
+  // Remove has no second step. After it the list is drawn again, and the next member's Remove is
+  // where the pressed one was.
+  const members = [{ who: "trip:aaaaaaaaaa", display: "ada!aaaaaaaaaa", joinedAt: 1 }, { who: "trip:bbbbbbbbbb", display: "bob!bbbbbbbbbb", joinedAt: 1 }, { who: "trip:cccccccccc", display: "cyd!cccccccccc", joinedAt: 1 }];
+  svc.queue.team = true;
+  svc.more = (path, init, body) => {
+    if (path === "/v1/owner/queues/queue1/members") return { ok: true, members: members.map((m) => ({ ...m })), passMisses: 0, passMaxMisses: 10, locked: false };
+    if (path === "/v1/owner/queues/queue1/members/remove") {
+      members.splice(members.findIndex((m) => m.who === body.who), 1);
+      return { ok: true };
+    }
+    return undefined;
+  };
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const removes = () => $("membersSlot").querySelectorAll("button[data-who]");
+  assert.equal(removes().length, 3);
+  const before = callsTo("/v1/owner/queues/queue1/members/remove").length;
+  removes()[0].click();
+  await settle();
+  assert.equal(removes().length, 2);
+  await secondClick(removes()[0]);
+  assert.deepEqual(callsTo("/v1/owner/queues/queue1/members/remove").slice(before).map((c) => c.body), [{ who: "trip:aaaaaaaaaa" }]);
+  assert.deepEqual(members.map((m) => m.display), ["bob!bbbbbbbbbb", "cyd!cccccccccc"]);
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
 // ── The page itself ───────────────────────────────────────────────────────────
 
 test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {
