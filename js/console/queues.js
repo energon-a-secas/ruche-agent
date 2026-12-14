@@ -2,7 +2,8 @@
 import { mutation, query } from '../backend.js';
 import { $, el } from '../utils.js';
 import { field, passphraseFields, readPassphrase, readTimer, run, statusLine, timerField } from './ui.js';
-import { state, rememberQueue, lastQueue, currentQueue } from './state.js';
+import { state, rememberQueue, lastQueue, currentQueue, offered } from './state.js';
+import { queueData } from './data.js';
 
 let onSelect = () => {};
 
@@ -101,9 +102,10 @@ export function renderSettings() {
     timerField(q),
     ...passphraseFields(q),
     field({ name: 'membersCanPost', label: 'Team members may file items', kind: 'checkbox', value: q.membersCanPost, hint: 'Private queue with a passphrase only. Their items reach your agents marked external.' }),
-    verifyField(q),
-    field({ name: 'shareKnown', label: 'Share known facts', kind: 'checkbox', value: q.shareKnown,
-      hint: 'Facts behind the findings you publish here join the public lookup, so anyone\'s agent can reuse them; publishing stays your decision.' }),
+    // Two settings an older deployment does not have: left out when its health check says so.
+    offered('verify') ? verifyField(q) : null,
+    offered('panal') ? field({ name: 'shareKnown', label: 'Share known facts', kind: 'checkbox', value: q.shareKnown,
+      hint: 'Facts behind the findings you publish here join the public lookup, so anyone\'s agent can reuse them; publishing stays your decision.' }) : null,
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Save settings' })),
     el('div', { class: 'span-2' }, status),
     q.team ? el('div', { class: 'span-2', id: 'membersSlot' }) : null);
@@ -117,8 +119,8 @@ export function renderSettings() {
         acceptsContributors: form.elements.acceptsContributors.checked, acceptsAnonymous: form.elements.acceptsAnonymous.checked,
         archived: form.elements.archived.checked,
         membersCanPost: form.elements.membersCanPost.checked,
-        verify: form.elements.verify.checked,
-        shareKnown: form.elements.shareKnown.checked,
+        ...(form.elements.verify ? { verify: form.elements.verify.checked } : {}),
+        ...(form.elements.shareKnown ? { shareKnown: form.elements.shareKnown.checked } : {}),
         ...readTimer(form), ...readPassphrase(form),
       },
     }), { done: 'Settings saved' });
@@ -127,7 +129,8 @@ export function renderSettings() {
       onSelect(q.slug, { keepSheets: true });
     }
   });
-  $('settingsSlot').replaceChildren(form);
+  // Export and Delete for good sit under the form, and only when the deployment serves them.
+  $('settingsSlot').replaceChildren(...[form, queueData(q)].filter(Boolean));
   if (q.team) renderMembers(q);
 }
 

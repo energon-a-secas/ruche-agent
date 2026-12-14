@@ -114,7 +114,13 @@ export async function api(method, path, body, key = '') {
     throw new RuchError('offline', 'The Ruche API could not be reached. Try again in a moment.', e);
   }
   const json = await res.json().catch(() => null);
-  if (!json || json.ok !== true) throw new RuchError(json?.error?.code || 'error', json?.error?.message || `The API answered ${res.status}`);
+  if (!json || json.ok !== true) {
+    const err = new RuchError(json?.error?.code || 'error', json?.error?.message || `The API answered ${res.status}`);
+    // How long a 429 asks the caller to wait, when the browser is allowed to read the header.
+    const wait = Number(res.headers?.get?.('retry-after'));
+    if (Number.isFinite(wait) && wait > 0) err.retryAfter = wait;
+    throw err;
+  }
   return json;
 }
 
@@ -152,6 +158,12 @@ const ROUTES = {
   'known:detail': (a) => ['GET', `/v1/owner/known/${enc(a.id)}`, null, (r) => r],
   'known:update': (a) => ['PATCH', `/v1/owner/known/${enc(a.id)}`, a.fields, (r) => r],
   'ledger:forQueue': (a) => ['GET', `/v1/owner/queues/${enc(a.slug)}/ledger`, null, (r) => r],
+  // Export and erase (0.3.0). GET and POST only: the API has no DELETE verb anywhere.
+  'owner:exportManifest': () => ['GET', '/v1/owner/export', null, (r) => r],
+  'owner:exportPart': (a) => ['GET', `/v1/owner/export/${enc(a.part)}${qs({ queue: a.queue, cursor: a.cursor })}`, null, (r) => r],
+  'owner:eraseQueue': (a) => ['POST', `/v1/owner/queues/${enc(a.slug)}/erase`, { confirm: a.confirm }, (r) => r],
+  'owner:eraseAccount': (a) => ['POST', '/v1/owner/erase', { confirm: a.confirm }, (r) => r],
+  'owner:erasures': () => ['GET', '/v1/owner/erasures', null, (r) => r],
 };
 
 function viaKey(name) {
@@ -165,4 +177,56 @@ async function ownerHttp(name, args) {
   const r = await api(method, path, body, masterKey());
   delete r.ok;
   return pick(r);
+}
+
+// ── Your data: export and erase ───────────────────────────────────────────────
+// The five owner functions of 0.3.0, the same in both modes: signed in they are Convex functions
+// (owner:exportManifest, owner:exportPart, owner:eraseQueue, owner:eraseAccount, owner:erasures),
+// with a master key they are the /v1/owner/export, /erase and /erasures routes. The answers have
+// one shape either way. Only a person may erase: the service refuses every agent key.
+
+// Convex validators refuse null for an optional argument, so what is not set is left out.
+const set = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+
+export const ownerData = {
+  /** { format, version, generatedAt, owner, queues: [...], parts: [...] } */
+  exportManifest: () => query('owner:exportManifest', {}),
+  /** One page of one part: { part, queue, rows, cursor }. cursor null means the part is finished. */
+  exportPart: ({ part, queue, cursor }) => query('owner:exportPart', set({ part, queue, cursor })),
+  /** confirm is the queue's slug, typed by the owner. The route names the queue by slug, the function by id. */
+  eraseQueue: ({ queueId, slug, confirm }) => mutation('owner:eraseQueue', keyMode() ? { slug, confirm } : { queueId, confirm }),
+  /** confirm is the phrase "erase my account". */
+  eraseAccount: ({ confirm }) => mutation('owner:eraseAccount', { confirm }),
+  /** { erasures: [receipt, ...] }, newest first. */
+  erasures: () => query('owner:erasures', {}),
+};
+
+// ── What this deployment serves ───────────────────────────────────────────────
+// GET /v1/health lists feature ids from 0.3.0 on ("export", "erase", "panal", "verify", "lending",
+// "status", "pulse"). A deployment older than that sends no list, which reads as an empty one, and
+// the console then offers nothing that needs a feature. A read that failed is not kept, so the
+// next call asks again.
+let healthPromise = null;
+
+export function health({ fresh = false } = {}) {
+  if (fresh) healthPromise = null;
+  if (!healthPromise) {
+    const p = api('GET', '/v1/health').then((r) => ({
+      reachable: true,
+      version: typeof r.version === 'string' ? r.version : null,
+      protocol: typeof r.protocol === 'string' ? r.protocol : null,
+      listed: Array.isArray(r.features),
+      features: Array.isArray(r.features) ? r.features.filter((f) => typeof f === 'string') : [],
+    }), () => {
+      if (healthPromise === p) healthPromise = null;
+      return { reachable: false, version: null, protocol: null, listed: false, features: [] };
+    });
+    healthPromise = p;
+  }
+  return healthPromise;
+}
+
+/** A feature route on a deployment that does not serve it answers 404 not_a_route. */
+export function notServed(e) {
+  return e?.code === 'not_a_route';
 }

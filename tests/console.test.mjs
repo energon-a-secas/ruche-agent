@@ -1,18 +1,45 @@
 // The owner console, rendered in Node against a stubbed API (key mode, so every call is a fetch).
-// No network and no dependencies: tests/dom-shim.mjs stands in for the browser.
+// No network and no dependencies: tests/dom-shim.mjs stands in for the browser. One test runs the
+// CLI beside the console, against a fake of the service on this machine's loopback address.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { installDom, settle } from "./dom-shim.mjs";
 
-const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test" } });
+const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0" } });
 sessionStorage.setItem("ruche:master", `rk_${"a".repeat(24)}`);
+
+// What the shared shim does not have, patched here and only here (tests/dom-shim.mjs is frozen).
+// prepend: the Activity sheet puts new events on top without moving the rows already drawn.
+Element.prototype.prepend = function prepend(...nodes) {
+  const rest = [...this.childNodes];
+  this.replaceChildren(...nodes, ...rest);
+};
+// The export is saved through an object URL: keep the blobs so a test can read the file.
+const savedFiles = [];
+URL.createObjectURL = (blob) => {
+  savedFiles.push(blob);
+  return `blob:ruche-test/${savedFiles.length}`;
+};
+URL.revokeObjectURL = () => {};
 
 env.add([
   ["queueName", "h2"], ["queueMeta"], ["countsSlot"], ["itemsSlot"], ["queueStatus", "p"], ["refreshBtn", "button"],
   ["checksSheet", "details"], ["statsSheet", "details"], ["statsSlot", "div", "statsSheet"],
   ["itemPanel", "dialog"], ["factPanel", "dialog"], ["factPanelTitle", "h2", "factPanel"], ["factPanelBody", "div", "factPanel"],
   ["knownSlot"], ["addItemSlot"], ["pasteSlot"], ["settingsSlot"], ["ledgerSheet", "details"], ["ledgerSlot", "div", "ledgerSheet"],
+  ["activitySheet", "details"], ["activitySlot", "div", "activitySheet"], ["dataNext", "p"], ["dataSlot"], ["knownNav", "li"],
 ]);
+// The parts console.html marks as needing a feature of the deployment.
+for (const [id, feature] of [["checksSheet", "verify"], ["ledgerSheet", "lending"], ["knownNav", "panal"]]) {
+  document.getElementById(id).setAttribute("data-needs", feature);
+}
+document.getElementById("activitySheet").append(document.createElement("summary"));
 // <details id="checksSheet"><summary>Needs you <span id="checksBadge"></span></summary><div id="checksSlot"></div></details>
 const summary = document.createElement("summary");
 const badge = document.createElement("span");
@@ -26,6 +53,9 @@ const { state } = await import("../js/console/state.js");
 const checks = await import("../js/console/checks.js");
 const overview = await import("../js/console/overview.js");
 const known = await import("../js/console/known.js");
+const data = await import("../js/console/data.js");
+const activity = await import("../js/console/activity.js");
+const ownerkey = await import("../js/ownerkey.js");
 
 const $ = (id) => document.getElementById(id);
 const buttons = (root) => root.querySelectorAll("button").map((b) => b.textContent);
@@ -205,4 +235,761 @@ test("the owner's own fact keeps its label and its Confirm, Retire and Restore",
   assert.deepEqual(["Confirm", "Retire", "Restore"].filter((a) => buttons(body).includes(a)), ["Confirm", "Retire", "Restore"]);
   assert.match(body.textContent, /Live/);
   assert.match(body.textContent, /by blind check/);
+});
+
+// ── 0.3.0: what the deployment serves, export, delete for good, activity, recovery ──────────────
+
+// GET /v1/health as production answers today, and as a 0.3.0 deployment does.
+const HEALTH_TODAY = { ok: true, service: "ruche", version: "0.1.0", time: 1 };
+const HEALTH_030 = {
+  ok: true, service: "ruche", version: "0.3.0", protocol: "ruche/1",
+  features: ["panal", "verify", "lending", "export", "erase", "status", "pulse"], time: 1,
+};
+const RECEIPT = {
+  id: "er_1", kind: "queue", subject: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  eventSeq: 3, eventHead: "c3".repeat(32), requestedAt: 1797000000000, doneAt: null, counts: null,
+};
+const EVENTS = [
+  { seq: 1, at: 1797000000000, type: "item.created", itemId: "item1", actor: "owner", detail: "#3 Check the flag", hash: "a1".repeat(32), prevHash: "genesis" },
+  { seq: 2, at: 1797000060000, type: "item.claimed", itemId: "item1", actor: "agent:scout!abcdefghij", detail: null, hash: "b2".repeat(32), prevHash: "a1".repeat(32) },
+  { seq: 3, at: 1797000120000, type: "item.progress", itemId: "item1", actor: "agent:scout!abcdefghij", detail: "reading <b>the spec</b>", hash: "c3".repeat(32), prevHash: "b2".repeat(32) },
+];
+const ITEM = {
+  id: "item1", ref: "q1#3", title: "Check the flag", status: "in_progress", kind: "research", priority: 1, visibility: "private",
+  activeClaims: 1, maxParallel: 1, findings: 0, pendingFindings: 0, updatedAt: 1,
+};
+// One deployment for the tests below: its health, one queue with one item, and whatever `more` adds.
+const world = { health: HEALTH_TODAY, events: 3, eventHead: "c3".repeat(32), more: () => undefined };
+function useWorld(patch = {}) {
+  Object.assign(world, { health: HEALTH_TODAY, events: 3, eventHead: "c3".repeat(32), more: () => undefined }, patch);
+  env.routes = (path, init) => {
+    if (path === "/v1/health") return world.health;
+    if (path === "/v1/owner/queues/q1") {
+      return { ok: true, queue: { ...queue, verify: false, events: world.events, eventHead: world.eventHead }, counts: {}, items: [ITEM], total: 1, updatedAt: 1 };
+    }
+    if (path === "/v1/owner/queues/q1/claims") return { ok: true, quorum: { enabled: false, waiting: 0 } };
+    return world.more(path, init);
+  };
+}
+async function open(patch) {
+  useWorld(patch);
+  state.me = { label: "maintainer!abcdefghij", keyless: true, queues: [queue] };
+  await data.loadFeatures({ fresh: true });
+  data.applyFeatures();
+  await showQueue();
+}
+async function showYourData() {
+  state.view = "data";
+  await data.showData();
+  await settle();
+}
+const button = (root, text) => root.querySelectorAll("button").find((b) => b.textContent === text) ?? null;
+const type = (input, value) => {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const callsTo = (prefix) => env.calls.filter((c) => c.path.startsWith(prefix));
+const CONTROLS = [["settingsSlot", "Export this queue"], ["settingsSlot", "Delete for good"], ["dataSlot", "Export everything"], ["dataSlot", "Delete my owner account"]];
+
+test("against today's production the four controls and the erasures list are absent, and nothing asks for them", async () => {
+  const before = env.calls.length;
+  await open({ health: HEALTH_TODAY });
+  await showYourData();
+  for (const [slot, label] of CONTROLS) assert.equal(button($(slot), label), null, `no ${label}`);
+  assert.equal($("dataSlot").querySelector("table"), null, "no erasures list");
+  assert.equal($("dataSlot").querySelector(".danger-zone"), null);
+  assert.equal($("settingsSlot").querySelector(".danger-zone"), null);
+  const asked = env.calls.slice(before).map((c) => c.path);
+  assert.ok(asked.includes("/v1/health"));
+  assert.ok(!asked.some((p) => /\/export|\/erase|\/erasures/.test(p)), "no export or erase route is called");
+  // The page says so in words, and names the versions on both sides.
+  assert.equal($("dataNext").hidden, false);
+  assert.match($("dataNext").textContent, /not served by this deployment yet/);
+  assert.match($("dataSlot").textContent, /This console is version 0\.3\.0/);
+  assert.match($("dataSlot").textContent, /The service answers as version 0\.1\.0/);
+  // What the console already had and this deployment does not serve goes out of sight too.
+  for (const id of ["checksSheet", "ledgerSheet", "knownNav"]) assert.equal($(id).hidden, true, `${id} is hidden`);
+  assert.doesNotMatch($("settingsSlot").textContent, /Blind verification|Share known facts/);
+});
+
+test("with the 0.3.0 health the four controls and the erasures list are there", async () => {
+  await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: [RECEIPT] } : undefined) });
+  await showYourData();
+  for (const [slot, label] of CONTROLS) assert.ok(button($(slot), label), `${label} is offered`);
+  assert.equal($("dataNext").hidden, true);
+  for (const id of ["checksSheet", "ledgerSheet", "knownNav"]) assert.equal($(id).hidden, false, `${id} shows`);
+  assert.match($("settingsSlot").textContent, /Blind verification/);
+  // The erasures list: one receipt, still running, shown as hashes and numbers.
+  const table = $("dataSlot").querySelector("table");
+  assert.ok(table, "the erasures list");
+  assert.match(table.textContent, /A queue/);
+  assert.match(table.textContent, /9f86d081884c\.\.\./);
+  assert.match(table.textContent, /#3 c3c3c3c3c3c3\.\.\./);
+  assert.match(table.textContent, /Deleting/);
+  assert.equal(callsTo("/v1/owner/erasures").at(-1).method, "GET");
+  // While a deletion is still running the console's timer keeps its receipt current; once every
+  // receipt is finished it stops asking.
+  const asked = () => callsTo("/v1/owner/erasures").length;
+  let n = asked();
+  await data.refreshData({ poll: true });
+  assert.equal(asked(), n + 1);
+  useWorld({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: [{ ...RECEIPT, doneAt: 1797000042000, counts: { items: 1, events: 3 } }] } : undefined) });
+  await data.refreshData({ poll: true });
+  assert.match($("dataSlot").querySelector("table").textContent, /1 items, 3 events/);
+  assert.doesNotMatch($("dataSlot").querySelector("table").textContent, /Deleting/);
+  n = asked();
+  await data.refreshData({ poll: true });
+  assert.equal(asked(), n);
+  // Dangerous actions sit in their own marked group and start switched off.
+  for (const slot of ["settingsSlot", "dataSlot"]) {
+    const zone = $(slot).querySelector(".danger-zone");
+    assert.equal(zone.getAttribute("role"), "group");
+    assert.equal(zone.querySelectorAll("button").find((b) => /Delete/.test(b.textContent)).disabled, true);
+    assert.match(zone.textContent, /cannot be undone/);
+  }
+});
+
+test("a health check that cannot be read hides nothing the console had, and offers nothing new", async () => {
+  await open({ health: { ok: false, error: { code: "internal", message: "down" } } });
+  assert.equal(state.health.reachable, false);
+  for (const id of ["checksSheet", "ledgerSheet", "knownNav"]) assert.equal($(id).hidden, false);
+  for (const label of ["Export this queue", "Delete for good"]) assert.equal(button($("settingsSlot"), label), null);
+  await showYourData();
+  assert.match($("dataNext").textContent, /could not be read/);
+});
+
+// The export of a deployment with two queues, served in pages as GET /v1/owner/export/:part does.
+const MANIFEST = {
+  ok: true, format: "ruche-export/1", version: "0.3.0", generatedAt: 1797000000000, owner: "maintainer!abcdefghij",
+  queues: [
+    { slug: "q1", name: "Q1", eventSeq: 3, eventHead: "c3".repeat(32), counts: { items: 3, findings: 1, events: 3 } },
+    { slug: "q2", name: "Q2", eventSeq: 1, eventHead: "d4".repeat(32), counts: { items: 1, findings: 0, events: 1 } },
+  ],
+  parts: ["queues", "items", "findings", "assertions", "events", "claims", "rounds", "ledger", "keys", "standing", "reliability", "facts"],
+};
+const PAGES = {
+  "/v1/owner/export/queues": { rows: [{ slug: "q1", name: "Q1", description: "first" }, { slug: "q2", name: "Q2", description: "second" }], cursor: null },
+  "/v1/owner/export/items?queue=q1": { rows: [{ ref: "q1#1", title: "one", context: "private note" }, { ref: "q1#2", title: "two" }], cursor: "page2" },
+  "/v1/owner/export/items?queue=q1&cursor=page2": { rows: [{ ref: "q1#3", title: "three" }], cursor: null },
+  "/v1/owner/export/items?queue=q2": { rows: [{ ref: "q2#1", title: "other", queue: "q2" }], cursor: null },
+  "/v1/owner/export/findings?queue=q1": { rows: [{ item: "q1#1", summary: "it holds", reviewNote: "good" }], cursor: null },
+  "/v1/owner/export/events?queue=q1": { rows: EVENTS, cursor: null },
+  "/v1/owner/export/keys": { rows: [{ label: "laptop", prefix: "rk_abcdef" }], cursor: null },
+};
+const PER_QUEUE = ["items", "findings", "assertions", "events", "claims", "rounds", "ledger"];
+function exportRoutes(path) {
+  // A fresh object each time, as a real response is: the client strips `ok` from what it gets.
+  if (path === "/v1/owner/export") return { ...MANIFEST };
+  if (!path.startsWith("/v1/owner/export/")) return path === "/v1/owner/erasures" ? { ok: true, erasures: [] } : undefined;
+  const [, part, queueSlug] = /^\/v1\/owner\/export\/([a-z-]+)(?:\?queue=([a-z0-9-]+))?/.exec(path);
+  // As the service does: a part that belongs to a queue is refused without one.
+  if (PER_QUEUE.includes(part) && !queueSlug) return { ok: false, error: { code: "bad_request", message: `The ${part} part belongs to one queue: add ?queue=<slug>` } };
+  const page = PAGES[path] ?? { rows: [], cursor: null };
+  return { ok: true, part, queue: queueSlug ?? null, ...page };
+}
+// The document `ruche export` writes (cli/ruche.mjs, "The export document" in its help): the
+// manifest's four fields, then scope and client, then the queues and the parts.
+const LAYOUT = ["format", "version", "generatedAt", "owner", "scope", "client", "queues", "parts"];
+const { ok: _ok, ...MANIFEST_BODY } = MANIFEST;
+// File names carry the day the export was generated, in UTC.
+const DAY = new Date(MANIFEST.generatedAt).toISOString().slice(0, 10);
+async function lastFile() {
+  return JSON.parse(await savedFiles.at(-1).text());
+}
+
+test("Export this queue pages the parts and saves one ruche-export/1 file in the layout the CLI writes", async () => {
+  await open({ health: HEALTH_030, more: exportRoutes });
+  const before = { calls: env.calls.length, files: savedFiles.length };
+  button($("settingsSlot"), "Export this queue").click();
+  await settle();
+  assert.equal(savedFiles.length, before.files + 1, "one file");
+  const file = await lastFile();
+  assert.deepEqual(Object.keys(file), LAYOUT);
+  assert.deepEqual([file.format, file.version, file.generatedAt, file.owner], ["ruche-export/1", "0.3.0", 1797000000000, "maintainer!abcdefghij"]);
+  // One queue alone, and which client put the file together.
+  assert.deepEqual([file.scope, file.client], ["queue", "ruche-console/0.3.0"]);
+  assert.deepEqual(file.queues, [MANIFEST_BODY.queues[0]]);
+  // Only this queue: its row of the account-wide "queues" part and its own seven parts.
+  assert.deepEqual(Object.keys(file.parts), ["queues", ...PER_QUEUE]);
+  assert.deepEqual(file.parts.queues, [{ slug: "q1", name: "Q1", description: "first" }]);
+  // A part that belongs to a queue is kept under the queue's slug, as the CLI keeps it.
+  for (const part of PER_QUEUE) assert.deepEqual(Object.keys(file.parts[part]), ["q1"], part);
+  // Both pages of items, in order, as the service sent them, with the private context the owner put in.
+  assert.deepEqual(file.parts.items.q1, [...PAGES["/v1/owner/export/items?queue=q1"].rows, ...PAGES["/v1/owner/export/items?queue=q1&cursor=page2"].rows]);
+  assert.equal(file.parts.items.q1[0].context, "private note");
+  assert.equal(file.parts.findings.q1[0].reviewNote, "good");
+  // The event chain travels with the export: every row exactly as it was served, nothing added.
+  assert.deepEqual(file.parts.events.q1, EVENTS);
+  const asked = env.calls.slice(before.calls);
+  assert.ok(asked.every((c) => c.method === "GET"), "export only reads");
+  assert.ok(asked.some((c) => c.path === "/v1/owner/export/items?queue=q1&cursor=page2"), "the second page was asked for with the cursor");
+  assert.ok(!asked.some((c) => /queue=q2|\/keys|\/standing|\/facts/.test(c.path)), "nothing of another queue, nothing account wide");
+  // Saved through a download link that stays on the page.
+  const link = $("settingsSlot").querySelector("a");
+  assert.equal(link.getAttribute("download"), `ruche-export-q1-${DAY}.json`);
+  assert.match(link.href, /^blob:/);
+  assert.equal(savedFiles.at(-1).type, "application/json");
+});
+
+test("Export everything writes every queue and every part into the same layout", async () => {
+  await open({ health: HEALTH_030, more: exportRoutes });
+  await showYourData();
+  button($("dataSlot"), "Export everything").click();
+  await settle();
+  const file = await lastFile();
+  assert.deepEqual(Object.keys(file), LAYOUT);
+  assert.deepEqual([file.scope, file.client], ["account", "ruche-console/0.3.0"]);
+  assert.deepEqual(file.queues, MANIFEST_BODY.queues);
+  assert.deepEqual(Object.keys(file.parts), MANIFEST.parts);
+  // Per queue by slug, or one list for the account: the two shapes a part has in the document.
+  for (const part of PER_QUEUE) assert.deepEqual(Object.keys(file.parts[part]), ["q1", "q2"], part);
+  for (const part of ["queues", "keys", "standing", "reliability", "facts"]) assert.ok(Array.isArray(file.parts[part]), part);
+  assert.deepEqual(file.parts.items.q1.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
+  assert.deepEqual(file.parts.items.q2, PAGES["/v1/owner/export/items?queue=q2"].rows);
+  assert.deepEqual(file.parts.findings.q2, []);
+  assert.deepEqual(file.parts.keys, [{ label: "laptop", prefix: "rk_abcdef" }]);
+  assert.equal($("dataSlot").querySelector("a").getAttribute("download"), `ruche-export-all-${DAY}.json`);
+  // What the page says it saved counts every row once: 2 queues, 4 items, 1 finding, 3 events, 1 key.
+  assert.match($("dataSlot").textContent, /Ready: 11 rows from 2 queues/);
+});
+
+test("a part newer than this page is kept per queue when the service wants a queue, and a list with no parts saves nothing", async () => {
+  // Two parts this page has never heard of: one the service answers for the account, one per queue.
+  const newer = (path) => {
+    if (path === "/v1/owner/export") return { ...MANIFEST, parts: [...MANIFEST.parts, "notes", "threads"] };
+    if (path === "/v1/owner/export/notes") return { ok: true, part: "notes", queue: null, rows: [{ id: "n1" }], cursor: null };
+    if (path === "/v1/owner/export/threads") return { ok: false, error: { code: "bad_request", message: "The threads part belongs to one queue: add ?queue=<slug>" } };
+    if (path === "/v1/owner/export/threads?queue=q1") return { ok: true, part: "threads", queue: "q1", rows: [{ id: "t1" }], cursor: null };
+    return exportRoutes(path);
+  };
+  await open({ health: HEALTH_030, more: newer });
+  const all = await data.collectExport();
+  assert.deepEqual(Object.keys(all.parts), [...MANIFEST.parts, "notes", "threads"]);
+  assert.deepEqual(all.parts.notes, [{ id: "n1" }]);
+  assert.deepEqual(all.parts.threads, { q1: [{ id: "t1" }], q2: [] });
+  // One queue alone: the newer per-queue part goes with it, the newer account-wide one stays out.
+  const one = await data.collectExport({ slug: "q1" });
+  assert.deepEqual(Object.keys(one.parts), ["queues", ...PER_QUEUE, "threads"]);
+  assert.deepEqual(one.parts.threads, { q1: [{ id: "t1" }] });
+
+  // A manifest that lost its parts would make a file that looks whole and holds nothing.
+  const files = savedFiles.length;
+  useWorld({ health: HEALTH_030, more: (path) => (path === "/v1/owner/export" ? { ...MANIFEST, parts: undefined } : exportRoutes(path)) });
+  button($("settingsSlot"), "Export this queue").click();
+  await settle();
+  assert.equal(savedFiles.length, files);
+  assert.match($("settingsSlot").textContent, /without its list of queues or of parts; nothing was saved/);
+});
+
+// `ruche export` arrives with the 0.3.0 client, in another change than the console's. Once
+// cli/ruche.mjs in this checkout has it, both writers read one fake of the service and their
+// documents are compared whole; until then this test skips itself.
+const cliFile = fileURLToPath(new URL("../cli/ruche.mjs", import.meta.url));
+const cliExports = readFileSync(cliFile, "utf8").includes("ruche-export/1");
+
+test("the console's file is the document `ruche export` writes from the same service", { skip: cliExports ? false : "cli/ruche.mjs in this checkout has no export command yet" }, async () => {
+  const server = createServer((req, res) => {
+    const u = new URL(req.url, "http://fake");
+    // The stub's pages are keyed by path, then queue, then cursor.
+    const [q, c] = [u.searchParams.get("queue"), u.searchParams.get("cursor")];
+    const path = `${u.pathname}${q ? `?queue=${q}` : ""}${c ? `${q ? "&" : "?"}cursor=${c}` : ""}`;
+    const body = path === "/v1/health" ? HEALTH_030 : exportRoutes(path) ?? { ok: false, error: { code: "not_a_route", message: "No such route" } };
+    res.writeHead(body.ok ? 200 : body.error.code === "bad_request" ? 400 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const dir = mkdtempSync(join(tmpdir(), "ruche-console-"));
+  const childEnv = { PATH: process.env.PATH, HOME: dir, RUCHE_URL: `http://127.0.0.1:${server.address().port}`, RUCHE_OWNER_KEY: `rk_${"M".repeat(32)}` };
+  const cli = (args) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [cliFile, ...args], { env: childEnv }, (_err, stdout, stderr) => resolve({ stdout, stderr }));
+    child.stdin.end();
+  });
+  try {
+    await open({ health: HEALTH_030, more: exportRoutes });
+    for (const [slug, args] of [[null, []], ["q1", ["--queue", "q1"]]]) {
+      const out = join(dir, `${slug ?? "all"}.json`);
+      // The fixture's hashes are not real ones: the CLI says so about the chain and still writes.
+      const ran = await cli(["export", ...args, "--out", out]);
+      assert.ok(existsSync(out), `ruche export wrote no document: ${ran.stderr}`);
+      const theirs = JSON.parse(readFileSync(out, "utf8"));
+      const ours = JSON.parse(JSON.stringify(await data.collectExport({ slug })));
+      assert.deepEqual(Object.keys(ours), Object.keys(theirs), "the same fields in the same order");
+      assert.deepEqual(Object.keys(ours.parts), Object.keys(theirs.parts), "the same parts in the same order");
+      assert.match(theirs.client, /^ruche-cli\//);
+      assert.match(ours.client, /^ruche-console\//);
+      // Everything but the name of the client that wrote it.
+      assert.deepEqual({ ...ours, client: null }, { ...theirs, client: null });
+    }
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an export that cannot finish saves nothing and says why", async () => {
+  // A part that keeps sending the same cursor would page for ever.
+  await open({
+    health: HEALTH_030,
+    more: (path) => (path.startsWith("/v1/owner/export/items") ? { ok: true, part: "items", queue: "q1", rows: [{ ref: "q1#1" }], cursor: "again" } : exportRoutes(path)),
+  });
+  const files = savedFiles.length;
+  button($("settingsSlot"), "Export this queue").click();
+  await settle();
+  assert.equal(savedFiles.length, files);
+  assert.equal($("settingsSlot").querySelector("a"), null);
+  assert.match($("settingsSlot").textContent, /same page twice; nothing was saved/);
+  // A deployment that stopped serving the route answers 404 not_a_route.
+  useWorld({ health: HEALTH_030, more: () => ({ ok: false, error: { code: "not_a_route", message: "No such route" } }) });
+  button($("settingsSlot"), "Export this queue").click();
+  await settle();
+  assert.equal(savedFiles.length, files);
+  assert.match($("settingsSlot").textContent, /does not serve export yet/);
+});
+
+test("an export the edge slows down waits and carries on from the same page", async () => {
+  const waits = [];
+  const sleep = data.pace.sleep;
+  data.pace.sleep = async (seconds) => { waits.push(seconds); };
+  try {
+    // The edge refuses the second page of items once, as it does past its per-minute limit.
+    let refused = 0;
+    await open({
+      health: HEALTH_030,
+      more: (path) => {
+        if (path === "/v1/owner/export/items?queue=q1&cursor=page2" && !refused++) {
+          return { ok: false, error: { code: "rate_limited", message: "Too many requests from this address; at most 120 a minute" } };
+        }
+        return exportRoutes(path);
+      },
+    });
+    // The call log is shared by every test in this file, so count from here.
+    const asked = () => callsTo("/v1/owner/export/items?queue=q1&cursor=page2").length;
+    const before = asked();
+    button($("settingsSlot"), "Export this queue").click();
+    await settle();
+    assert.deepEqual(waits, [data.pace.waits[0]]);
+    assert.deepEqual((await lastFile()).parts.items.q1.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
+    assert.equal(asked() - before, 2, "the refused page was asked for again");
+  } finally {
+    data.pace.sleep = sleep;
+  }
+});
+
+test("Delete for good needs the slug typed and two presses, sends the confirm body, and shows the receipt", async () => {
+  const erased = [];
+  data.initData({
+    queueErased: async (q, receipt) => {
+      erased.push([q.slug, receipt.id]);
+      await showYourData();
+    },
+  });
+  await open({
+    health: HEALTH_030,
+    more: (path, init) => {
+      if (path === "/v1/owner/queues/q1/erase" && init.method === "POST") return { ok: true, receipt: RECEIPT };
+      if (path === "/v1/owner/erasures") return { ok: true, erasures: [RECEIPT] };
+      return undefined;
+    },
+  });
+  const zone = $("settingsSlot").querySelector(".danger-zone");
+  const input = zone.querySelector("input");
+  const fire = button(zone, "Delete for good");
+  const erases = () => callsTo("/v1/owner/queues/q1/erase");
+  // What it deletes, that it cannot be undone, and what stays.
+  assert.match(zone.textContent, /Deletes Q1 and its 1 item/);
+  assert.match(zone.textContent, /This cannot be undone/);
+  assert.match(zone.textContent, /What stays is a receipt/);
+
+  // Not armed by a press alone, nor by the wrong text.
+  assert.equal(fire.disabled, true);
+  fire.click();
+  type(input, "q2");
+  assert.equal(fire.disabled, true);
+  fire.click();
+  fire.click();
+  await settle();
+  assert.equal(erases().length, 0);
+
+  // The slug typed: the first press arms and sends nothing.
+  type(input, "q1");
+  assert.equal(fire.disabled, false);
+  fire.click();
+  await settle();
+  assert.equal(erases().length, 0);
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+  assert.match(fire.className, /btn--danger( |$)/);
+  assert.match(zone.textContent, /Press again to delete q1 and everything in it\. This cannot be undone\./);
+  assert.equal(button(zone, "Cancel").hidden, false);
+
+  // Typing again disarms, and so does Cancel.
+  type(input, "q1x");
+  assert.equal(fire.textContent, "Delete for good");
+  assert.equal(fire.disabled, true);
+  type(input, "q1");
+  fire.click();
+  button(zone, "Cancel").click();
+  assert.equal(fire.textContent, "Delete for good");
+  assert.equal(input.value, "");
+  assert.equal(erases().length, 0);
+
+  // The second click of a double click is not a second decision.
+  type(input, "q1");
+  fire.click();
+  const second = new Event("click", { bubbles: true });
+  second.detail = 2;
+  fire.dispatchEvent(second);
+  await settle();
+  assert.equal(erases().length, 0);
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+
+  // Typed, armed, pressed again: one POST with the slug as the confirmation.
+  fire.click();
+  await settle();
+  assert.deepEqual(erases().map((c) => [c.method, c.body]), [["POST", { confirm: "q1" }]]);
+  assert.deepEqual(erased, [["q1", "er_1"]]);
+  // The receipt, in full, where the owner lands.
+  const notice = $("erasedNotice");
+  assert.match(notice.textContent, /The queue q1 is deleted for good/);
+  assert.match(notice.textContent, /er_1/);
+  assert.match(notice.textContent, new RegExp(RECEIPT.subject));
+  assert.match(notice.textContent, /event 3, head c3c3/);
+  assert.match(notice.textContent, /Not yet: the rows are being removed in the background/);
+  assert.equal(document.activeElement, notice);
+  state.erased = null;
+});
+
+test("a refused deletion changes nothing on the page but the message, and is disarmed", async () => {
+  const erased = [];
+  data.initData({ queueErased: async () => { erased.push(1); } });
+  await open({
+    health: HEALTH_030,
+    more: (path) => (path === "/v1/owner/queues/q1/erase" ? { ok: false, error: { code: "bad_request", message: "confirm must be the queue's slug." } } : undefined),
+  });
+  const zone = $("settingsSlot").querySelector(".danger-zone");
+  type(zone.querySelector("input"), "q1");
+  const fire = button(zone, "Delete for good");
+  fire.click();
+  fire.click();
+  await settle();
+  assert.deepEqual(erased, []);
+  assert.match(zone.textContent, /confirm must be the queue's slug\. Nothing was deleted\./);
+  assert.equal(fire.textContent, "Delete for good");
+  assert.equal(fire.disabled, false);
+});
+
+test("a deletion says nothing was deleted only when the service refused it", async () => {
+  const armAndFire = async () => {
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    type(zone.querySelector("input"), "q1");
+    const fire = button(zone, "Delete for good");
+    fire.click();
+    fire.click();
+    await settle();
+    return { zone, fire };
+  };
+  try {
+    // No answer at all: the request may have reached the service, so the page does not say it did not.
+    data.initData({ queueErased: async () => {} });
+    await open({
+      health: HEALTH_030,
+      more: (path) => {
+        if (path === "/v1/owner/queues/q1/erase") throw new TypeError("fetch failed");
+        return undefined;
+      },
+    });
+    const lost = await armAndFire();
+    assert.match(lost.zone.textContent, /cannot tell whether the deletion went through/);
+    assert.doesNotMatch(lost.zone.textContent, /Nothing was deleted/);
+    assert.equal(lost.fire.textContent, "Delete for good", "disarmed");
+
+    // The service said yes and the page then failed to move on: the receipt is shown where the
+    // owner is, the controls stay off, and nothing says that nothing was deleted.
+    data.initData({ queueErased: async () => { throw new Error("the view could not be drawn"); } });
+    await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/queues/q1/erase" ? { ok: true, receipt: RECEIPT } : undefined) });
+    const gone = await armAndFire();
+    assert.match(gone.zone.textContent, /Deleted for good/);
+    assert.doesNotMatch(gone.zone.textContent, /Nothing was deleted/);
+    assert.match(gone.zone.querySelector(".receipt").textContent, /er_1/);
+    assert.equal(gone.fire.disabled, true);
+    assert.equal(gone.zone.querySelector("input").disabled, true);
+  } finally {
+    data.initData({ queueErased: async () => {} });
+    state.erased = null;
+  }
+});
+
+test("while a deletion is on its way nothing disarms it or says that nothing was deleted", async () => {
+  const landed = [];
+  data.initData({ queueErased: async (q, receipt) => { landed.push(receipt.id); } });
+  let answer;
+  try {
+    await open({
+      health: HEALTH_030,
+      // The service takes its time: the answer comes when the test lets it.
+      more: (path) => (path === "/v1/owner/queues/q1/erase" ? new Promise((resolve) => { answer = () => resolve({ ok: true, receipt: RECEIPT }); }) : undefined),
+    });
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    const input = zone.querySelector("input");
+    type(input, "q1");
+    const fire = button(zone, "Delete for good");
+    // The call log is shared by every test in this file, so count from here.
+    const before = callsTo("/v1/owner/queues/q1/erase").length;
+    fire.click();
+    fire.click();
+    await settle();
+    assert.match(zone.textContent, /Deleting\./);
+    // Escape, Cancel, more typing and another press: none of them is heard now.
+    const escape = new Event("keydown", { bubbles: true });
+    escape.key = "Escape";
+    fire.dispatchEvent(escape);
+    button(zone, "Cancel").click();
+    type(input, "q1x");
+    fire.click();
+    await settle();
+    assert.match(zone.textContent, /Deleting\./);
+    assert.doesNotMatch(zone.textContent, /Nothing was deleted|Cancelled|Disarmed/);
+    assert.equal(fire.textContent, "Confirm: delete q1 for good");
+    assert.equal(callsTo("/v1/owner/queues/q1/erase").length - before, 1, "one request, however many presses");
+    answer();
+    await settle();
+    assert.deepEqual(landed, ["er_1"]);
+  } finally {
+    answer?.();
+    data.initData({ queueErased: async () => {} });
+    state.erased = null;
+  }
+});
+
+test("the item count on Delete for good never understates what the overview could not list", async () => {
+  await open({ health: HEALTH_030 });
+  // The overview lists 500 items at most and counts those: at that number there may be more.
+  state.overview.total = 500;
+  overview.renderOverview();
+  assert.match($("settingsSlot").querySelector(".danger-zone").textContent, /Deletes Q1 and its 500 or more items,/);
+  state.overview.total = 499;
+  overview.renderOverview();
+  assert.match($("settingsSlot").querySelector(".danger-zone").textContent, /Deletes Q1 and its 499 items,/);
+});
+
+test("Delete my owner account needs the phrase typed and two presses, and closes on a receipt that can be saved", async () => {
+  const closed = [];
+  data.initData({ accountErased: (receipt) => closed.push(receipt) });
+  const ownerReceipt = { ...RECEIPT, id: "er_2", kind: "owner" };
+  await open({
+    health: HEALTH_030,
+    more: (path, init) => {
+      if (path === "/v1/owner/erase" && init.method === "POST") return { ok: true, receipt: ownerReceipt };
+      if (path === "/v1/owner/erasures") return { ok: true, erasures: [] };
+      return undefined;
+    },
+  });
+  await showYourData();
+  assert.match($("dataSlot").textContent, /Nothing has been deleted from this account/);
+  const zone = $("dataSlot").querySelector(".danger-zone");
+  const input = zone.querySelector("input");
+  const fire = button(zone, "Delete my owner account");
+  assert.match(zone.textContent, /The master key in this tab stops working/);
+  type(input, "erase my acount");
+  assert.equal(fire.disabled, true);
+  type(input, "erase my account");
+  fire.click();
+  await settle();
+  assert.equal(callsTo("/v1/owner/erase").length, 0);
+  assert.equal(fire.textContent, "Confirm: delete my owner account for good");
+  fire.click();
+  await settle();
+  assert.deepEqual(callsTo("/v1/owner/erase").map((c) => [c.path, c.method, c.body]), [["/v1/owner/erase", "POST", { confirm: "erase my account" }]]);
+  assert.deepEqual(closed.map((r) => r.id), ["er_2"]);
+
+  // The page the console closes on: the receipt, and a file of it, since the key no longer opens anything.
+  const page = data.accountErasedPage(ownerReceipt, { hadKey: true });
+  assert.match(page.textContent, /Your owner account is deleted for good/);
+  assert.match(page.textContent, /no longer works and has been forgotten/);
+  assert.match(page.textContent, /The owner account/);
+  const link = page.querySelector("a");
+  assert.equal(link.getAttribute("download"), `ruche-erasure-${DAY}.json`);
+  // The file is the service's own answer, { receipt }, with no format name of the console's making.
+  assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { receipt: ownerReceipt });
+});
+
+test("the Activity sheet shows the queue's events newest first, readable, with their place in the chain", async () => {
+  const opens = [];
+  activity.initActivity({ open: (id, opener) => opens.push([id, opener]) });
+  const page = (after) => ({ ok: true, events: EVENTS.filter((e) => e.seq > after), after: 3, head: 3 });
+  await open({ more: (path) => (path === "/v1/owner/queues/q1/events?after=0" ? page(0) : path === "/v1/owner/queues/q1/events?after=3" ? page(3) : undefined) });
+  const sheet = $("activitySheet");
+  const slot = $("activitySlot");
+  sheet.open = true;
+  sheet.dispatchEvent(new Event("toggle"));
+  await settle();
+  const rows = () => slot.querySelectorAll(".activity__row");
+  const order = () => rows().map((r) => Number(r.dataset.seq));
+  assert.deepEqual(order(), [3, 2, 1]);
+  // Readable: who did what to which item, with the note an agent left.
+  assert.match(rows()[0].textContent, /scout!abcdefghij reported progress on q1#3 Check the flag: reading <b>the spec<\/b>/);
+  assert.match(rows()[1].textContent, /scout!abcdefghij claimed q1#3 Check the flag/);
+  assert.match(rows()[2].textContent, /You added q1#3 Check the flag/);
+  assert.deepEqual(rows().map((r) => r.dataset.by), ["agent", "agent", "owner"]);
+  // An agent's note is text, never markup.
+  assert.equal(slot.querySelector("b"), null);
+  // The chain position of each row, and what the rows on screen say about the chain.
+  assert.match(rows()[0].textContent, /#3 c3c3c3c3c3c3 item\.progress/);
+  assert.match(rows()[0].querySelector(".activity__chain").getAttribute("title"), new RegExp(`Hash ${"c3".repeat(32)}, following ${"b2".repeat(32)}`));
+  assert.match($("activityChain").textContent, /Showing 3 of 3 events, newest first\..*the 3 shown link up, ending at the queue's head c3c3c3c3c3c3\./);
+  // Who is at work right now, from the overview.
+  assert.match($("activityNow").textContent, /At work now: 1 claim on q1#3 Check the flag\./);
+  // A row opens its item.
+  rows()[0].querySelector("[data-item]").click();
+  assert.equal(opens.at(-1)[0], "item1");
+
+  // A refresh adds what happened since on top, and leaves the rows already drawn where they were.
+  const submitted = { seq: 4, at: 1797000180000, type: "finding.submitted", itemId: "item1", actor: "agent:scout!abcdefghij", detail: "answered", hash: "d4".repeat(32), prevHash: "c3".repeat(32) };
+  const first = rows()[0];
+  first.querySelector("[data-item]").focus();
+  useWorld({ events: 4, eventHead: "d4".repeat(32), more: (path) => (path === "/v1/owner/queues/q1/events?after=3" ? { ok: true, events: [submitted], after: 4, head: 4 } : undefined) });
+  await overview.refreshOverview();
+  await settle();
+  assert.deepEqual(order(), [4, 3, 2, 1]);
+  assert.equal(rows()[1], first);
+  assert.equal(document.activeElement, first.querySelector("[data-item]"));
+  assert.match(rows()[0].textContent, /scout!abcdefghij submitted a finding on q1#3 Check the flag: answered/);
+  assert.match(slot.textContent, /1 new event\./);
+  assert.match($("activityChain").textContent, /Showing 4 of 4 events/);
+  // Only what came after the newest row was asked for.
+  assert.equal(callsTo("/v1/owner/queues/q1/events").at(-1).path, "/v1/owner/queues/q1/events?after=3");
+  sheet.open = false;
+});
+
+test("the Activity sheet starts a page behind the head and walks back on Load earlier", async () => {
+  const all = Array.from({ length: 150 }, (_, i) => ({
+    seq: i + 1, at: 1797000000000 + i * 1000, type: "item.progress", itemId: "item1", actor: "agent:scout!abcdefghij", detail: `note ${i + 1}`,
+    hash: `h${i + 1}`, prevHash: i ? `h${i}` : "genesis",
+  }));
+  const asked = [];
+  await open({
+    events: 150, eventHead: "h150",
+    more: (path) => {
+      const m = /^\/v1\/owner\/queues\/q1\/events\?after=(\d+)$/.exec(path);
+      if (!m) return undefined;
+      asked.push(Number(m[1]));
+      return { ok: true, events: all.filter((e) => e.seq > Number(m[1])).slice(0, 100), after: 0, head: 150 };
+    },
+  });
+  const sheet = $("activitySheet");
+  const slot = $("activitySlot");
+  sheet.open = true;
+  sheet.dispatchEvent(new Event("toggle"));
+  await settle();
+  const seqs = () => slot.querySelectorAll(".activity__row").map((r) => Number(r.dataset.seq));
+  assert.deepEqual(asked, [50]);
+  assert.equal(seqs().length, 100);
+  assert.deepEqual([seqs()[0], seqs().at(-1)], [150, 51]);
+  assert.match($("activityChain").textContent, /Showing 100 of 150 events/);
+  const more = button(slot, "Load earlier");
+  assert.equal(more.hidden, false);
+  more.click();
+  await settle();
+  assert.deepEqual(asked, [50, 0]);
+  assert.equal(seqs().length, 150);
+  assert.deepEqual([seqs()[0], seqs().at(-1)], [150, 1]);
+  assert.equal(more.hidden, true);
+  sheet.open = false;
+});
+
+test("the chain check reads a broken link and a head that does not match", () => {
+  const rows = EVENTS.map((e) => ({ ...e }));
+  assert.deepEqual(activity.chainOf(rows, { events: 3, eventHead: "c3".repeat(32) }), { ok: true, count: 3, head: true });
+  // The overview is older than the log: the links still hold, the head is not compared.
+  assert.deepEqual(activity.chainOf(rows, { events: 2, eventHead: "b2".repeat(32) }), { ok: true, count: 3, head: false });
+  assert.deepEqual(activity.chainOf(rows, { events: 3, eventHead: "ff".repeat(32) }), { ok: false, at: 3, head: true });
+  rows[2].prevHash = "00".repeat(32);
+  assert.deepEqual(activity.chainOf(rows, null), { ok: false, at: 3 });
+  // Rows that came without their hashes prove nothing, so no link and no head is claimed for them.
+  const bare = EVENTS.map(({ hash: _h, prevHash: _p, ...e }) => e);
+  assert.deepEqual(activity.chainOf(bare, { events: 3, eventHead: "c3".repeat(32) }), { ok: true, count: 3, head: false, unhashed: true });
+});
+
+test("an Activity log served without hashes is listed, and nothing is said about its chain", async () => {
+  const bare = EVENTS.map(({ hash: _h, prevHash: _p, ...e }) => e);
+  await open({ more: (path) => (path.startsWith("/v1/owner/queues/q1/events?after=") ? { ok: true, events: bare, after: 3, head: 3 } : undefined) });
+  const sheet = $("activitySheet");
+  sheet.open = true;
+  sheet.dispatchEvent(new Event("toggle"));
+  await settle();
+  assert.equal($("activitySlot").querySelectorAll(".activity__row").length, 3);
+  assert.match($("activityChain").textContent, /Showing 3 of 3 events, newest first\. The service sent them without their hashes/);
+  assert.doesNotMatch($("activityChain").textContent, /link up/);
+  sheet.open = false;
+});
+
+test("recovery sends recover: true and says that it retires the earlier master keys", async () => {
+  const opens = [];
+  const panel = ownerkey.recoverPanel({ onOpen: (key) => opens.push(key) });
+  document.body.append(panel);
+  const input = panel.querySelector("#ownerRecoverSecret");
+  const form = panel.querySelector("form");
+  const registers = () => callsTo("/v1/owners/register");
+  assert.match(panel.textContent, /Recovering retires the master keys you had before/);
+
+  // A typo: the service answers 404 and creates nothing, and the page says so and keeps the field.
+  env.routes = (path) => (path === "/v1/owners/register" ? { ok: false, error: { code: "not_found", message: "No owner has that recovery secret; nothing was created" } } : undefined);
+  input.value = "a-recovery-secret-with-a-typo";
+  form.dispatchEvent(new Event("submit"));
+  await settle();
+  assert.deepEqual(registers().at(-1).body, { tripSecret: "a-recovery-secret-with-a-typo", recover: true });
+  assert.equal(registers().at(-1).method, "POST");
+  assert.match(panel.textContent, /No owner has that recovery secret, and nothing was created/);
+  assert.equal(panel.querySelector("#ownerMasterKey"), null, "no key is shown");
+  assert.equal(input.value, "a-recovery-secret-with-a-typo");
+
+  // The right secret: a new master key, and the truth about the old ones.
+  const key = `rk_${"b".repeat(32)}`;
+  env.routes = (path) => (path === "/v1/owners/register"
+    ? { ok: true, key, trip: "abcdefghij", display: "maintainer!abcdefghij", recoverable: true, returning: true, retired: 1 }
+    : undefined);
+  input.value = "the-right-recovery-secret";
+  form.dispatchEvent(new Event("submit"));
+  await settle();
+  assert.deepEqual(registers().at(-1).body, { tripSecret: "the-right-recovery-secret", recover: true });
+  assert.equal(panel.querySelector("#ownerMasterKey").value, key);
+  assert.match(panel.textContent, /The earlier master key of this owner no longer works/);
+  assert.doesNotMatch(panel.textContent, /keep working/);
+  assert.equal(input.value, "");
+
+  // The page claims a retirement only on the service's own count: none to retire, and no count at all.
+  const answer = (extra) => {
+    env.routes = (path) => (path === "/v1/owners/register"
+      ? { ok: true, key, trip: "abcdefghij", display: "maintainer!abcdefghij", recoverable: true, returning: true, ...extra }
+      : undefined);
+    input.value = "the-right-recovery-secret";
+    form.dispatchEvent(new Event("submit"));
+    return settle();
+  };
+  await answer({ retired: 0 });
+  assert.match(panel.textContent, /had no earlier master key still working/);
+  await answer({});
+  assert.match(panel.textContent, /did not say that it retired the earlier ones/);
+  assert.doesNotMatch(panel.textContent, /no longer work/);
+  panel.remove();
+});
+
+// ── The page itself ───────────────────────────────────────────────────────────
+
+test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {
+  const html = readFileSync(new URL("../console.html", import.meta.url), "utf8");
+  assert.match(html, /<meta name="ruche-version" content="0\.3\.0">/);
+  assert.match(html, /<meta name="neo-version" content="0\.3\.0">/);
+  const stored = "Ruche stores the references, text and findings people post, key hashes (never keys), and hashed registration addresses, in a Convex database behind a Cloudflare edge. Rate counters are swept after about two hours; everything else stays until its owner erases it.";
+  assert.ok(html.includes(stored), "the storage paragraph");
+  for (const name of ["Cloudflare Web Analytics", "GoatCounter", "Clerk", "jsDelivr"]) assert.ok(html.includes(name), `names ${name}`);
+  // Each origin the copy names is one the page's own policy admits, and the other way round for analytics.
+  const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+  for (const origin of ["static.cloudflareinsights.com", "gc.zgo.at", "clerk.neorgon.com", "cdn.jsdelivr.net"]) assert.ok(csp.includes(origin), `the policy admits ${origin}`);
+  // Export and deletion are drawn by script from the health check; the static page never says they are there.
+  for (const label of ["Export this queue", "Export everything", "Delete for good", "Delete my owner account"]) assert.ok(!html.includes(label), `no static ${label}`);
+  assert.match(html, /id="dataNext">[^<]*not served by this deployment yet/);
+  // The views and sheets the modules fill.
+  for (const id of ["activitySheet", "activitySlot", "dataView", "dataTitle", "dataSlot"]) assert.ok(html.includes(`id="${id}"`), `#${id}`);
+  assert.match(html, /data-view="data"/);
+  assert.ok(!html.includes("\u2014"), "no em dash");
 });

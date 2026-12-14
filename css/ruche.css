@@ -184,8 +184,10 @@ h2, h3, h4 { line-height: 1.25; }
   .console { grid-template-columns: 260px minmax(0, 1fr); }
   .console__side { position: sticky; top: calc(var(--neo-sticky-top, 0px) + 16px); align-self: start; }
 }
-.console__side { display: grid; gap: var(--space-4); }
-.side-nav { list-style: none; display: grid; gap: 2px; }
+/* The rail's one column is as wide as the rail, never as wide as its longest queue name: a long
+   name ends in an ellipsis (it is in full above the queue) and its tag stays whole. */
+.console__side { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.side-nav { list-style: none; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 .side-btn {
   width: 100%; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2);
   min-height: 40px; padding: var(--space-2) var(--space-3); text-align: left;
@@ -195,7 +197,8 @@ h2, h3, h4 { line-height: 1.25; }
 .side-btn:hover { background: var(--surface-2); color: var(--text-primary); }
 .side-btn[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text-primary); }
-.side-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-btn span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-btn .tag { flex-shrink: 0; }
 .side-title { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
 
 .form-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
@@ -336,3 +339,66 @@ dialog.panel {
 .leaf p { margin: 0; }
 summary .badge { margin-left: var(--space-2); }
 .nowrap { white-space: nowrap; }
+
+/* ── Activity: a queue's event log, newest first (js/console/activity.js) ── */
+/* The log scrolls inside the sheet so the item table stays in reach; the region takes focus so a
+   keyboard can scroll it. Who acted is always in words; the edge colour only repeats it. */
+.activity-wrap {
+  max-height: 30rem; overflow: auto;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.18);
+}
+.activity { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); }
+.activity__row {
+  display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--border-strong); border-bottom: 1px solid var(--border-subtle, var(--border));
+}
+.activity__row:last-child { border-bottom: 0; }
+.activity__row[data-by="agent"] { border-left-color: var(--accent); }
+.activity__row[data-by="owner"] { border-left-color: var(--st-open); }
+.activity__row time { color: var(--text-muted); }
+.activity__what { display: grid; gap: 2px; min-width: 0; }
+.activity__line { margin: 0; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.activity__line strong { color: var(--text-primary); }
+.activity__line .link-btn { font-weight: 600; }
+/* What the agent wrote (a heartbeat note, a release reason) goes under the sentence about it. */
+.activity__line .ev-detail { display: block; color: var(--text-muted); }
+.activity__chain { margin: 0; font-size: var(--text-xs); color: var(--text-muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.activity__seq { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.activity__now { margin: 0; line-height: 1.6; color: var(--text-secondary); }
+@media (max-width: 600px) {
+  .activity__row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+
+/* ── Your data: export, and delete for good (js/console/data.js) ── */
+.data-block { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+/* A live region with nothing to say takes no room; it stays in the page so it can speak later. */
+.data-block .status-line:empty, .danger-zone .status-line:empty, #activitySlot .status-line:empty { min-height: 0; }
+#dataSlot { gap: var(--space-4); }
+.data-block__title { font-size: var(--text-base, 1rem); }
+.status-line[data-tone="warn"] { color: var(--st-review); font-weight: 600; }
+/* Deleting cannot be undone, so it does not look like anything else on the page: its own box, a
+   red edge, and a button that only fills with red once it is armed. */
+.danger-zone {
+  padding: var(--space-4); border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--st-stuck) 50%, transparent); border-left-width: 3px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.danger-zone__title { font-size: var(--text-base, 1rem); color: #fecdd3; }
+.danger-zone code { color: var(--text-primary); background: rgba(0, 0, 0, 0.35); padding: 1px 6px; border-radius: var(--radius-sm); }
+.danger-zone .input { max-width: 28rem; font-family: var(--mono); }
+.btn--danger-quiet {
+  background: transparent; color: #fecdd3;
+  border-color: color-mix(in srgb, var(--st-stuck) 65%, transparent);
+}
+.btn--danger-quiet:hover { background: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--text-primary); }
+.danger-zone .btn--danger { box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-stuck) 55%, transparent); }
+
+.receipt { display: grid; gap: var(--space-2); margin: 0; font-size: var(--text-sm); }
+.receipt > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--space-3); }
+.receipt dt { color: var(--text-muted); }
+.receipt dd { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.receipt code { font-size: 0.92em; color: var(--text-primary); }
+@media (max-width: 600px) {
+  .receipt > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
