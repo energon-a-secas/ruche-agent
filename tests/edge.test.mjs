@@ -564,6 +564,25 @@ test("what the service does not serve is refused at the edge, and the planner to
   assert.deepEqual(upstreamCalls(), []);
 });
 
+test("an id that is half a character is a tool error in a 200, with or without a key, and never a 500", async () => {
+  // A lone surrogate cannot be percent-encoded. It used to throw inside the tool, and anyone
+  // could make the public endpoint answer HTTP 500 with it.
+  for (const [name, args, key] of [
+    ["ruche_overview", { queue: "\ud800" }, BEARER],
+    ["ruche_show", { itemId: "\udfff" }, BEARER],
+    ["ruche_claim_item", { itemId: "x\ud800y" }, BEARER],
+    ["ruche_overview", { queue: "\ud800" }, undefined],
+  ]) {
+    const res = await callTool(name, args, { key });
+    assert.equal(res.status, 200, name);
+    const body = await res.json();
+    assert.equal(body.error, undefined, name);
+    assert.equal(body.result.isError, true, name);
+    assert.equal(envelope(body).error.code, "bad_field", name);
+  }
+  assert.deepEqual(upstreamCalls(), [], "nothing was sent to the service");
+});
+
 test("the harness is the calling client's name, and nothing about one request reaches the next", async () => {
   await callTool("ruche_submit", { claimId: "c1", outcome: "answered", summary: "s", model: "m-1" }, { key: BEARER });
   assert.equal(upstreamCalls()[0].body.agent.harness, "edge-test");
