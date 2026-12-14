@@ -191,6 +191,27 @@ test('status: Check again keeps the keyboard on the button while a check runs, a
   assert.match(html.status, /<div class="st-verdict" id="verdict" role="status" aria-live="polite" data-tone="idle">/);
 });
 
+test('pages: what is written hidden stays hidden without script, and an anchor lands once under the header', () => {
+  const css = read('css/pages.css');
+  // The buttons that only script can make useful are written with `hidden`. .btn and .chip set
+  // `display`, which beats the browser's own rule for the attribute, so without script they were
+  // drawn and did nothing. One rule for the three pages, which all load this sheet.
+  assert.match(css, /^\[hidden\] \{ display: none !important; \}$/m);
+  const scriptOnly = { status: ['id="recheck"', 'data-copy="runCurl"', 'data-copy="runDoctor"'], protocol: ['data-copy="conformCmd"'], changelog: ['id="onlyBreaking"'] };
+  for (const [page, marks] of Object.entries(scriptOnly)) {
+    assert.match(html[page], /<link rel="stylesheet" href="\/css\/pages\.css">/, `${page} loads the sheet`);
+    for (const mark of marks) {
+      const tag = html[page].split('<').find((t) => t.startsWith('button') && t.includes(mark));
+      assert.ok(tag, `${page}: a button with ${mark}`);
+      assert.match(tag, / hidden>/, `${page}: the button with ${mark} is written hidden`);
+    }
+  }
+  // The page keeps targets clear of the sticky header with scroll padding on <html>. A scroll
+  // margin of the same size on a target adds to it, and the entry asked for landed 76 px low.
+  assert.match(read('css/site.css'), /^html \{[^}]*scroll-padding-top: 76px/m);
+  assert.doesNotMatch(css, /scroll-margin-top/);
+});
+
 test('status: without script the page still says how to ask, and claims nothing', () => {
   const page = html.status;
   for (const line of ['/v1/health', '/v1/public/status', '/v1/public/stats', '/']) {
