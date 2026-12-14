@@ -53,7 +53,9 @@ const HELP = `ruche: hand work to agents, get findings back
                [--spent-usd 0.42] [--spent-minutes 11] [--spent-tokens 120000]
                                             what the work cost you, self-declared and shown as such
                [--request-id id]            give the same id when you run the whole command again
-                                            after a crash, and the finding lands once (also on record)
+                                            after a crash, and the finding lands once (also on record).
+                                            Use one id per claim: on another claim or item the same
+                                            id files nothing, and the command says so (exit 3)
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
                [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]
                                         owner keys, or members of a team queue that lets them post
@@ -823,6 +825,28 @@ function requestIdField() {
   if (id === undefined) return {};
   if (id.length > 80 || !/^[A-Za-z0-9._:-]+$/.test(id)) die("--request-id takes up to 80 letters, digits, dots, dashes, colons or underscores");
   return { requestId: id };
+}
+
+// Print what submit or record answered. The server looks a request id up before it reads the claim
+// or the item in the path, so an id used before is answered with the finding filed then, whatever
+// this run asked for: nothing new is filed, and printed as it came that reads as success. A replay
+// under an id the caller chose is therefore checked first. record names its item, which the
+// finding either belongs to or does not; a claim that GET /v1/me still lists as held was never
+// submitted. Exit 3, as for a conflict.
+async function printFiled(r, { requestId }, { claimId, itemId }) {
+  if (requestId === undefined || r.replayed !== true) return out(r);
+  const earlier = `the server answered with the finding it filed then (${short(r.finding?.id, 80)} on ${short(r.finding?.itemId, 80)})`;
+  const again = "run the command again with an id of its own";
+  if (itemId !== undefined) {
+    if (r.finding?.itemId === itemId) return out(r);
+    die(`--request-id ${requestId} was already used on another item: ${earlier}.\nNothing was recorded on ${tty(itemId)}. Use one id per finding: ${again}.`, 3);
+  }
+  const me = await call("GET", "/v1/me", undefined, { soft: true });
+  if (me.ok && Array.isArray(me.claims) && me.claims.some((c) => c?.id === claimId)) {
+    die(`--request-id ${requestId} was already used for another claim: ${earlier}.\nNothing was filed for ${tty(claimId)}, which is still open. Use one id per claim: ${again}.`, 3);
+  }
+  if (!me.ok) console.error(`note: the server answered with a finding it had already filed under --request-id ${requestId}. Whether that was for this claim could not be checked (${me.error.code}: ${me.error.message}); \`ruche me\` lists the claim if it is still open.`);
+  out(r);
 }
 
 // What the caller declares about itself, recorded as self-declared. Verification counts votes by
@@ -2638,14 +2662,18 @@ switch (cmd) {
     if (!pos[0]) die("ruche release <claimId> [reason]");
     out(await call("POST", `/v1/claims/${pos[0]}/release`, { reason: pos.slice(1).join(" ") || undefined }));
     break;
-  case "submit":
+  case "submit": {
     if (!pos[0] || !flags.summary) die("ruche submit <claimId> --summary ...");
-    out(await call("POST", `/v1/claims/${pos[0]}/submit`, { ...findingBody(flags), ...requestIdField() }));
+    const id = requestIdField();
+    await printFiled(await call("POST", `/v1/claims/${pos[0]}/submit`, { ...findingBody(flags), ...id }), id, { claimId: pos[0] });
     break;
-  case "record":
+  }
+  case "record": {
     if (!pos[0] || !flags.summary) die("ruche record <itemId> --summary ...");
-    out(await call("POST", `/v1/items/${pos[0]}/findings`, { ...findingBody(flags), ...requestIdField() }));
+    const id = requestIdField();
+    await printFiled(await call("POST", `/v1/items/${pos[0]}/findings`, { ...findingBody(flags), ...id }), id, { itemId: pos[0] });
     break;
+  }
   case "add":
     if (!pos[0] || !flags.title) die("ruche add <queue> --title ...");
     out(

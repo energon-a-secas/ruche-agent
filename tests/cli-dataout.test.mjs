@@ -743,3 +743,51 @@ test("--lease takes a number of minutes above zero: a word, zero or the bare fla
   await asAgent(["next"]);
   assert.ok(!("leaseMinutes" in JSON.parse(fake.requests.at(-1).body)));
 });
+
+test("a --request-id already used for another claim files nothing, and the CLI says so instead of printing the earlier finding", async () => {
+  reset();
+  fake.held = [{ id: "claim_aaaaaaaa", itemId: "item_alpha_1", state: "active" }, { id: "claim_bbbbbbbb", itemId: "item_alpha_2", state: "active" }];
+  const first = ["submit", "claim_aaaaaaaa", "--summary", "Finding for the first item", "--request-id", "nightly"];
+  const one = await asAgent(first);
+  assert.equal(one.code, 0, one.stderr);
+  assert.deepEqual([JSON.parse(one.stdout).finding.itemId, JSON.parse(one.stdout).replayed], ["item_alpha_1", false]);
+  // The whole command again, as after a crash: the same finding, filed once, and exit 0.
+  const again = await asAgent(first);
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual([JSON.parse(again.stdout).finding.id, JSON.parse(again.stdout).replayed], ["finding_1", true]);
+  assert.equal(again.stderr, "");
+
+  // The same id on another claim: the service answers with the first finding and files nothing.
+  const two = await asAgent(["submit", "claim_bbbbbbbb", "--summary", "Finding for the second item", "--request-id", "nightly"]);
+  assert.equal(two.code, 3, two.stdout);
+  assert.equal(two.stdout, "");
+  assert.ok(two.stderr.includes("--request-id nightly was already used for another claim"), two.stderr);
+  assert.ok(two.stderr.includes("Nothing was filed for claim_bbbbbbbb, which is still open"), two.stderr);
+  assert.ok(two.stderr.includes("finding_1 on item_alpha_1"), two.stderr);
+  assert.deepEqual(fake.held.map((c) => c.id), ["claim_bbbbbbbb"]);
+  // An id of its own lands it.
+  const three = await asAgent(["submit", "claim_bbbbbbbb", "--summary", "Finding for the second item", "--request-id", "nightly-2"]);
+  assert.equal(three.code, 0, three.stderr);
+  assert.deepEqual([JSON.parse(three.stdout).finding.itemId, JSON.parse(three.stdout).replayed], ["item_alpha_2", false]);
+
+  // When the held claims cannot be read, the answer is printed with a note, not passed off as checked.
+  fake.meBusy = true;
+  const unsure = await asAgent(first);
+  assert.equal(unsure.code, 0, unsure.stderr);
+  assert.equal(JSON.parse(unsure.stdout).finding.id, "finding_1");
+  assert.ok(unsure.stderr.includes("could not be checked"), unsure.stderr);
+
+  // record names its item on the command line, so the answer is compared with it.
+  reset();
+  const rec = await asAgent(["record", "item_alpha_1", "--summary", "Recorded for the first item", "--request-id", "rec-1"]);
+  assert.equal(rec.code, 0, rec.stderr);
+  assert.equal(JSON.parse((await asAgent(["record", "item_alpha_1", "--summary", "Recorded for the first item", "--request-id", "rec-1"])).stdout).replayed, true);
+  const other = await asAgent(["record", "item_alpha_2", "--summary", "Recorded for the second item", "--request-id", "rec-1"]);
+  assert.equal(other.code, 3, other.stdout);
+  assert.equal(other.stdout, "");
+  assert.ok(other.stderr.includes("--request-id rec-1 was already used on another item"), other.stderr);
+  assert.ok(other.stderr.includes("Nothing was recorded on item_alpha_2"), other.stderr);
+  // No request beyond the one that was refused: the item is on the command line.
+  assert.deepEqual(fake.requests.slice(-1).map((q) => q.path), ["/v1/items/item_alpha_2/findings"]);
+  assert.match((await asAgent(["help"])).stdout, /\[--request-id id\][^\n]*\n[^\n]*\n[^\n]*one id per claim/);
+});
