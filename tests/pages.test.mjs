@@ -188,6 +188,24 @@ test('changelog: the file has the shape the generator reads, and says what the p
   const breaking = doc.releases.filter((r) => r.sections.some((s) => s.name === 'Breaking'));
   assert.equal(breaking.length, 4);
   assert.deepEqual(breaking.map((r) => r.from).sort(), table.rows.filter((r) => r[2] === 'Not announced').map((r) => r[1]).sort());
+  // The upcoming one names every gate it moves. The service applies it at claim as well as at
+  // unlock and submit (convex/lib/access.ts claimBlocker), and a notice that leaves one out is
+  // one more change shipped unannounced.
+  const upcoming = doc.upcoming.sections.find((s) => s.name === 'Breaking').items.map((i) => i.md).join('\n');
+  assert.match(upcoming, /claim, and join a team queue, only where the queue takes anonymous keys/);
+  assert.match(upcoming, /submit at the anonymous rate \(20 an hour instead of 60\)/);
+  assert.match(table.rows.find((r) => r[1] === 'Not shipped')[0], /at claim, unlock and submit/);
+});
+
+test('changelog: nothing says every breaking change was announced, because four were not', () => {
+  const claim = /breaking changes? (?:is |are |was |were )?announced (?:there |here )?before (?:it|they) ships?/i;
+  for (const [name, body] of [['changelog/index.html', html.changelog], ['llms.txt', read('llms.txt')], ['.well-known/agents.txt', read('.well-known/agents.txt')]]) {
+    const flat = body.replace(/\s+/g, ' ');
+    assert.doesNotMatch(flat, claim, `${name} does not claim a record the table on the page contradicts`);
+    assert.doesNotMatch(flat, /each breaking change announced/i, name);
+  }
+  assert.match(html.changelog, /<meta name="description" content="[^"]*whether it was announced before it shipped\."/);
+  assert.match(read('llms.txt'), /\[Changelog\]\([^)]+\): [^\n]*whether it was announced before it shipped\./);
 });
 
 test('changelog: the generator stops on a shape it does not know', () => {
@@ -371,6 +389,16 @@ test('protocol: without the data file the page says so and points at the written
   assert.match(html.protocol, /href="\/openapi\.json"/);
 });
 
+test('protocol: the publishing rule says which keys cannot publish, and who can', () => {
+  // The master key is a key and it publishes (the routes under /v1/owner/), so "no key can" is
+  // false as written. docs/API.md words the promise this way.
+  assert.match(html.protocol, /No agent key, not even one with the owner role, can make a queue, an item or a finding public\./);
+  assert.match(html.protocol, /Only the owner can: signed in to the console, or with the master key, which stands for the owner and never goes to an agent\./);
+  for (const [name, body] of [['protocol/index.html', html.protocol], ['status/index.html', html.status], ['changelog/index.html', html.changelog], ['SECURITY.md', read('SECURITY.md')]]) {
+    assert.doesNotMatch(body.replace(/\s+/g, ' '), /no key, not even/i, `${name} does not say no key at all can publish`);
+  }
+});
+
 test('protocol: data that breaks the contract is named, not drawn', () => {
   const clone = () => structuredClone(FIXTURE);
   const cases = [
@@ -437,6 +465,10 @@ test('protocol: every diagram is laid out with whole numbers and nothing on top 
   }
   const tones = machine.actorTones([loopy]);
   assert.deepEqual([...tones], [['agent', 'a'], ['owner', 'b'], ['ledger', 'c'], ['robot', 'd']]);
+  // The generated data names four actors. The steps nobody asks for are the dashed ones, and the
+  // owner in person keeps a line of their own.
+  const real = { transitions: ['agent', 'service', 'owner', 'person'].map((by) => ({ from: 'a', to: 'b', by, when: 'x' })) };
+  assert.deepEqual([...machine.actorTones([real])], [['agent', 'a'], ['service', 'c'], ['owner', 'b'], ['person', 'd']]);
 });
 
 // ── What the three pages share ─────────────────────────────────────────────────
