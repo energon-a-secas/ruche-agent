@@ -38,8 +38,8 @@ Nothing ships red, and the client the service tests is the client that ships.
 | # | Step | Why here |
 |---|---|---|
 | 1 | The owner reviews and merges this repository's pull request to `main` | Merging deploys nothing. `main` is what the site's links to GitHub, the raw file links and the Claude Code plugin serve, so every file the site is about to link is there before the site links it. The client on `main` works against an older service: it reads `/v1/health` and uses what is listed |
-| 2 | Deploy the site from `main` (`make deploy`), then the edge (`cd edge && npx wrangler@4 deploy`) | The changelog notice is now public, and every link from the site to a file on GitHub `main` resolves. The edge is true on its own: it describes itself at `GET /`, and remote MCP offers only what the service behind it lists |
-| 3 | The notice period | Breaking changes are announced in the changelog before they ship. The owner chooses how long. It starts the day the site of step 2 is live |
+| 2 | Give the notice its day (below), then deploy the site from `main` (`make deploy`), then the edge (`cd edge && npx wrangler@4 deploy`) | The changelog notice is now public, with the day it was announced and the earliest day each breaking change can ship, and every link from the site to a file on GitHub `main` resolves. The edge is true on its own: it describes itself at `GET /`, and remote MCP offers only what the service behind it lists |
+| 3 | The notice period | At least 30 days, counted from the day the site of step 2 went live. That is the number [PROTOCOL.md](PROTOCOL.md#changes) publishes, and it has one source: `noticeDays` in `cli/ruche-conformance.mjs`. The service ships on the earliest day written in the notice table, or later. Shipping sooner means the owner changes `noticeDays` first, regenerates (`node scripts/build-contract.mjs --write`) and corrects the places `npm test` then names, this row among them, so that no published sentence is false on release day |
 | 4 | Merge and deploy the service, then the steps it runs once for this release (for 0.3.0 two, both with `--prod`: `ledger:backfill`, then `dataout:fillCounts`), then check production (below) | From here `/v1/health` answers the new version and lists its features. The service's own checklist says what each one-off step does. The checks are reads only; nothing is written to production to test it |
 | 5 | Date the changelog entry, and deploy the site again | The entry stops saying "upcoming" once the service is out (below) |
 | 6 | Publish the client: npm, then the MCP Registry | The registry checks the npm package of this version, and needs `/mcp` to answer, which it has since step 2 |
@@ -53,6 +53,20 @@ Step 1 deploys nothing, and still changes one thing for people: whatever is fetc
 is the new client from that moment, in front of a service that has not moved yet. That is the
 Claude Code plugin (below) and the one-file downloads in [INSTALL.md](INSTALL.md). Feature
 negotiation covers it the same way.
+
+Step 2, on the day the site goes out and before `make deploy`: the notice gets its day. In
+[CHANGELOG.md](../CHANGELOG.md), in the table under "Breaking changes and notice", each row of
+this release (for 0.3.0 the two that say `Not shipped`) changes in two cells and nowhere else:
+
+| Column | It says | Write |
+|---|---|---|
+| Announced | `Here, from the day this page goes live` | the day of the deploy, as `YYYY-MM-DD` |
+| Shipped | `Not shipped` | `Not shipped; earliest YYYY-MM-DD`, with the announced day plus 30 days |
+
+Then `make pages`, `npm test` and the gate. The edit has to be on `main` before the deploy,
+because the site is deployed from `main`. `scripts/build-changelog.mjs` stops on a row that has
+one of the two days without the other, and on an earliest day that comes sooner than the notice
+period. The entry itself stays "upcoming, not released" until step 5.
 
 The checks of step 4, from this repo:
 
@@ -71,10 +85,11 @@ Step 5: date the entry in [CHANGELOG.md](../CHANGELOG.md). Its heading stops say
 "upcoming, not released" and becomes a dated one that keeps the number, in the form
 `## YYYY-MM-DD Ruche 0.3.0: a few words`, with the day the service was deployed. The page is
 generated from that form and no other, and `tests/version.test.mjs` goes red when the number is
-left out of it. In the same edit, each row for this release in the notice table gets its two
-dates: the day the notice went live and the day the change shipped. Regenerate what is built
-from the file (`make pages`), run `npm test` and the gate, which name anything stale, and deploy
-the site again.
+left out of it. In the same edit, in each row for this release in the notice table, the Shipped
+cell, which has read `Not shipped; earliest YYYY-MM-DD` since step 2, becomes the day the change
+shipped; the Announced cell keeps the day step 2 gave it. The script stops when the two days are
+closer together than the notice period. Regenerate what is built from the file (`make pages`),
+run `npm test` and the gate, which name anything stale, and deploy the site again.
 
 ## 1. npm (`ruche-agent`)
 
