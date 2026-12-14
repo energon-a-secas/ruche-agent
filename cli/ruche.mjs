@@ -2530,6 +2530,9 @@ async function eraseCommand() {
 }
 
 const lease = flags.lease ? Number(flags.lease) : undefined;
+// A lease that is not a number would reach the service as no lease at all, while the heartbeat
+// timer of `ruche watch`, computed from the same value, would fire without pause.
+if (flags.lease !== undefined && !(Number.isFinite(lease) && lease > 0)) die("--lease takes a number of minutes, for example --lease 20");
 
 switch (cmd) {
   case "me":

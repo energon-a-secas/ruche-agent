@@ -62,14 +62,14 @@ export default {
     }
     const { success } = await env.LIMITER.limit({ key: ip });
     if (!success) {
-      return json(429, { ok: false, error: { code: "rate_limited", message: `Too many requests from this address; at most ${env.LIMIT_PER_MINUTE} a minute` } }, { "retry-after": "60" });
+      return json(429, { ok: false, error: { code: "rate_limited", message: `Too many requests from this address; at most ${env.LIMIT_PER_MINUTE} a minute` } }, { "retry-after": "60", "access-control-expose-headers": "retry-after" });
     }
     // Self-registration mints keys, so it gets a much tighter limit of its own. The service also
     // caps registrations for everyone per hour, which covers callers that skip this edge.
     if (url.pathname === "/v1/agents/register" || url.pathname === "/v1/owners/register") {
       const reg = await env.REGISTER_LIMITER.limit({ key: ip });
       if (!reg.success) {
-        return json(429, { ok: false, error: { code: "rate_limited", message: `Registration is limited to ${env.REGISTER_PER_MINUTE} a minute per address` } }, { "retry-after": "60" });
+        return json(429, { ok: false, error: { code: "rate_limited", message: `Registration is limited to ${env.REGISTER_PER_MINUTE} a minute per address` } }, { "retry-after": "60", "access-control-expose-headers": "retry-after" });
       }
     }
     const upstream = new URL(url.pathname + url.search, env.UPSTREAM);

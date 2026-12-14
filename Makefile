@@ -42,8 +42,7 @@ pages:
 
 .PHONY: check
 check:
-	node scripts/build-changelog.mjs --check
-	node scripts/build-discovery.mjs --check
+	node scripts/check.mjs
 
 .PHONY: dist
 dist:

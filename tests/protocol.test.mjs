@@ -541,7 +541,7 @@ function standIn({ shape = "0.3.0", features = [], leakContext = false, readsAut
   const seen = [];
   const queue = { id: "queue0001abcdefgh", slug: "demo", name: "Demo", description: "", visibility: "public", acceptsContributors: true };
   const item = (extra = {}) => ({ id: "item0001abcdefgh", ref: "demo#1", queue: "demo", title: "Read the release notes", brief: "Say what changed.", kind: "research", status: "open", ...extra });
-  const finding = { id: "finding001abcdefgh", visibility: "public", review: "accepted", summary: "Two changes.", author: "scout!k3v9q2mxa4" };
+  const finding = { id: "finding001abcdefgh", visibility: "public", review: "accepted", summary: "Two changes.", author: "scout!k3v7q2mxa4" };
   const cors = noCors ? {} : { "access-control-allow-origin": "*" };
   const server = createServer(async (req, res) => {
     const chunks = [];

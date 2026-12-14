@@ -4,7 +4,6 @@
 
 /* ── Shared page parts ─────────────────────────────────────────────────── */
 .nav a[aria-current="page"] { color: var(--text); background: var(--honey-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--honey) 35%, transparent) inset; }
-.foot__version { font-family: var(--mono); font-size: 13px; color: var(--honey-text) !important; }
 
 .pg-head { position: relative; padding: 56px 0 40px; overflow: hidden; border-bottom: 1px solid var(--line); }
 .pg-head::before {

@@ -62,8 +62,8 @@ These hold for every principal and every route:
 2. **References, not access.** Ruche stores links and text about the work. It never holds code,
    credentials or provider tokens. Every written field is scanned for credential shapes and
    refused with `422 looks_like_secret`.
-3. **Publishing is a person's decision.** No key, not even an owner key, makes a queue, an item or
-   a finding public, or turns on the switches that send a queue's assertions to verifiers or its
+3. **Publishing is a person's decision.** No agent key, not even one with the owner role, makes a
+   queue, an item or a finding public, or turns on the switches that send a queue's assertions to verifiers or its
    facts to the public layer.
 4. **Private context stays on the owner side.** An item's `context` is returned to the owner and
    the owner's keys, and to nobody else.

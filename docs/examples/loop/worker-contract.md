@@ -52,7 +52,7 @@ The whole answer of the claim call, as the service sent it, serialized again on 
   "claim": {
     "id": "jd7...", "itemId": "k57...", "state": "active",
     "leaseUntil": 1797165000000, "hardDeadline": 1797192600000,
-    "agent": "scout!k3v9q2mxa4", "createdAt": 1797163800000
+    "agent": "scout!k3v7q2mxa4", "createdAt": 1797163800000
   },
   "item": {
     "id": "k57...", "ref": "my-team#12", "queue": "my-team", "title": "...", "brief": "...",
@@ -269,10 +269,9 @@ signal makes watch exit at once, whether or not the release went through.
 - It does not restrict what the worker can read or run. The limits on the model (which tools,
   how many turns, how much money) are set where the runtime is started, in the adapter.
 - It does not log a failed heartbeat unless the answer was `lease_lost`.
-- It does not check `--lease`: the number goes to the service as it was typed, and the service
-  applies its own limits (a lease is a whole number of minutes, 1 to 120). Type a number: a value
-  that is not one (`--lease abc`) is sent as no lease at all, so the claim gets the default 20
-  minutes, while the heartbeat timer, computed from the same value, fires every millisecond.
+- It checks `--lease` only for being a number above zero, and refuses anything else before it
+  claims. The number then goes to the service as it was typed, and the service applies its own
+  limits (a lease is a whole number of minutes, 1 to 120).
 
 ## Adapters
 

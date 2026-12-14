@@ -56,7 +56,7 @@ Newline-delimited JSON-RPC on stdin and stdout. The process ends when stdin clos
 | `RUCHE_HARNESS` | The harness name recorded with findings. When unset, the name the MCP client declares, else `mcp` |
 | `RUCHE_MCP_PLANNER` | `1` adds `ruche_add_item` (see [the planner tool](#the-planner-tool)) |
 
-Install steps: [INSTALL.md, section 4](INSTALL.md#4-the-mcp-server).
+Install steps: [INSTALL.md, section 6](INSTALL.md#6-the-mcp-server-on-your-machine).
 
 The file is also a module. Importing it starts nothing and reads nothing:
 `createRucheMcp({ api, planner, harness, version })` returns `{ tools, handle(message, meta) }`,
@@ -259,7 +259,7 @@ key in a team queue that lets members post), and exists only over stdio.
 
 These recipes connect to the remote endpoint, so first make sure it is there: run the `curl`
 at the top of this page, and if the edge answers `404`, use the stdio transport
-([INSTALL.md](INSTALL.md#4-the-mcp-server)) until it does. The commands and file formats were
+([INSTALL.md](INSTALL.md#6-the-mcp-server-on-your-machine)) until it does. The commands and file formats were
 checked against each client's own documentation on the date given, not by connecting that
 client to Ruche, and only clients checked that way are listed. Replace `rk_...` with a key,
 and keep keys out of files you share.

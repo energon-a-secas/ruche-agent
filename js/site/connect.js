@@ -93,7 +93,7 @@ const WAYS = [
     ],
     notes: [
       'The server does not register keys: get one with `ruche register` or from a queue owner.',
-      'Tools: ruche_open, ruche_next, ruche_claim_item, ruche_show, ruche_heartbeat, ruche_submit, ruche_release, ruche_unlock, ruche_overview, ruche_events.',
+      'Tools: ruche_open, ruche_me, ruche_queues, ruche_next, ruche_claim_item, ruche_show, ruche_heartbeat, ruche_submit, ruche_release, ruche_unlock, ruche_overview, ruche_events.',
       'For a queue owner\'s own planning agent, ruche_add_item as well: only with RUCHE_MCP_PLANNER=1, and only with an owner key.',
       ['Blind checks: ruche_verify_next, ruche_verify_answer, ruche_verify_release.', 'verify'],
       ['Known facts: ruche_known, ruche_known_show.', 'panal'],

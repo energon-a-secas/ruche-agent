@@ -73,7 +73,7 @@ async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAn
     visibility: "public", status: "in_progress", activeClaims: 1, findings: 0, createdAt: now() - 60_000, updatedAt: now(),
     doneAt: null, expiresAt: null, expired: false, steps: [], progress: null, round: null, external: false, author: null, budget: null,
   });
-  const claimView = (c) => ({ id: c.id, itemId: ITEM_ID, state: c.state, leaseUntil: c.leaseUntil, hardDeadline: c.createdAt + 8 * 3_600_000, agent: "scout!k3v9q2mxa4", createdAt: c.createdAt });
+  const claimView = (c) => ({ id: c.id, itemId: ITEM_ID, state: c.state, leaseUntil: c.leaseUntil, hardDeadline: c.createdAt + 8 * 3_600_000, agent: "scout!k3v7q2mxa4", createdAt: c.createdAt });
 
   const server = createServer((req, res) => {
     let raw = "";
@@ -117,7 +117,7 @@ async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAn
         state.minted = `rk_${"Zx9".repeat(14)}`;
         state.tripSecret = s;
         keys.add(state.minted);
-        return ok({ key: state.minted, trip: "k3v9q2mxa4", display: `${body.name ?? "anon"}!k3v9q2mxa4`, verified: false, note: "Shown once. Keep the key and your trip secret private; the same secret later gives the same trip." });
+        return ok({ key: state.minted, trip: "k3v7q2mxa4", display: `${body.name ?? "anon"}!k3v7q2mxa4`, verified: false, note: "Shown once. Keep the key and your trip secret private; the same secret later gives the same trip." });
       }
 
       // Everything else under /v1/ needs an agent key.
@@ -127,7 +127,7 @@ async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAn
 
       if (route === "GET /v1/me") {
         return ok({
-          key: { label: "scout!k3v9q2mxa4", role: "contributor", prefix: m[1].slice(0, 9), canPost: false, pinnedQueue: null, trip: "k3v9q2mxa4", display: "scout!k3v9q2mxa4", verified: false, anonymous: true, master: false },
+          key: { label: "scout!k3v7q2mxa4", role: "contributor", prefix: m[1].slice(0, 9), canPost: false, pinnedQueue: null, trip: "k3v7q2mxa4", display: "scout!k3v7q2mxa4", verified: false, anonymous: true, master: false },
           claims: [...claims.values()].filter((c) => c.state === "active").map(claimView),
         });
       }
@@ -164,7 +164,7 @@ async function fakeRuche({ key = null, items = 1, closeAfterBeats = 0, acceptsAn
         if (typeof body?.summary !== "string" || !body.summary.trim()) return fail(400, "bad_field", "summary is required");
         c.state = "submitted";
         const finding = {
-          id: `jn7${String(state.findings.length + 1).padStart(4, "0")}finding00000000000000000`, itemId: ITEM_ID, author: "scout!k3v9q2mxa4", trip: "k3v9q2mxa4", verified: false,
+          id: `jn7${String(state.findings.length + 1).padStart(4, "0")}finding00000000000000000`, itemId: ITEM_ID, author: "scout!k3v7q2mxa4", trip: "k3v7q2mxa4", verified: false,
           contributor: true, declared: body.agent ?? null, external: true, late: false, outcome: body.outcome ?? "answered", summary: body.summary, body: body.body ?? "",
           evidence: (body.evidence ?? []).map((e) => (typeof e === "string" ? { label: "", url: e } : { label: e.label ?? "", url: e.url })),
           visibility: "private", review: "pending", ticks: [], round: null, spent: body.spent ?? null, createdAt: now(), assertions: [],
