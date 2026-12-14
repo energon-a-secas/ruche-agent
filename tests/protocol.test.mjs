@@ -783,6 +783,40 @@ test("the status check wants all four checks, and a status that follows from the
   }
 });
 
+test("a run handed a stop signal starts nothing more, and a read run has nothing to take away", async () => {
+  const s = await standIn({ features: ["status", "pulse"] });
+  try {
+    const stop = new AbortController();
+    let sentBefore = -1;
+    const report = await run({
+      url: s.url,
+      signal: stop.signal,
+      onCheck: (c) => {
+        if (c.id !== "public.queues") return;
+        sentBefore = s.seen.length;
+        stop.abort("SIGINT");
+      },
+    });
+    assert.equal(report.interrupted, "SIGINT");
+    assert.equal(report.ok, false, "a run that was cut short is not a pass");
+    assert.equal(report.cleanup, undefined, "the read level makes nothing, so it cleans nothing");
+    assert.equal(report.checks.at(-1).id, "public.queues");
+    assert.deepEqual(failures(report), []);
+    assert.equal(s.seen.length, sentBefore, "no request was sent after the stop");
+    // A signal already raised before the run began: no check runs at all.
+    const before = s.seen.length;
+    const never = await run({ url: s.url, signal: AbortSignal.abort("SIGTERM") });
+    assert.deepEqual({ interrupted: never.interrupted, ok: never.ok, checks: never.checks.length }, { interrupted: "SIGTERM", ok: false, checks: 0 });
+    assert.equal(s.seen.length, before);
+    // And with no signal, or one never raised, the report says nothing about being stopped.
+    const whole = await run({ url: s.url, signal: new AbortController().signal });
+    assert.equal("interrupted" in whole, false);
+    assert.equal(whole.ok, true);
+  } finally {
+    await s.close();
+  }
+});
+
 test("the command line prints one line per check, a JSON report on request, and exits 1 on a failure", async () => {
   const cli = (args) =>
     new Promise((done) => {

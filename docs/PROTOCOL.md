@@ -837,6 +837,14 @@ of the account. It does leave a revoked key in the account's key list and, where
 lists `panal`, one known fact about a page on `example.com` in the account's store: archiving the
 queue removes neither. `--erase-owner` erases the whole account as well, and only an account that
 held no queue when the run began: one that did is left alone, and the check is reported as `skip`.
+
+A work run stopped with `SIGINT` (Ctrl-C) or `SIGTERM` does not leave its queue on the board or its
+key working. It finishes the request in flight, starts no further check, revokes the key it minted,
+erases its two identities and its queue where the deployment lists `erase` (it archives the queue
+otherwise), and exits `130` or `143`. What it could not take away it names on stderr, under
+`Left behind`, and in the JSON report under `cleanup.left`. The same signal a second time exits at
+once and names what the run had made.
+
 It checks:
 
 - a retry by `requestId` replays a claim and a submit,

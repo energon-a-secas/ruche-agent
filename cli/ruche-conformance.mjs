@@ -658,6 +658,7 @@ export function eventHash(e) {
 const hostOf = (u) => u.hostname.toLowerCase().replace(/\.+$/, "");
 
 class Skip extends Error {}
+class Interrupted extends Error {}
 class Refused extends Error {
   constructor(message) {
     super(message);
@@ -686,7 +687,7 @@ function refused(r, status, code, what) {
   return r.json.error;
 }
 
-function makeHttp(base, { timeoutMs }) {
+function makeHttp(base, { timeoutMs, halt = () => {}, pause = sleep }) {
   const origin = base.replace(/\/+$/, "");
   return async function http(method, path, { key, auth, body, headers = {}, absolute = false } = {}) {
     const h = { "user-agent": `${RUNNER.name}/${RUNNER.version}`, accept: "application/json", ...headers };
@@ -698,6 +699,7 @@ function makeHttp(base, { timeoutMs }) {
       if (!h["content-type"]) h["content-type"] = "application/json";
     }
     for (let attempt = 0; ; attempt++) {
+      halt();
       const res = await fetch(absolute ? path : origin + path, { method, headers: h, body: payload, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
       const text = await res.text();
       let json = null;
@@ -712,7 +714,7 @@ function makeHttp(base, { timeoutMs }) {
       const wait = Number(res.headers.get("retry-after") ?? 0);
       const again = (res.status === 503 && json?.error?.code === "busy") || (res.status === 429 && wait > 0 && wait <= 65);
       if (!again || attempt >= 2) return r;
-      await sleep((res.status === 503 ? 1 : wait) * 1000 + 250);
+      await pause((res.status === 503 ? 1 : wait) * 1000 + 250);
     }
   };
 }
@@ -729,8 +731,12 @@ function makeHttp(base, { timeoutMs }) {
  *   eraseOwner       at the end of a work run on a deployment that lists erase, erase the account
  *                    behind ownerKey, and only when it held no queue before the run began
  *   onCheck          called with each check as it finishes
+ *   signal           an AbortSignal that stops the run early; its reason, when a string (such as
+ *                    "SIGINT"), is what the report says stopped it. A work run stopped this way
+ *                    takes away what it made, and the report says what it could not take away
+ *   onCleanup        called once, when that cleanup begins, with what the run had made
  */
-export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, timeoutMs = 20000 } = {}) {
+export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, signal, onCleanup, timeoutMs = 20000 } = {}) {
   if (!isStr(url)) throw new Refused("No URL: pass the API base, such as https://api.ruche.neorgon.org");
   let target;
   try {
@@ -749,7 +755,23 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     if (!/^rk_[A-Za-z0-9]{20,80}$/.test(ownerKey)) throw new Refused("RUCHE_OWNER_KEY does not look like a Ruche key (rk_...)");
   }
 
-  const http = makeHttp(url, { timeoutMs });
+  // A stop asked from outside. The request in flight is let finish, so the run knows what it
+  // made; after it nothing is sent until the cleanup begins, and no further check is started.
+  let interrupted = null;
+  let sweeping = false;
+  const stopAsked = () => signal?.aborted === true && !sweeping;
+  const stopReason = () => (typeof signal.reason === "string" && signal.reason ? signal.reason : "a signal");
+  const halt = () => {
+    if (stopAsked()) throw new Interrupted(stopReason());
+  };
+  // The wait before a retry ends early when the stop comes.
+  const pause = (ms) =>
+    new Promise((done) => {
+      if (stopAsked()) return done();
+      const t = setTimeout(done, ms);
+      if (signal && !sweeping) signal.addEventListener("abort", () => (clearTimeout(t), done()), { once: true });
+    });
+  const http = makeHttp(url, { timeoutMs, halt, pause });
   const checks = [];
   const report = {
     runner: RUNNER,
@@ -768,6 +790,10 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
   }
   /** Run one named check. `feature` makes it a skip when the deployment does not list that feature. */
   async function check(id, title, fn, { feature } = {}) {
+    if (interrupted || stopAsked()) {
+      interrupted = interrupted ?? stopReason();
+      return false;
+    }
     const group = id.split(".")[0];
     if (feature && !listed.has(feature)) {
       record({ id, group, title, status: "skip", detail: `feature ${feature} is not listed by /v1/health`, ms: 0 });
@@ -779,6 +805,11 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       record({ id, group, title, status: "pass", detail: typeof detail === "string" ? detail : "", ms: Date.now() - t0 });
       return true;
     } catch (e) {
+      if (e instanceof Interrupted) {
+        interrupted = e.message;
+        record({ id, group, title, status: "skip", detail: `not finished: the run was stopped by ${e.message}`, ms: Date.now() - t0 });
+        return false;
+      }
       const skip = e instanceof Skip;
       const detail = e?.name === "TimeoutError" ? `no answer within ${timeoutMs} ms` : String(e?.cause?.message ?? e?.message ?? e);
       record({ id, group, title, status: skip ? "skip" : "fail", detail, ms: Date.now() - t0 });
@@ -825,11 +856,25 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     expect(r.headers.get("access-control-allow-origin") === "*", `access-control-allow-origin should be *, got ${JSON.stringify(r.headers.get("access-control-allow-origin"))}`);
   });
 
-  if (level === "work") await workLevel();
-  await readLevel();
-  if (level === "work") await workFeatures();
-  if (level === "work") await workCleanup();
-  if (mcp) await mcpChecks();
+  let fault = null;
+  try {
+    if (level === "work") await workLevel();
+    await readLevel();
+    if (level === "work") await workFeatures();
+    if (level === "work") await workCleanup();
+    if (mcp) await mcpChecks();
+  } catch (e) {
+    if (e instanceof Interrupted) interrupted = e.message;
+    else fault = { thrown: e };
+  }
+  // A work run made things on someone's deployment. Stopped before its own cleanup, by a signal
+  // or by a fault of this runner or its caller, it takes them away before it says so.
+  if (level === "work" && (interrupted || fault)) report.cleanup = await sweep();
+  if (fault) {
+    if (fault.thrown instanceof Error && report.cleanup) fault.thrown.cleanup = report.cleanup;
+    throw fault.thrown;
+  }
+  if (interrupted) report.interrupted = interrupted;
 
   report.finishedAt = new Date().toISOString();
   report.summary = {
@@ -837,9 +882,65 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     failed: checks.filter((c) => c.status === "fail").length,
     skipped: checks.filter((c) => c.status === "skip").length,
   };
-  report.ok = report.summary.failed === 0;
+  report.ok = report.summary.failed === 0 && !interrupted;
   report.checks = checks;
   return report;
+
+  // ── A work run that stops early: revoke its key, erase or archive its queue ──
+  // By what the run asked for, not by what was answered: a queue or a key whose answer never
+  // arrived is looked for all the same. Returns what was done and, by name, what was not.
+  async function sweep() {
+    sweeping = true;
+    const cleaned = [];
+    const left = [];
+    const made = S.made;
+    if (!made) return { cleaned, left };
+    if (onCleanup) onCleanup([...(made.queue ? [`the queue ${made.queue}`] : []), ...(made.key ? [`the key "${made.key}"`] : []), ...made.identities.map((who) => `the identity ${who.display}`)]);
+    const send = async (method, path, o) => {
+      try {
+        return await http(method, path, o);
+      } catch (e) {
+        return { unanswered: e?.name === "TimeoutError" ? `no answer within ${timeoutMs} ms` : String(e?.cause?.message ?? e?.message ?? e) };
+      }
+    };
+    const told = (r) => r.unanswered ?? describe(r);
+    const fine = (r) => !r.unanswered && r.status === 200 && r.json?.ok === true;
+    const isCode = (r, status, code) => !r.unanswered && r.status === status && r.json?.error?.code === code;
+
+    // The key first: of what the run made, it alone can act for the owner.
+    if (made.key) {
+      const list = await send("GET", "/v1/owner/keys", { key: ownerKey });
+      if (!fine(list) || !Array.isArray(list.json.keys)) left.push(`the key "${made.key}" may still work: the account's keys could not be read (${told(list)})`);
+      else {
+        for (const k of list.json.keys.filter((x) => x.label === made.key && !x.revoked)) {
+          const r = await send("POST", `/v1/owner/keys/${k.id}/revoke`, { key: ownerKey, body: {} });
+          if (fine(r)) cleaned.push(`revoked the key "${made.key}"`);
+          else left.push(`the key "${made.key}" still works: revoking it answered ${told(r)}`);
+        }
+      }
+    }
+    // The identities, where the deployment erases: a finished run erases them there too. One
+    // already erased answers 401 and is nothing to report.
+    if (listed.has("erase")) {
+      for (const who of made.identities) {
+        const r = await send("POST", "/v1/me/erase", { key: who.key, body: { confirm: "erase my identity", tripSecret: who.tripSecret } });
+        if (fine(r)) cleaned.push(`erased the identity ${who.display}`);
+        else if (!isCode(r, 401, "unauthorized")) left.push(`the identity ${who.display} was not erased: ${told(r)}`);
+      }
+    }
+    // The queue: erased where the deployment erases, archived otherwise or when erasing failed.
+    // 404 means it was never made, or is gone already.
+    if (made.queue) {
+      const erase = listed.has("erase") ? await send("POST", `/v1/owner/queues/${made.queue}/erase`, { key: ownerKey, body: { confirm: made.queue } }) : null;
+      if (erase && fine(erase)) cleaned.push(`erased the queue ${made.queue}`);
+      else if (!erase || !isCode(erase, 404, "not_found")) {
+        const r = await send("PATCH", `/v1/owner/queues/${made.queue}`, { key: ownerKey, body: { archived: true } });
+        if (fine(r)) cleaned.push(`archived the queue ${made.queue}${erase ? ` (erasing it answered ${told(erase)})` : ""}`);
+        else if (!isCode(r, 404, "not_found")) left.push(`the queue ${made.queue} may still be public: ${erase ? `erasing it answered ${told(erase)}, ` : ""}archiving it answered ${told(r)}`);
+      }
+    }
+    return { cleaned, left };
+  }
 
   // ── The read level: GET and OPTIONS only, no key ───────────────────────────
   async function readLevel() {
@@ -1040,6 +1141,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
   async function workLevel() {
     const tag = rand(4);
     S.tag = tag;
+    S.made = { queue: null, key: null, identities: [] }; // what this run asked the deployment to make
     const post = (path, key, body = {}) => http("POST", path, { key, body });
     const patch = (path, key, body) => http("PATCH", path, { key, body });
     const get = (path, key) => http("GET", path, { key });
@@ -1062,6 +1164,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       for (const name of ["conf-a", "conf-b"]) {
         const tripSecret = randomBytes(32).toString("base64url");
         const j = ok(await post("/v1/agents/register", undefined, { tripSecret, name }), "POST /v1/agents/register");
+        if (isStr(j.key)) S.made.identities.push({ key: j.key, tripSecret, display: isStr(j.display) ? j.display : name });
         expect(/^rk_[A-Za-z0-9]{20,80}$/.test(j.key ?? ""), "the answer carries a key");
         expect(/^[a-z2-7]{10}$/.test(j.trip ?? ""), "the answer carries a trip of ten base32 characters");
         expect(j.display === `${name}!${j.trip}`, `display should be ${name}!${j.trip}, got ${JSON.stringify(j.display)}`);
@@ -1083,6 +1186,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     await check("setup.queue", "the owner makes a public queue and mints an agent key for it", async () => {
       need(S.owner, "a master key that works");
       const slug = `conf-${tag}-${rand(3)}`;
+      S.made.queue = slug;
       const j = ok(
         await post("/v1/owner/queues", ownerKey, {
           slug,
@@ -1096,7 +1200,8 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       );
       expect(j.queue?.slug === slug && j.queue?.visibility === "public", "the answer carries the new queue");
       S.slug = slug;
-      const k = ok(await post("/v1/owner/keys", ownerKey, { label: `conformance ${tag}`, role: "owner", queue: slug, canPost: true }), "POST /v1/owner/keys");
+      S.made.key = `conformance ${tag}`;
+      const k = ok(await post("/v1/owner/keys", ownerKey, { label: S.made.key, role: "owner", queue: slug, canPost: true }), "POST /v1/owner/keys");
       expect(/^rk_[A-Za-z0-9]{20,80}$/.test(k.key ?? "") && isStr(k.prefix), "the answer carries the minted key and its prefix");
       const me = ok(await get("/v1/me", k.key), "GET /v1/me with the minted key");
       expect(me.key?.role === "owner" && me.key?.master === false, "a minted key is an owner key and never a master key");
@@ -1932,6 +2037,10 @@ const HELP = `ruche-conformance: check a Ruche deployment against ${PROTOCOL.nam
 Feature checks (${FEATURE_IDS.join(", ")}) run when /v1/health lists the feature and are
 reported as skipped otherwise. Exit code: 0 when no check failed, 1 when one did, 2 when the
 run was refused or could not start.
+
+A work run stopped with Ctrl-C (SIGINT) or SIGTERM finishes the request in flight, revokes the
+key it minted, erases or archives its queue, says on stderr what it could not take away, and
+exits 130 or 143. The same signal a second time exits at once.
 `;
 
 function parseArgs(argv) {
@@ -1990,6 +2099,28 @@ async function main(argv) {
   const url = args.url ?? process.env.RUCHE_URL;
   const level = args.level ?? "read";
   const text = !args.json;
+  // A work run made things: told to stop, it takes them away first. Any other run just ends.
+  const SIGNALS = { SIGINT: 130, SIGTERM: 143 };
+  const stop = new AbortController();
+  let cleaning = null;
+  const cleanup = (c) => {
+    if (c.cleaned.length) process.stderr.write(`Cleaned up: ${c.cleaned.join("; ")}.\n`);
+    if (c.left.length) process.stderr.write(`Left behind: ${c.left.join("; ")}.\n`);
+    if (!c.cleaned.length && !c.left.length) process.stderr.write("Nothing was left to clean up.\n");
+  };
+  if (level === "work") {
+    for (const [name, code] of Object.entries(SIGNALS)) {
+      process.on(name, () => {
+        if (stop.signal.aborted) {
+          const made = cleaning?.length ? `This run made ${cleaning.join(", ")}` : "This run may have made a queue whose address starts with conf- and a key whose label starts with conformance";
+          process.stderr.write(`${name} again: exiting before the cleanup finished. ${made}: look for them in the owner's account.\n`);
+          process.exit(code);
+        }
+        process.stderr.write(`${name}: stopping after the request in flight, then taking away what this run made. Send it again to exit at once.\n`);
+        stop.abort(name);
+      });
+    }
+  }
   try {
     if (text) process.stdout.write(`${RUNNER.name} ${RUNNER.version}, ${PROTOCOL.name}\ntarget ${url ?? "(none)"}, level ${level}${args.mcp ? `, mcp ${args.mcp}` : ""}\n\n`);
     const report = await run({
@@ -2001,12 +2132,17 @@ async function main(argv) {
       allowProduction: args["allow-production"] === true,
       eraseOwner: args["erase-owner"] === true,
       onCheck: text ? (c) => process.stdout.write(`${formatCheck(c)}\n`) : undefined,
+      signal: stop.signal,
+      onCleanup: (made) => (cleaning = made),
     });
+    if (report.cleanup) cleanup(report.cleanup);
     if (text) {
       const t = report.target;
+      if (report.interrupted) process.stdout.write(`\ninterrupted by ${report.interrupted} after ${report.checks.length} checks: the rest were not run`);
       process.stdout.write(`\nservice ${t.version ?? "unknown"}, health shape ${t.shape ?? "unknown"}, features: ${t.features.join(", ") || "none"}${t.forced.length ? ` (forced: ${t.forced.join(", ")})` : ""}\n`);
       process.stdout.write(`${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped\n`);
     } else process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    if (report.interrupted) return SIGNALS[report.interrupted] ?? 1;
     return report.ok ? 0 : 1;
   } catch (e) {
     if (e instanceof Refused) {
@@ -2014,6 +2150,7 @@ async function main(argv) {
       return 2;
     }
     process.stderr.write(`ruche-conformance could not run: ${e?.cause?.message ?? e?.message ?? e}\n`);
+    if (e?.cleanup) cleanup(e.cleanup);
     return 2;
   }
 }
