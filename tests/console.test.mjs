@@ -4,14 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installDom, settle } from "./dom-shim.mjs";
 
-const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0" } });
+// neo-convex-url: the console starts only when a backend is configured (js/backend.js). With a
+// master key in the tab it never connects there: every owner call is a fetch to ruche-api-url.
+const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0", "neo-convex-url": "https://ruche-console-test.convex.cloud" } });
 sessionStorage.setItem("ruche:master", `rk_${"a".repeat(24)}`);
 
 // What the shared shim does not have, patched here and only here (tests/dom-shim.mjs is frozen).
@@ -27,6 +29,66 @@ URL.createObjectURL = (blob) => {
   return `blob:ruche-test/${savedFiles.length}`;
 };
 URL.revokeObjectURL = () => {};
+// A form: its named controls, FormData over them, and the browser's reset, which puts a text
+// field back to what its markup says (the value attribute), not to what a script once assigned.
+// Checkboxes and selects are left as they are by this reset: no test changes one before a reset.
+const controlsOf = (form) => form.querySelectorAll("input, select, textarea, button");
+Object.defineProperty(Element.prototype, "elements", {
+  configurable: true,
+  get() {
+    const named = {};
+    for (const c of controlsOf(this)) {
+      const name = c.getAttribute("name");
+      if (name && !Object.hasOwn(named, name)) named[name] = c;
+    }
+    return named;
+  },
+});
+Object.defineProperty(Element.prototype, "defaultValue", {
+  configurable: true,
+  get() { return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? ""; },
+  set(v) {
+    if (this.localName === "textarea") this.textContent = String(v);
+    else this.setAttribute("value", String(v));
+  },
+});
+Element.prototype.reset = function reset() {
+  for (const c of controlsOf(this)) {
+    if (c.localName === "textarea" || (c.localName === "input" && c.getAttribute("type") !== "checkbox")) c.value = c.defaultValue;
+  }
+};
+globalThis.FormData = class FormData {
+  constructor(form) {
+    this.controls = controlsOf(form).filter((c) => c.localName !== "button" && c.hasAttribute("name") && !c.disabled
+      && (c.getAttribute("type") !== "checkbox" || c.checked));
+  }
+  has(name) { return this.controls.some((c) => c.getAttribute("name") === name); }
+  get(name) {
+    const c = this.controls.find((x) => x.getAttribute("name") === name);
+    return c ? String(c.value) : null;
+  }
+};
+// A select's value is its selected option's, and setting it selects that option.
+const createElement = document.createElement.bind(document);
+document.createElement = (tag) => {
+  const node = createElement(tag);
+  if (String(tag).toLowerCase() === "select") {
+    Object.defineProperty(node, "value", {
+      get() {
+        const options = this.querySelectorAll("option");
+        return (options.find((o) => o.selected) ?? options[0])?.getAttribute("value") ?? "";
+      },
+      set(v) { for (const o of this.querySelectorAll("option")) o.selected = o.getAttribute("value") === String(v); },
+    });
+  }
+  return node;
+};
+// What the whole console touches outside the document: the address bar (Forget key reloads the
+// page), cookies and a MutationObserver (the sign-in kit reads both when it starts).
+const page = { reloads: 0, intervals: [] };
+globalThis.location = { hostname: "localhost", hash: "", search: "", reload() { page.reloads += 1; } };
+document.cookie = "";
+globalThis.MutationObserver = class MutationObserver { observe() {} disconnect() {} };
 
 env.add([
   ["queueName", "h2"], ["queueMeta"], ["countsSlot"], ["itemsSlot"], ["queueStatus", "p"], ["refreshBtn", "button"],
@@ -971,6 +1033,179 @@ test("recovery sends recover: true and says that it retires the earlier master k
   assert.match(panel.textContent, /did not say that it retired the earlier ones/);
   assert.doesNotMatch(panel.textContent, /no longer work/);
   panel.remove();
+});
+
+// ── The whole console, from its entry module, in the page it ships with ───────
+// Everything above drives single modules in a hand-built page. From here on the body is
+// console.html's own markup, js/console-app.js is imported the way the page imports it, and the
+// tests press what an owner presses. The key in the tab is a master key, so every call is a fetch.
+
+const PAGE_HTML = readFileSync(new URL("../console.html", import.meta.url), "utf8");
+const SELF_CLOSING = new Set(["path", "circle"]);
+
+/** Replace the hand-built body with console.html's own, element for element. */
+function mountConsolePage() {
+  const markup = /<body>([\s\S]*)<\/body>/.exec(PAGE_HTML)[1].replace(/<!--[\s\S]*?-->/g, "");
+  document.body.replaceChildren();
+  document.activeElement = document.body;
+  const stack = [document.body];
+  const token = /<\/([a-z0-9]+)>|<([a-z0-9]+)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  for (let m; (m = token.exec(markup));) {
+    if (m[1]) {
+      assert.equal(stack.pop().localName, m[1], `console.html closes <${m[1]}> where it opened it`);
+    } else if (m[2]) {
+      const node = document.createElement(m[2]);
+      for (const a of m[3].matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) node.setAttribute(a[1], a[2] ?? "");
+      stack.at(-1).append(node);
+      if (!m[4] && !SELF_CLOSING.has(m[2])) stack.push(node);
+    } else if (m[5].trim()) {
+      stack.at(-1).append(m[5]);
+    }
+  }
+  assert.equal(stack.length, 1, "console.html's body is balanced");
+}
+
+/** Every module file reached from `entry` through its relative imports. */
+function importGraph(entry) {
+  const seen = new Set();
+  const walk = (file) => {
+    if (seen.has(file.href)) return;
+    seen.add(file.href);
+    const source = readFileSync(file, "utf8");
+    for (const m of source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"](\.[^'"]+)['"]/gm)) walk(new URL(m[1], file));
+    for (const m of source.matchAll(/^\s*import\s+['"](\.[^'"]+)['"]/gm)) walk(new URL(m[1], file));
+  };
+  walk(entry);
+  return seen;
+}
+
+// A small deployment behind the whole console: one owner with a master key, one queue, one item
+// with one finding the leak check flags, and three keys. Every answer is built fresh, as a real
+// response is: the client strips `ok` from what it gets.
+const MASTER_PREFIX = "rk_aaaaaa";
+const svc = {};
+function resetService() {
+  Object.assign(svc, {
+    dead: false, // the master key stopped working: every owner route answers 401
+    queue: { id: "queue1", slug: "q1", name: "Q1", visibility: "private", verify: false, team: false, events: 3, eventHead: "c3".repeat(32) },
+    items: [{ ...ITEM, status: "review", activeClaims: 0, findings: 1, pendingFindings: 1 }],
+    finding: {
+      id: "finding1", itemId: "item1", review: "pending", visibility: "private", reviewNote: null, outcome: "answered",
+      author: "scout!abcdefghij", contributor: true, external: true, summary: "It reads the flag from the environment",
+      body: "See /Users/somebody/project and http://localhost:3000", evidence: [], assertions: [], createdAt: 1797000000000,
+    },
+    keys: [
+      { id: "key1", label: "laptop", display: "laptop", prefix: "rk_laptop", role: "owner", master: false, canPost: true, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+      { id: "key2", label: "outside scout", display: "scout!abcdefghij", prefix: "rk_scout1", role: "contributor", master: false, canPost: false, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+      { id: "key0", label: "maintainer!abcdefghij", display: "maintainer!abcdefghij", prefix: MASTER_PREFIX, role: "owner", master: true, canPost: true, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+    ],
+    erasures: [],
+    more: () => undefined,
+  });
+}
+resetService();
+const UNAUTHORIZED = { ok: false, error: { code: "unauthorized", message: "Missing or unknown key" } };
+function consoleRoutes(path, init = {}) {
+  const method = init.method || "GET";
+  const body = init.body ? JSON.parse(init.body) : null;
+  const extra = svc.more(path, init, body);
+  if (extra !== undefined) return extra;
+  if (path === "/v1/health") return { ...HEALTH_030 };
+  if (path === "/v1/owners/register") return { ok: true, key: `rk_${"n".repeat(32)}`, trip: "abcdefghij", display: "maintainer!abcdefghij", recoverable: true, returning: false };
+  if (svc.dead && path.startsWith("/v1/owner/")) return structuredClone(UNAUTHORIZED);
+  if (path === "/v1/owner/me") return { ok: true, label: "maintainer!abcdefghij", keyless: true, queues: [{ ...svc.queue }] };
+  if (path === "/v1/owner/queues/q1") {
+    const counts = Object.fromEntries(["open", "in_progress", "review", "stuck", "done", "dropped"].map((st) => [st, svc.items.filter((i) => i.status === st).length]));
+    return { ok: true, queue: { ...svc.queue }, counts, items: svc.items.map((i) => ({ ...i })), total: svc.items.length, updatedAt: 1797000000000 };
+  }
+  if (path === "/v1/owner/queues/q1/claims") return { ok: true, quorum: { enabled: false, waiting: 0 } };
+  if (path === "/v1/owner/queues/queue1/items" && method === "POST") {
+    const number = svc.items.length + 3;
+    const item = { ...ITEM, id: `item${number}`, ref: `q1#${number}`, title: body.title, status: "open", activeClaims: 0, maxParallel: body.maxParallel };
+    svc.items.push(item);
+    return { ok: true, item: { ...item } };
+  }
+  if (path === "/v1/owner/items/item1") {
+    return { ok: true, item: { ...svc.items[0], brief: "", doneWhen: "", boundaries: "", context: "", refs: [], tags: [], steps: [], round: null, createdAt: 1 }, claims: [], findings: [structuredClone(svc.finding)], rounds: [], events: [] };
+  }
+  if (path === "/v1/owner/findings/finding1" && method === "PATCH") {
+    if (body.visibility === "public" && !body.confirm) return { ok: true, published: false, warnings: ["a home directory path", "localhost"] };
+    if (body.review) svc.finding.review = body.review;
+    if (body.visibility) svc.finding.visibility = body.visibility;
+    return { ok: true, published: svc.finding.visibility === "public" };
+  }
+  if (path === "/v1/owner/keys") return { ok: true, keys: svc.keys.map((k) => ({ ...k })) };
+  const revoke = /^\/v1\/owner\/keys\/(\w+)\/revoke$/.exec(path);
+  if (revoke && method === "POST") {
+    const key = svc.keys.find((k) => k.id === revoke[1]);
+    key.revoked = true;
+    if (key.master) svc.dead = true;
+    return { ok: true };
+  }
+  if (path === "/v1/owner/erasures") return { ok: true, erasures: svc.erasures.map((r) => ({ ...r })) };
+  return undefined;
+}
+
+/** Mount the page and import its entry module once; later tests start from the open console. */
+let consoleLoaded = null;
+function loadConsole() {
+  consoleLoaded ??= (async () => {
+    mountConsolePage();
+    resetService();
+    env.routes = consoleRoutes;
+    state.slug = null;
+    state.overview = null;
+    state.view = "queue";
+    // The console's timers (the 15 s poll among them) are kept, not started: a test runs the poll
+    // when it wants one, and nothing is left ticking when the file is done.
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = (fn, ms) => page.intervals.push({ fn, ms });
+    try {
+      await import("../js/console-app.js");
+      await settle();
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+  })();
+  return consoleLoaded;
+}
+const poll = async () => {
+  page.intervals.find((i) => i.ms === 15000).fn();
+  await settle();
+};
+const sideButton = (text) => $("console").querySelectorAll(".side-btn").find((b) => b.textContent.startsWith(text));
+
+test("the page's entry module loads every console module and opens the console with the key in the tab", async () => {
+  // A module that does not parse, or imports a name that is not there, rejects this import.
+  await loadConsole();
+  // The module the page names is the one imported here, and its graph holds every console module.
+  assert.equal(document.querySelector("script[type=\"module\"]").getAttribute("src"), "js/console-app.js");
+  const graph = importGraph(new URL("../js/console-app.js", import.meta.url));
+  const dir = new URL("../js/console/", import.meta.url);
+  const modules = readdirSync(dir).filter((name) => name.endsWith(".js"));
+  assert.ok(modules.length >= 13, "js/console/ holds the console's modules");
+  for (const name of modules) assert.ok(graph.has(new URL(name, dir).href), `js/console/${name} is reached from js/console-app.js`);
+  for (const name of ["backend.js", "ownerkey.js", "board.js", "dialogs.js", "utils.js"]) assert.ok(graph.has(new URL(`../js/${name}`, import.meta.url).href), `js/${name} is reached too`);
+  // It started: the gate is away, the queue is drawn from the page's own elements, the poll is set.
+  assert.equal($("gate").hidden, true);
+  assert.equal($("console").hidden, false);
+  assert.equal($("queueView").hidden, false);
+  assert.equal($("queueName").textContent, "Q1");
+  assert.match($("queueList").textContent, /Q1/);
+  assert.match($("itemsSlot").textContent, /Check the flag/);
+  assert.ok(sideButton("Forget key"), "key mode offers Forget key");
+  assert.deepEqual(page.intervals.map((i) => i.ms).sort((a, b) => a - b), [1000, 15000, 30000]);
+  // Each account view opens from the side without an error.
+  for (const view of ["keys", "standing", "known", "reliability", "data"]) {
+    sideButton({ keys: "Keys", standing: "Standing", known: "Known facts", reliability: "Reliability", data: "Your data" }[view]).click();
+    await settle();
+    assert.equal($(`${view}View`).hidden, false, `${view} shows`);
+    assert.equal(state.view, view);
+  }
+  assert.match($("keysSlot").textContent, /outside scout/);
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  assert.equal(state.view, "queue");
 });
 
 // ── The page itself ───────────────────────────────────────────────────────────
