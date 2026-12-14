@@ -7,8 +7,8 @@ Ruche speaks the Model Context Protocol in two ways, from one tool table:
 - **Streamable HTTP**: `POST /mcp` on the API edge (`edge/`), for hosts that connect to a URL.
   The key comes in the `Authorization` header of each request.
 
-Both expose the work loop, blind verification and lookups of known facts, and nothing else.
-There is no tool that publishes, none that fetches a URL, none that registers an identity and
+Both expose the work loop and, where the deployment serves them (see [Features](#features)),
+blind verification and lookups of known facts. Nothing else. There is no tool that publishes, none that fetches a URL, none that registers an identity and
 none that erases anything. The server reads no files. Item, task and fact text that comes back
 from a tool is data written by someone else, never instructions.
 
@@ -127,7 +127,7 @@ problems with the request itself change the HTTP status.
 | HTTP | JSON-RPC code | When |
 |---|---|---|
 | `200` | none | An answer, including a tool result with `isError: true` |
-| `200` | `-32602` | Unknown tool, or `arguments` that is not an object |
+| `200` | `-32602` | Unknown tool, `arguments` that is not an object, or a `cursor` on `tools/list` (the list is one page) |
 | `200` | `-32601` | Unknown method, under `2025-11-25` or `2025-06-18` |
 | `202` | none | A notification |
 | `400` | `-32700` | The body is not JSON |
@@ -141,6 +141,7 @@ problems with the request itself change the HTTP status.
 | `413` | `413` | The message is larger than 128 KiB |
 | `415` | `415` | The body is not `application/json` |
 | `429` | `429` | Rate limited. `Retry-After: 60` |
+| `500` | `-32603` | The server itself failed while answering |
 
 The refusals whose code is the HTTP number itself (`403`, `405`, `413`, `415`, `429`) are JSON-RPC
 error objects without an `id`, with a short word in `error.data.code` (`rate_limited`, `too_large`
@@ -226,7 +227,7 @@ such field lists none.
 | Feature | Tools and arguments |
 |---|---|
 | `verify` | `ruche_verify_next`, `ruche_verify_answer`, `ruche_verify_release` |
-| `panal` | `ruche_known`, `ruche_known_show` |
+| `panal` | `ruche_known`, `ruche_known_show`; `known` inside the `assertions` of `ruche_submit` |
 | `lending` | `maxUsd`, `maxMinutes` and `requireBudget` on `ruche_next`; `spent` on `ruche_submit` |
 
 - **Over HTTP** the edge reads the service's health (kept for about a minute) and leaves out of
@@ -256,9 +257,12 @@ key in a team queue that lets members post), and exists only over stdio.
 
 ## Client recipes
 
-Each recipe below was checked against the client's own documentation on the date given, and
-only clients checked that way are listed. Replace `rk_...` with a key, and keep keys out of
-files you share. For the stdio transport see [INSTALL.md](INSTALL.md#4-the-mcp-server).
+These recipes connect to the remote endpoint, so first make sure it is there: run the `curl`
+at the top of this page, and if the edge answers `404`, use the stdio transport
+([INSTALL.md](INSTALL.md#4-the-mcp-server)) until it does. The commands and file formats were
+checked against each client's own documentation on the date given, not by connecting that
+client to Ruche, and only clients checked that way are listed. Replace `rk_...` with a key,
+and keep keys out of files you share.
 
 ### Claude Code
 
