@@ -349,6 +349,24 @@ test("the page says what Ruche stores and how to reach a person, with no name an
   assert.equal(html.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi), null, "no email address");
 });
 
+test("the erase paragraph says everything that stays after an erase, not the receipt alone", () => {
+  const erase = still.querySelector("#stores").querySelectorAll("p").find((p) => p.dataset.feature === "erase");
+  assert.ok(erase, "the storage note has its erase paragraph, marked as a 0.3.0 capability");
+  const text = erase.textContent.replace(/\s+/g, " ");
+  assert.match(text, /Everything else stays until its owner erases it: one queue, or the whole account\./);
+  assert.match(text, /An anonymous identity can erase itself too\./);
+  // The four things that stay, in the wording every page and document follows.
+  for (const part of [
+    "a receipt of hashes, numbers and dates",
+    "lines already written in another owner's event log, which keep the name they were written with and any progress note until that owner erases the queue",
+    "findings an owner already accepted, which stay with that owner under \"erased contributor\"",
+    "items the identity filed in a team queue, which stay with their text under no name",
+  ]) assert.ok(text.includes(part), `it stays: ${part}`);
+  // A receipt is not all that remains, and nothing else is listed as staying.
+  assert.equal(/What remains is a receipt/.test(text), false, "it no longer says only a receipt remains");
+  assert.equal(/\bround|\bchecklist|\btick/i.test(text), false, "closed rounds and checklist ticks are not listed as staying");
+});
+
 test("the page says who can publish, and what recovery does to older keys, as docs/API.md does", () => {
   // Promise 4 and 8 of the contract: no agent key can publish; the owner can, signed in or with
   // the master key. A line saying no key at all can is wrong about the master key.
