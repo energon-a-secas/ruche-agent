@@ -194,6 +194,8 @@ initConnect();
 initHelp();
 await settle();
 const afterLoad = env.calls.length;
+// How the probe's result line stood once the page's own first read was in, before any press.
+const probeAtLoad = { live: document.getElementById("probeResult").getAttribute("aria-live"), text: document.getElementById("probeResult").textContent };
 
 const $ = (id) => document.getElementById(id);
 const tab = (way) => $("connectTabs").querySelector(`[data-way="${way}"]`);
@@ -554,6 +556,53 @@ test("Check now asks health again and the labels follow that answer", async () =
   assertPage(["mcp-remote"], "after Check now");
   assert.equal($("knownForm").hidden, true, "the lookup goes away with the feature");
   assert.equal($("knownList").children.length, 0, "and so do its results");
+});
+
+test("Check now keeps keyboard focus while it runs, runs one check at a time, and its result is a status message", async () => {
+  const btn = $("probeBtn");
+  const out = $("probeResult");
+  // The result line is a status region in the markup, so a screen reader hears what a press finds.
+  assert.equal(still.querySelector("#probeResult").getAttribute("role"), "status");
+  // The page's own first read is shown, not read out: nobody asked for it yet.
+  assert.match(probeAtLoad.text, /^Up: ruche 0\.1\.0,/);
+  assert.equal(probeAtLoad.live, "off", "the first, unasked answer is not announced");
+
+  deployment = old;
+  btn.focus();
+  const from = env.calls.length;
+  btn.click();
+  // While the check runs. A disabled button cannot hold focus in a browser: pressing it would
+  // drop a keyboard reader to the top of the page, so the button says it is busy another way.
+  assert.equal(btn.disabled, false, "the button is never disabled");
+  assert.equal(btn.getAttribute("aria-disabled"), "true", "it says a check is running");
+  assert.equal(document.activeElement, btn, "focus stays on the button");
+  assert.equal(out.textContent, "Checking.");
+  assert.equal(out.getAttribute("role"), "status");
+  assert.equal(out.getAttribute("aria-live"), null, "from the first press on, the line is announced");
+  btn.click();
+  btn.click();
+  await settle();
+  assert.deepEqual(paths(from), ["/v1/health"], "presses during a check start no second one");
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.getAttribute("aria-disabled"), null, "the button is free again");
+  assert.equal(document.activeElement, btn, "and still holds focus");
+  assert.match(out.textContent, /^Up: ruche 0\.1\.0,/);
+
+  // The same when the API does not answer.
+  down = true;
+  btn.click();
+  assert.equal(btn.disabled, false);
+  assert.equal(document.activeElement, btn);
+  await settle();
+  down = false;
+  assert.match(out.textContent, /could not be reached/);
+  assert.equal(out.dataset.tone, "bad");
+  assert.equal(btn.getAttribute("aria-disabled"), null);
+  assert.equal(document.activeElement, btn);
+  btn.blur();
+  // Leave the page as the next test expects it: the last answer is the old deployment's.
+  await features.refresh();
+  await settle();
 });
 
 test("when the API does not answer, nothing reads Live and no version is claimed", async () => {
