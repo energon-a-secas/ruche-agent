@@ -111,6 +111,8 @@ main#main {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-primary);
+  /* A queue's name is free text: one long run of characters must wrap, not widen the page. */
+  overflow-wrap: anywhere;
 }
 .section__lead {
   font-size: var(--text-sm);

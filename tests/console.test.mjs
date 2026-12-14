@@ -1729,3 +1729,16 @@ test("console.html carries the version, the storage line and what the page loads
   assert.match(html, /data-view="data"/);
   assert.ok(!html.includes("\u2014"), "no em dash");
 });
+
+test("a long name with no spaces wraps inside its heading and inside the delete block", () => {
+  // Layout is checked in a browser (a 60 character name at 390 px). This holds the two rules that
+  // make it fit: a queue's name is free text and may be one unbroken run of characters.
+  const rule = (file, selector) => {
+    const css = readFileSync(new URL(`../css/${file}`, import.meta.url), "utf8");
+    const at = css.indexOf(`\n${selector} {`);
+    assert.ok(at >= 0, `${file} has ${selector}`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  assert.match(rule("style.css", ".section__title"), /overflow-wrap:\s*anywhere/);
+  assert.match(rule("ruche.css", ".danger-zone"), /overflow-wrap:\s*anywhere/);
+});
