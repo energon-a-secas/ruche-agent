@@ -19,10 +19,14 @@ const state = { v: ALL[0], i: -1, playing: false, timer: 0, width: 0, rows: [], 
 // lists no features, as 0.1.0 does) every recipe reads "Next release".
 const release = { features: new Set() };
 
+// The ids the service itself lists in /v1/health. The dataset also carries "mcp-remote", which is
+// the edge's answer and says nothing about what the service runs, so it is not counted here.
+const SERVICE_FEATURES = new Set(['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse']);
+
 function readRelease(detail) {
   const said = Array.isArray(detail?.features) ? detail.features
     : String(document.documentElement?.dataset?.rucheFeatures ?? '').split(/\s+/);
-  release.features = new Set(detail?.reachable === false ? [] : said.filter(Boolean));
+  release.features = new Set(detail?.reachable === false ? [] : said.filter((id) => SERVICE_FEATURES.has(id)));
 }
 
 /** Live when the deployment lists features and has every one the recipe needs. */
