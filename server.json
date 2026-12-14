@@ -7,12 +7,12 @@
     "source": "github"
   },
   "websiteUrl": "https://ruche.neorgon.org",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "ruche-agent",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {
@@ -21,6 +21,22 @@
           "isRequired": false,
           "format": "string",
           "isSecret": true
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.ruche.neorgon.org/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "The word Bearer, a space, then an agent or contributor key (rk_...). Optional: without it only the public open-items tool works. A static key, not OAuth. Never the owner's master key.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true,
+          "placeholder": "Bearer rk_..."
         }
       ]
     }

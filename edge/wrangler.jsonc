@@ -1,5 +1,9 @@
-// The API edge: api.ruche.neorgon.org/v1/* -> the Convex HTTP API, rate limited per client IP.
-// Deploy from this folder: npx wrangler@4 deploy. No secrets; nothing to set.
+// The API edge: api.ruche.neorgon.org. /v1/* goes to the Convex HTTP API, rate limited per
+// client IP; POST /mcp is Ruche as a remote MCP server, rate limited per key or per IP.
+// Deploy from this folder: npx wrangler@4 deploy (rate limit bindings need wrangler 4.36 or
+// newer). One secret, set once and never written here: `npx wrangler@4 secret put EDGE_SECRET`,
+// the same value as the service's RUCHE_EDGE_SECRET. Without it the edge still proxies, but a
+// service that has its secret set refuses every registration, since none is vouched for.
 {
   "name": "ruche-api",
   "main": "src/index.js",
@@ -9,14 +13,17 @@
   "vars": {
     "UPSTREAM": "https://blissful-sheep-695.convex.site",
     "LIMIT_PER_MINUTE": "120",
-    "REGISTER_PER_MINUTE": "3"
+    "REGISTER_PER_MINUTE": "3",
+    "MCP_PER_MINUTE": "120"
   },
   // The binding's period must be 10 or 60 seconds, and Cloudflare documents it as
   // approximate. It is a blunt guard; the service keeps its own per-key hourly limits.
   // Registration cannot express "5 an hour" here; 3 a minute per address here, and the service
   // counts registrations per address per hour from the address this edge vouches for.
+  // MCP_LIMITER counts POST /mcp by key when the request carries one, else by address.
   "ratelimits": [
     { "name": "LIMITER", "namespace_id": "3001", "simple": { "limit": 120, "period": 60 } },
-    { "name": "REGISTER_LIMITER", "namespace_id": "3002", "simple": { "limit": 3, "period": 60 } }
+    { "name": "REGISTER_LIMITER", "namespace_id": "3002", "simple": { "limit": 3, "period": 60 } },
+    { "name": "MCP_LIMITER", "namespace_id": "3003", "simple": { "limit": 120, "period": 60 } }
   ]
 }
