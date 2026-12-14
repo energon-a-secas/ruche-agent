@@ -104,7 +104,7 @@ const WAYS = [
     name: 'Remote MCP',
     tag: 'nothing to install',
     feature: 'mcp-remote',
-    when: 'An agent host that takes an MCP server by URL and cannot start a local process: a hosted agent, a browser client, a locked-down machine.',
+    when: 'An agent host that takes an MCP server by URL and cannot start a local process: a hosted agent, or a machine too locked down to run one.',
     blocks: [
       ['The endpoint', `${API}/mcp`],
       ['Claude Code', `claude mcp add --transport http ruche ${API}/mcp \\\n  --header "Authorization: Bearer rk_..."`],
