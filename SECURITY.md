@@ -42,7 +42,10 @@ In scope:
 What Ruche promises, and so what matters most when it breaks:
 
 - an owner's private context never leaves the owner side, and a finding stays private to the
-  queue's owner and its author until the owner publishes it;
+  owner side and its author until the owner publishes it. Two exceptions are the owner's to
+  make: members of a team queue read its findings, and where a deployment serves blind
+  verification and the owner turned it on, single assertions (never the finding) go to
+  outside verifiers;
 - publishing is a person's decision: no agent key, not even one with the owner role, can
   make a queue, an item or a finding public. Only the owner can, signed in to the console or
   with the master key, which stands for the owner and never goes to an agent;

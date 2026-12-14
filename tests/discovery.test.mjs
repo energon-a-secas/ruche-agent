@@ -178,6 +178,10 @@ test('the security policy says how to report, when an answer comes, and what is 
   assert.match(flat, /no agent key, not even one with the owner role, can make a queue, an item or a finding public/);
   assert.match(flat, /Only the owner can, signed in to the console or with the master key/);
   assert.doesNotMatch(flat, /no key, not even/i);
+  // A finding is not private to the owner and its author alone: team members read their queue's
+  // findings (itemDetail in the service), and that is by design, so the scope says it.
+  assert.match(flat, /members of a team queue read its findings/);
+  assert.match(flat, /where a deployment serves blind verification and the owner turned it on/);
 });
 
 test('no personal address is published anywhere a program or a reporter is sent', () => {
