@@ -225,7 +225,9 @@ function refusal(e) {
   if (e?.code === 'offline' || e?.code === 'error') {
     return 'No answer came back from the service, so this page cannot tell whether the deletion went through. Reload the page and look before you try again.';
   }
-  return `${e?.message || 'The request failed.'} Nothing was deleted.`;
+  // The service writes its refusals without a closing full stop ("No such queue").
+  const why = String(e?.message || '').trim() || 'The request failed.';
+  return `${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was deleted.`;
 }
 
 /**
@@ -322,14 +324,31 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
 // number the queue may hold more, and what is about to be deleted is never understated.
 const OVERVIEW_CAP = 500;
 
-function eraseQueueControl(q) {
+function itemCount(q) {
   const items = state.overview?.queue?.slug === q.slug && Number.isFinite(state.overview?.total) ? state.overview.total : null;
-  const count = items === null ? '' : items >= OVERVIEW_CAP ? ` and its ${OVERVIEW_CAP} or more items` : ` and its ${items} item${items === 1 ? '' : 's'}`;
+  return items === null ? '' : items >= OVERVIEW_CAP ? ` and its ${OVERVIEW_CAP} or more items` : ` and its ${items} item${items === 1 ? '' : 's'}`;
+}
+
+/**
+ * The overview was drawn again (a poll, a filter, a save): say what Delete for good would take
+ * now. Only the two texts change, in place, so a typed confirmation and an armed button stay.
+ */
+export function refreshQueueData() {
+  const q = state.overview?.queue;
+  const name = $('eraseQueueName');
+  const count = $('eraseQueueCount');
+  if (!q || !name || !count || name.dataset.slug !== q.slug) return;
+  if (name.textContent !== q.name) name.textContent = q.name;
+  if (count.textContent !== itemCount(q)) count.textContent = itemCount(q);
+}
+
+function eraseQueueControl(q) {
   return armedDelete({
     id: 'eraseQueue',
     title: 'Delete this queue for good',
     what: [
-      el('p', { class: 'small' }, 'Deletes ', el('strong', { text: q.name }), count,
+      el('p', { class: 'small' }, 'Deletes ', el('strong', { id: 'eraseQueueName', dataset: { slug: q.slug }, text: q.name }),
+        el('span', { id: 'eraseQueueCount', text: itemCount(q) }),
         ', with every finding and assertion on them, their claims, checklist rounds and ledger rows, and the queue\'s event log.'),
       el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
         ' The queue stops answering at once, for you and for every agent, and its rows are removed in the background. Ruche keeps no copy: export the queue first if you want any of it.'),
@@ -349,23 +368,33 @@ function eraseQueueControl(q) {
 }
 
 function eraseAccountControl() {
+  // Whether a master key asked. Read when the deletion is sent, not when its answer is back: the
+  // key dies with the account, and another call may have been refused, and the key dropped, by then.
+  let hadKey = false;
   return armedDelete({
     id: 'eraseAccount',
     title: 'Delete my owner account',
     what: [
       el('p', { class: 'small', text: 'Deletes every queue you own with everything in it, as Delete for good does for one queue; then your keys, the standing you hold on contributors, your reliability numbers and your private known facts.' }),
       el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
+        ' Your queues stop answering at once and their rows are removed in the background. Ruche keeps no copy of them: export everything first if you want any of it.',
         keyMode()
-          ? ' The master key in this tab stops working with the rest, so this page closes on the receipt: save it there. Ruche keeps no copy of anything: export everything first if you want any of it.'
-          : ' Your Neorgon sign-in is not part of Ruche and stays as it is. Ruche keeps no copy of anything: export everything first if you want any of it.'),
+          ? ' The master key in this tab stops working with the rest, so this page closes on the receipt: save it there.'
+          : ' Your Neorgon sign-in is not part of Ruche and stays as it is.'),
+      // What an erase leaves, in the one wording every page follows (docs/DESIGN.md of the
+      // service, "What stays"). An owner's keys may have worked on other owners' queues.
+      el('p', { class: 'small muted', text: 'What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners. Lines already written in another owner\'s event log keep the name they were written with, and any progress note, until that owner erases the queue. Findings another owner already accepted stay with that owner under "erased contributor". Items your keys filed in another owner\'s team queue stay with their text under no name.' }),
     ],
     phrase: ACCOUNT_PHRASE,
     typeLabel: 'To arm, type:',
     action: 'Delete my owner account',
     confirm: 'Confirm: delete my owner account for good',
     warning: 'Armed. Press again to delete your owner account and every queue in it. This cannot be undone.',
-    go: (confirm) => ownerData.eraseAccount({ confirm }),
-    done: (receipt) => hooks.accountErased(receipt),
+    go: (confirm) => {
+      hadKey = keyMode();
+      return ownerData.eraseAccount({ confirm });
+    },
+    done: (receipt) => hooks.accountErased(receipt, { hadKey }),
   });
 }
 
@@ -484,11 +513,33 @@ async function erasuresSection() {
     slot, status);
 }
 
+// The notice a deletion lands on: what was deleted, and its receipt. The receipt is issued the
+// moment the deletion is asked, so it starts out not finished.
+function erasedNotice(erased) {
+  return [
+    el('strong', { text: `${erased.what} is deleted for good.` }),
+    el('p', { class: 'small', text: erased.receipt?.doneAt
+      ? 'It no longer answers anywhere and its rows are removed; this is the receipt.'
+      : 'It no longer answers anywhere. Its rows are being removed in the background; this is the receipt.' }),
+    receiptCard(erased.receipt),
+  ];
+}
+
+// The list has the same receipt, and has it newer: once the deletion is finished there, the notice
+// above the list must not go on saying "Not yet". Redrawn inside the notice, which keeps its place.
+function followReceipt(list) {
+  const mine = state.erased?.receipt?.id ? list.find((r) => r?.id === state.erased.receipt.id) : null;
+  if (!mine || JSON.stringify(mine) === JSON.stringify(state.erased.receipt)) return;
+  state.erased = { ...state.erased, receipt: mine };
+  $('erasedNotice')?.replaceChildren(...erasedNotice(state.erased));
+}
+
 async function loadErasures(slot, status) {
   try {
     const r = await ownerData.erasures();
     const list = Array.isArray(r?.erasures) ? r.erasures : [];
     pending = list.some((x) => !x.doneAt);
+    followReceipt(list);
     const drawn = JSON.stringify(list);
     if (drawn !== shown || !slot.childElementCount) slot.replaceChildren(erasuresTable(list));
     shown = drawn;
@@ -510,20 +561,20 @@ export async function showData() {
   nextNote();
   const out = serves('export');
   const gone = serves('erase');
+  // The list is read first: a small queue is finished before this page is drawn, and the notice
+  // then shows the receipt as the list has it.
+  const receipts = gone ? await erasuresSection() : null;
   const erased = state.erased;
   const parts = [
     identityLine(),
-    erased ? el('div', { class: 'notice stack stack--tight', id: 'erasedNotice', role: 'status', tabindex: '-1' },
-      el('strong', { text: `${erased.what} is deleted for good.` }),
-      el('p', { class: 'small', text: 'It no longer answers anywhere. Its rows are being removed in the background; this is the receipt.' }),
-      receiptCard(erased.receipt)) : null,
+    erased ? el('div', { class: 'notice stack stack--tight', id: 'erasedNotice', role: 'status', tabindex: '-1' }, erasedNotice(erased)) : null,
     out ? el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'exportAllTitle' },
       el('h3', { class: 'data-block__title', id: 'exportAllTitle', text: 'Take everything out' }),
       exportControl({
         action: 'Export everything',
         about: `One JSON file in the open ${FORMAT} format with everything you put in: every queue with its items and their private context, findings with your review notes, assertions, claims, checklist rounds, ledgers and event logs with their hash chains; then the list of your keys, standing, reliability and known facts. No key hashes, passphrase hashes or salts are in it.`,
       })) : null,
-    gone ? await erasuresSection() : null,
+    receipts,
     gone ? el('section', { class: 'data-block stack stack--tight', 'aria-label': 'Delete the owner account' }, eraseAccountControl()) : null,
   ].filter(Boolean);
   // The owner may have left the view while the receipts loaded.
@@ -549,7 +600,7 @@ export function accountErasedPage(receipt, { hadKey = false } = {}) {
     el('h2', { class: 'section__title', id: 'accountErasedTitle', text: 'Your owner account is deleted for good' }),
     el('p', { text: hadKey
       ? 'Your queues no longer answer anywhere and their rows are being removed in the background. The master key that was in this tab no longer works and has been forgotten.'
-      : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; Ruche holds nothing under it now.' }),
+      : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; once the removal finishes, Ruche keeps only the receipt under it.' }),
     receiptCard(receipt),
     // Only the key-mode half is known here: the key that could ask for the receipt again is gone.
     // What a signed-in owner can still list afterwards is the service's to say, so nothing is claimed.

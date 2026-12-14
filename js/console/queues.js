@@ -169,6 +169,9 @@ async function renderMembers(q) {
   list.addEventListener('click', async (event) => {
     const btn = event.target.closest('button[data-who]');
     if (!btn) return;
+    // Remove has no second step, and after it the list is drawn again with the next member's
+    // Remove where this one was. The second click of a double click must not remove that member too.
+    if (event.detail > 1) return;
     const done = await run(btn, status, () => mutation('owner:removeMember', { queueId: q.id, who: btn.dataset.who }), { done: 'Member removed' });
     if (done) renderMembers(q);
   });

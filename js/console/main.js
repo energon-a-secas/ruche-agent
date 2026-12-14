@@ -1,5 +1,5 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
-import { configured, forgetMaster, getClient, keyMode, rememberMaster } from '../backend.js';
+import { configured, forgetMaster, getClient, keyMode, onKeyRejected, rememberMaster } from '../backend.js';
 import { getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el } from '../utils.js';
@@ -43,6 +43,7 @@ export async function startConsole() {
   initLedger();
   initActivity({ open: openItem });
   initData({ queueErased, accountErased });
+  onKeyRejected(keyStopped);
   $('console').addEventListener('click', (event) => {
     const b = event.target.closest('[data-view]');
     if (b) showView(b.dataset.view, { focus: true });
@@ -83,16 +84,39 @@ function addForgetButton() {
   const btn = el('button', { type: 'button', class: 'side-btn', id: 'forgetKey' }, el('span', { text: 'Forget key' }));
   btn.addEventListener('click', () => {
     forgetMaster();
+    // The last queue's address is kept on the device, not in the tab: it goes with the key.
+    rememberQueue('');
     location.reload();
   });
   document.querySelector('[aria-labelledby="accountTitle"]')?.append(el('li', {}, btn));
 }
 
+// The service no longer knows the master key in this tab: it was revoked (here or from another
+// device), retired by a recovery, or its owner account was deleted. Whichever call found out, the
+// session is over: the key is dropped, the timer has nothing to ask with (it runs only while
+// signed in), and the tab is back at the gate with one notice saying why.
+function keyStopped() {
+  if (!state.keyMode || state.closed) return;
+  forgetMaster();
+  state.keyMode = false;
+  state.signedIn = false;
+  state.me = null;
+  state.slug = null;
+  state.overview = null;
+  state.newKey = null;
+  for (const id of ['itemPanel', 'factPanel']) if ($(id)?.open) $(id).close();
+  document.getElementById('forgetKey')?.closest('li')?.remove();
+  signedOutGate(el('p', { class: 'notice notice--warn', id: 'keyStopped', tabindex: '-1',
+    text: 'The master key that was in this tab no longer works and has been forgotten: it was revoked, retired by a recovery, or its owner account was deleted. Unless the account was deleted, your recovery secret gives you a new master key under "Lost your key? Recover it" below.' }));
+  $('keyStopped').focus();
+}
+
 // Signed out: the master key is the main way in; a Neorgon account is optional.
-function signedOutGate() {
+function signedOutGate(notice = null) {
   const btn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Sign in with a Neorgon account (optional)' });
   btn.addEventListener('click', (event) => NeoAuth.requireSignIn({ reason: 'Sign in to manage your Ruche queues.', invoker: event.currentTarget }));
   gate(el('div', { class: 'stack' },
+    notice,
     el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'openKeyTitle' },
       el('h2', { class: 'section__title', id: 'openKeyTitle', text: 'Open with your key' }),
       openWithKeyPanel({ onOpen: openWith })),
@@ -125,9 +149,12 @@ async function onAuth(signedIn, label) {
 async function openConsole() {
   // What this deployment serves decides what the console offers; the read never throws.
   const features = loadFeatures();
+  const withKey = state.keyMode;
   try {
     await loadMe();
   } catch (e) {
+    // The key was refused as unknown: keyStopped has already put up the gate and said why.
+    if (withKey && !state.keyMode && e.code === 'unauthorized') return;
     if (state.keyMode && (e.code === 'unauthorized' || e.code === 'forbidden')) {
       forgetMaster();
       state.keyMode = false;
@@ -140,6 +167,9 @@ async function openConsole() {
   }
   await features;
   applyFeatures();
+  // The gate is emptied, not only hidden: a master key and a recovery secret it revealed "this one
+  // time" must not stay in the page for the rest of the session.
+  $('gate').replaceChildren();
   $('gate').hidden = true;
   $('console').hidden = false;
   const slug = state.slug || pickInitialQueue();
@@ -163,8 +193,7 @@ async function queueErased(q) {
 
 // The owner account was deleted for good: nothing is left to manage, and a master key no longer
 // works. The console closes on the receipt.
-function accountErased(receipt) {
-  const hadKey = state.keyMode;
+function accountErased(receipt, { hadKey = state.keyMode } = {}) {
   if (hadKey) forgetMaster();
   // Closed for good: a later sign-in event must not draw the console over the receipt.
   state.closed = true;

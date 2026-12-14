@@ -4,14 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installDom, settle } from "./dom-shim.mjs";
 
-const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0" } });
+// neo-convex-url: the console starts only when a backend is configured (js/backend.js). With a
+// master key in the tab it never connects there: every owner call is a fetch to ruche-api-url.
+const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0", "neo-convex-url": "https://ruche-console-test.convex.cloud" } });
 sessionStorage.setItem("ruche:master", `rk_${"a".repeat(24)}`);
 
 // What the shared shim does not have, patched here and only here (tests/dom-shim.mjs is frozen).
@@ -27,6 +29,66 @@ URL.createObjectURL = (blob) => {
   return `blob:ruche-test/${savedFiles.length}`;
 };
 URL.revokeObjectURL = () => {};
+// A form: its named controls, FormData over them, and the browser's reset, which puts a text
+// field back to what its markup says (the value attribute), not to what a script once assigned.
+// Checkboxes and selects are left as they are by this reset: no test changes one before a reset.
+const controlsOf = (form) => form.querySelectorAll("input, select, textarea, button");
+Object.defineProperty(Element.prototype, "elements", {
+  configurable: true,
+  get() {
+    const named = {};
+    for (const c of controlsOf(this)) {
+      const name = c.getAttribute("name");
+      if (name && !Object.hasOwn(named, name)) named[name] = c;
+    }
+    return named;
+  },
+});
+Object.defineProperty(Element.prototype, "defaultValue", {
+  configurable: true,
+  get() { return this.localName === "textarea" ? this.textContent : this.getAttribute("value") ?? ""; },
+  set(v) {
+    if (this.localName === "textarea") this.textContent = String(v);
+    else this.setAttribute("value", String(v));
+  },
+});
+Element.prototype.reset = function reset() {
+  for (const c of controlsOf(this)) {
+    if (c.localName === "textarea" || (c.localName === "input" && c.getAttribute("type") !== "checkbox")) c.value = c.defaultValue;
+  }
+};
+globalThis.FormData = class FormData {
+  constructor(form) {
+    this.controls = controlsOf(form).filter((c) => c.localName !== "button" && c.hasAttribute("name") && !c.disabled
+      && (c.getAttribute("type") !== "checkbox" || c.checked));
+  }
+  has(name) { return this.controls.some((c) => c.getAttribute("name") === name); }
+  get(name) {
+    const c = this.controls.find((x) => x.getAttribute("name") === name);
+    return c ? String(c.value) : null;
+  }
+};
+// A select's value is its selected option's, and setting it selects that option.
+const createElement = document.createElement.bind(document);
+document.createElement = (tag) => {
+  const node = createElement(tag);
+  if (String(tag).toLowerCase() === "select") {
+    Object.defineProperty(node, "value", {
+      get() {
+        const options = this.querySelectorAll("option");
+        return (options.find((o) => o.selected) ?? options[0])?.getAttribute("value") ?? "";
+      },
+      set(v) { for (const o of this.querySelectorAll("option")) o.selected = o.getAttribute("value") === String(v); },
+    });
+  }
+  return node;
+};
+// What the whole console touches outside the document: the address bar (Forget key reloads the
+// page), cookies and a MutationObserver (the sign-in kit reads both when it starts).
+const page = { reloads: 0, intervals: [] };
+globalThis.location = { hostname: "localhost", hash: "", search: "", reload() { page.reloads += 1; } };
+document.cookie = "";
+globalThis.MutationObserver = class MutationObserver { observe() {} disconnect() {} };
 
 env.add([
   ["queueName", "h2"], ["queueMeta"], ["countsSlot"], ["itemsSlot"], ["queueStatus", "p"], ["refreshBtn", "button"],
@@ -677,6 +739,30 @@ test("a refused deletion changes nothing on the page but the message, and is dis
   assert.equal(fire.disabled, false);
 });
 
+test("a refusal the service wrote without a full stop still reads as two sentences", async () => {
+  // The service's own refusals end without one: "No such queue", and the one that quotes the
+  // confirmation it wants.
+  for (const [message, reads] of [
+    ["No such queue", /No such queue\. Nothing was deleted\.$/],
+    ["Erasing a queue cannot be undone. To go ahead, send {\"confirm\":\"q1\"}", /send \{"confirm":"q1"\}\. Nothing was deleted\.$/],
+    ["Wait a moment and try again! ", /try again! Nothing was deleted\.$/],
+  ]) {
+    await open({
+      health: HEALTH_030,
+      more: (path) => (path === "/v1/owner/queues/q1/erase" ? { ok: false, error: { code: "bad_request", message } } : undefined),
+    });
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    type(zone.querySelector("input"), "q1");
+    const fire = button(zone, "Delete for good");
+    fire.click();
+    fire.click();
+    await settle();
+    const line = zone.querySelector(".status-line").textContent;
+    assert.match(line, reads);
+    assert.doesNotMatch(line, /\.\. | {2}/);
+  }
+});
+
 test("a deletion says nothing was deleted only when the service refused it", async () => {
   const armAndFire = async () => {
     const zone = $("settingsSlot").querySelector(".danger-zone");
@@ -810,6 +896,69 @@ test("Delete my owner account needs the phrase typed and two presses, and closes
   assert.equal(link.getAttribute("download"), `ruche-erasure-${DAY}.json`);
   // The file is the service's own answer, { receipt }, with no format name of the console's making.
   assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { receipt: ownerReceipt });
+});
+
+test("the account deletion says what stays, and claims nothing that is untrue while rows are still being removed", async () => {
+  await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: [] } : undefined) });
+  await showYourData();
+  const zone = $("dataSlot").querySelector(".danger-zone").textContent;
+  // No copy of the queues: that much is true. "Of anything" was not: the receipt stays, and so
+  // does what the account's keys left with other owners.
+  assert.doesNotMatch(zone, /no copy of anything/);
+  assert.match(zone, /stop answering at once and their rows are removed in the background\. Ruche keeps no copy of them: export everything first/);
+  assert.match(zone, /What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners\./);
+  assert.match(zone, /Lines already written in another owner's event log keep the name they were written with, and any progress note, until that owner erases the queue\./);
+  assert.match(zone, /Findings another owner already accepted stay with that owner under "erased contributor"\./);
+  assert.match(zone, /Items your keys filed in another owner's team queue stay with their text under no name\./);
+  // Closed rounds and checklist ticks are not among what stays.
+  assert.doesNotMatch(zone.slice(zone.indexOf("What stays")), /round|tick/i);
+  // The queue's own block keeps its sentence: a queue takes every finding on it along.
+  await open({ health: HEALTH_030 });
+  const queueZone = $("settingsSlot").querySelector(".danger-zone").textContent;
+  assert.match(queueZone, /its rows are removed in the background\. Ruche keeps no copy: export the queue first/);
+  assert.match(queueZone, /What stays is a receipt: a hash of the queue's id/);
+
+  // The page a signed-in owner lands on: the rows are still going, and the receipt stays.
+  const signedIn = data.accountErasedPage({ ...RECEIPT, id: "er_3", kind: "owner" }, { hadKey: false }).textContent;
+  assert.doesNotMatch(signedIn, /holds nothing/);
+  assert.match(signedIn, /their rows are being removed in the background\. Your Neorgon sign-in is untouched; once the removal finishes, Ruche keeps only the receipt under it\./);
+  // With a key, the page says nothing about what Ruche holds: only that the key is gone.
+  const withKey = data.accountErasedPage({ ...RECEIPT, id: "er_3", kind: "owner" }, { hadKey: true }).textContent;
+  assert.doesNotMatch(withKey, /holds nothing|keeps only|no copy/);
+});
+
+test("the receipt shown after a queue is deleted follows the list under it once the deletion finishes", async () => {
+  const issued = { ...RECEIPT, id: "er_7", doneAt: null, counts: null };
+  const finished = { ...issued, doneAt: 1797000300000, counts: { events: 3, items: 2, queues: 1 } };
+  let listed = [issued];
+  await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: listed } : undefined) });
+  state.erased = { what: "The queue q1", receipt: issued };
+  await showYourData();
+  const notice = () => $("erasedNotice");
+  const card = () => notice().querySelector(".receipt").textContent;
+  assert.match(notice().textContent, /Its rows are being removed in the background; this is the receipt\./);
+  assert.match(card(), /Not yet: the rows are being removed in the background\./);
+  assert.match(card(), /Counted when it finishes\./);
+  assert.match($("erasuresSlot").textContent, /Deleting/);
+  // The job finishes. The console's timer reloads the list, and the card above it says the same.
+  notice().focus();
+  listed = [finished];
+  await data.refreshData({ poll: true });
+  assert.doesNotMatch($("erasuresSlot").textContent, /Deleting/);
+  assert.doesNotMatch(notice().textContent, /Not yet|being removed|Counted when it finishes/);
+  assert.match(notice().textContent, /The queue q1 is deleted for good\./);
+  assert.match(notice().textContent, /It no longer answers anywhere and its rows are removed; this is the receipt\./);
+  assert.match(card(), /Removed3 events, 2 items, 1 queues/);
+  assert.match(card(), /er_7/);
+  // The notice is the same element, so focus and a screen reader's place stay on it.
+  assert.equal(document.activeElement, notice());
+
+  // A small queue is finished before the page has drawn: the card never says "Not yet" then.
+  state.erased = { what: "The queue q1", receipt: issued };
+  await showYourData();
+  assert.doesNotMatch(notice().textContent, /Not yet|being removed/);
+  assert.match(card(), /Removed3 events, 2 items, 1 queues/);
+  state.erased = null;
 });
 
 test("the Activity sheet shows the queue's events newest first, readable, with their place in the chain", async () => {
@@ -973,6 +1122,738 @@ test("recovery sends recover: true and says that it retires the earlier master k
   panel.remove();
 });
 
+// ── The whole console, from its entry module, in the page it ships with ───────
+// Everything above drives single modules in a hand-built page. From here on the body is
+// console.html's own markup, js/console-app.js is imported the way the page imports it, and the
+// tests press what an owner presses. The key in the tab is a master key, so every call is a fetch.
+
+const PAGE_HTML = readFileSync(new URL("../console.html", import.meta.url), "utf8");
+const SELF_CLOSING = new Set(["path", "circle"]);
+
+/** Replace the hand-built body with console.html's own, element for element. */
+function mountConsolePage() {
+  const markup = /<body>([\s\S]*)<\/body>/.exec(PAGE_HTML)[1].replace(/<!--[\s\S]*?-->/g, "");
+  document.body.replaceChildren();
+  document.activeElement = document.body;
+  const stack = [document.body];
+  const token = /<\/([a-z0-9]+)>|<([a-z0-9]+)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  for (let m; (m = token.exec(markup));) {
+    if (m[1]) {
+      assert.equal(stack.pop().localName, m[1], `console.html closes <${m[1]}> where it opened it`);
+    } else if (m[2]) {
+      const node = document.createElement(m[2]);
+      for (const a of m[3].matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) node.setAttribute(a[1], a[2] ?? "");
+      stack.at(-1).append(node);
+      if (!m[4] && !SELF_CLOSING.has(m[2])) stack.push(node);
+    } else if (m[5].trim()) {
+      stack.at(-1).append(m[5]);
+    }
+  }
+  assert.equal(stack.length, 1, "console.html's body is balanced");
+}
+
+/** Every module file reached from `entry` through its relative imports. */
+function importGraph(entry) {
+  const seen = new Set();
+  const walk = (file) => {
+    if (seen.has(file.href)) return;
+    seen.add(file.href);
+    const source = readFileSync(file, "utf8");
+    for (const m of source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"](\.[^'"]+)['"]/gm)) walk(new URL(m[1], file));
+    for (const m of source.matchAll(/^\s*import\s+['"](\.[^'"]+)['"]/gm)) walk(new URL(m[1], file));
+  };
+  walk(entry);
+  return seen;
+}
+
+// A small deployment behind the whole console: one owner with a master key, one queue, one item
+// with one finding the leak check flags, and three keys. Every answer is built fresh, as a real
+// response is: the client strips `ok` from what it gets.
+const MASTER_PREFIX = "rk_aaaaaa";
+const svc = {};
+function resetService() {
+  Object.assign(svc, {
+    dead: false, // the master key stopped working: every owner route answers 401
+    queue: { id: "queue1", slug: "q1", name: "Q1", visibility: "private", verify: false, team: false, events: 3, eventHead: "c3".repeat(32) },
+    items: [{ ...ITEM, status: "review", activeClaims: 0, findings: 1, pendingFindings: 1 }],
+    finding: {
+      id: "finding1", itemId: "item1", review: "pending", visibility: "private", reviewNote: null, outcome: "answered",
+      author: "scout!abcdefghij", contributor: true, external: true, summary: "It reads the flag from the environment",
+      body: "See /Users/somebody/project and http://localhost:3000", evidence: [], assertions: [], createdAt: 1797000000000,
+    },
+    keys: [
+      { id: "key1", label: "laptop", display: "laptop", prefix: "rk_laptop", role: "owner", master: false, canPost: true, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+      { id: "key2", label: "outside scout", display: "scout!abcdefghij", prefix: "rk_scout1", role: "contributor", master: false, canPost: false, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+      { id: "key0", label: "maintainer!abcdefghij", display: "maintainer!abcdefghij", prefix: MASTER_PREFIX, role: "owner", master: true, canPost: true, queueId: null, revoked: false, lastUsedAt: null, createdAt: 1 },
+    ],
+    erasures: [],
+    more: () => undefined,
+  });
+}
+resetService();
+const UNAUTHORIZED = { ok: false, error: { code: "unauthorized", message: "Missing or unknown key" } };
+function consoleRoutes(path, init = {}) {
+  const method = init.method || "GET";
+  const body = init.body ? JSON.parse(init.body) : null;
+  const extra = svc.more(path, init, body);
+  if (extra !== undefined) return extra;
+  if (path === "/v1/health") return { ...HEALTH_030 };
+  if (path === "/v1/owners/register") return { ok: true, key: `rk_${"n".repeat(32)}`, trip: "abcdefghij", display: "maintainer!abcdefghij", recoverable: true, returning: false };
+  if (svc.dead && path.startsWith("/v1/owner/")) return structuredClone(UNAUTHORIZED);
+  if (path === "/v1/owner/me") return { ok: true, label: "maintainer!abcdefghij", keyless: true, queues: [{ ...svc.queue }] };
+  if (path === "/v1/owner/queues/q1") {
+    const counts = Object.fromEntries(["open", "in_progress", "review", "stuck", "done", "dropped"].map((st) => [st, svc.items.filter((i) => i.status === st).length]));
+    return { ok: true, queue: { ...svc.queue }, counts, items: svc.items.map((i) => ({ ...i })), total: svc.items.length, updatedAt: 1797000000000 };
+  }
+  if (path === "/v1/owner/queues/q1/claims") return { ok: true, quorum: { enabled: false, waiting: 0 } };
+  if (path === "/v1/owner/queues/queue1/items" && method === "POST") {
+    if (!(Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 10)) return { ok: false, error: { code: "invalid", message: "maxParallel must be between 1 and 10" } };
+    const number = svc.items.length + 3;
+    const item = { ...ITEM, id: `item${number}`, ref: `q1#${number}`, title: body.title, status: "open", activeClaims: 0, maxParallel: body.maxParallel };
+    svc.items.push(item);
+    return { ok: true, item: { ...item } };
+  }
+  if (path === "/v1/owner/items/item1") {
+    return { ok: true, item: { ...svc.items[0], brief: "", doneWhen: "", boundaries: "", context: "", refs: [], tags: [], steps: [], round: null, createdAt: 1 }, claims: [], findings: [structuredClone(svc.finding)], rounds: [], events: [] };
+  }
+  if (path === "/v1/owner/findings/finding1" && method === "PATCH") {
+    if (body.visibility === "public" && !body.confirm) return { ok: true, published: false, warnings: ["a home directory path", "localhost"] };
+    if (body.review) svc.finding.review = body.review;
+    if (body.visibility) svc.finding.visibility = body.visibility;
+    return { ok: true, published: svc.finding.visibility === "public" };
+  }
+  if (path === "/v1/owner/keys") return { ok: true, keys: svc.keys.map((k) => ({ ...k })) };
+  const revoke = /^\/v1\/owner\/keys\/(\w+)\/revoke$/.exec(path);
+  if (revoke && method === "POST") {
+    const key = svc.keys.find((k) => k.id === revoke[1]);
+    key.revoked = true;
+    if (key.master) svc.dead = true;
+    return { ok: true };
+  }
+  if (path === "/v1/owner/erasures") return { ok: true, erasures: svc.erasures.map((r) => ({ ...r })) };
+  return undefined;
+}
+
+/** Mount the page and import its entry module once; later tests start from the open console. */
+let consoleLoaded = null;
+function loadConsole() {
+  consoleLoaded ??= (async () => {
+    mountConsolePage();
+    resetService();
+    env.routes = consoleRoutes;
+    state.slug = null;
+    state.overview = null;
+    state.view = "queue";
+    // The health check is read once and kept; the tests above left an older deployment's in place.
+    await data.loadFeatures({ fresh: true });
+    // The console's timers (the 15 s poll among them) are kept, not started: a test runs the poll
+    // when it wants one, and nothing is left ticking when the file is done.
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = (fn, ms) => page.intervals.push({ fn, ms });
+    try {
+      await import("../js/console-app.js");
+      await settle();
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+  })();
+  return consoleLoaded;
+}
+const poll = async () => {
+  page.intervals.find((i) => i.ms === 15000).fn();
+  await settle();
+};
+const sideButton = (text) => $("console").querySelectorAll(".side-btn").find((b) => b.textContent.startsWith(text));
+
+test("the page's entry module loads every console module and opens the console with the key in the tab", async () => {
+  // A module that does not parse, or imports a name that is not there, rejects this import.
+  await loadConsole();
+  // The module the page names is the one imported here, and its graph holds every console module.
+  assert.equal(document.querySelector("script[type=\"module\"]").getAttribute("src"), "js/console-app.js");
+  const graph = importGraph(new URL("../js/console-app.js", import.meta.url));
+  const dir = new URL("../js/console/", import.meta.url);
+  const modules = readdirSync(dir).filter((name) => name.endsWith(".js"));
+  assert.ok(modules.length >= 13, "js/console/ holds the console's modules");
+  for (const name of modules) assert.ok(graph.has(new URL(name, dir).href), `js/console/${name} is reached from js/console-app.js`);
+  for (const name of ["backend.js", "ownerkey.js", "board.js", "dialogs.js", "utils.js"]) assert.ok(graph.has(new URL(`../js/${name}`, import.meta.url).href), `js/${name} is reached too`);
+  // It started: the gate is away, the queue is drawn from the page's own elements, the poll is set.
+  assert.equal($("gate").hidden, true);
+  assert.equal($("console").hidden, false);
+  assert.equal($("queueView").hidden, false);
+  assert.equal($("queueName").textContent, "Q1");
+  assert.match($("queueList").textContent, /Q1/);
+  assert.match($("itemsSlot").textContent, /Check the flag/);
+  assert.ok(sideButton("Forget key"), "key mode offers Forget key");
+  assert.deepEqual(page.intervals.map((i) => i.ms).sort((a, b) => a - b), [1000, 15000, 30000]);
+  // Each account view opens from the side without an error.
+  for (const view of ["keys", "standing", "known", "reliability", "data"]) {
+    sideButton({ keys: "Keys", standing: "Standing", known: "Known facts", reliability: "Reliability", data: "Your data" }[view]).click();
+    await settle();
+    assert.equal($(`${view}View`).hidden, false, `${view} shows`);
+    assert.equal(state.view, view);
+  }
+  assert.match($("keysSlot").textContent, /outside scout/);
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  assert.equal(state.view, "queue");
+});
+
+// What a browser does with Enter on the element that has the focus: a keydown there and, unless a
+// handler prevented it, a click of that element if it is a button that is switched on. A key held
+// down sends the keydown again and again with `repeat` set.
+function pressEnter({ repeat = false } = {}) {
+  const at = document.activeElement;
+  const down = new Event("keydown", { bubbles: true });
+  down.key = "Enter";
+  down.repeat = repeat;
+  at.dispatchEvent(down);
+  if (down.defaultPrevented || at.localName !== "button" || at.disabled) return;
+  const click = new Event("click", { bubbles: true });
+  click.detail = 0;
+  at.dispatchEvent(click);
+}
+async function holdEnter(repeats = 3) {
+  pressEnter();
+  await settle();
+  for (let n = 0; n < repeats; n++) {
+    pressEnter({ repeat: true });
+    await settle();
+  }
+}
+// The second click of a double click: it lands on whatever is under the pointer by then, with detail 2.
+async function secondClick(node) {
+  if (!node.disabled) {
+    const click = new Event("click", { bubbles: true });
+    click.detail = 2;
+    node.dispatchEvent(click);
+  }
+  await settle();
+}
+async function openItemPanel() {
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  $("itemsSlot").querySelector("[data-item]").click();
+  await settle();
+  return $("itemPanel");
+}
+const reviews = () => callsTo("/v1/owner/findings/finding1").map((c) => c.body);
+
+test("a held Enter or a double click on Publish never carries through the leak warning", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  const before = reviews().length;
+  button(panel, "Publish").focus();
+  await holdEnter();
+  // One request, the one the warning answered. Nothing was sent with confirm.
+  assert.deepEqual(reviews().slice(before), [{ review: "accepted", visibility: "public" }]);
+  const warning = panel.querySelector(".notice--warn");
+  assert.match(warning.textContent, /may leak something private.*a home directory path.*localhost/);
+  // The warning itself has the focus, not a button the key still held down would press.
+  assert.equal(document.activeElement, warning);
+  assert.equal(warning.getAttribute("tabindex"), "-1");
+  // On the confirming button a repeated key is refused, and so is the second click of a double click.
+  const anyway = button(panel, "Publish anyway");
+  anyway.focus();
+  pressEnter({ repeat: true });
+  await settle();
+  await secondClick(anyway);
+  assert.equal(reviews().length, before + 1);
+  assert.equal(svc.finding.visibility, "private");
+  // Keep it private puts the warning away and says so.
+  button(panel, "Keep it private").click();
+  assert.equal(panel.querySelector(".notice--warn"), null);
+  assert.match(panel.textContent, /Kept private\./);
+
+  // Two decisions publish: Publish, then one press of Publish anyway.
+  button(panel, "Publish").click();
+  await settle();
+  button(panel, "Publish anyway").focus();
+  pressEnter();
+  await settle();
+  assert.deepEqual(reviews().slice(before + 1), [{ review: "accepted", visibility: "public" }, { review: "accepted", visibility: "public", confirm: true }]);
+  assert.equal(svc.finding.visibility, "public");
+
+  // Unpublish now sits where Publish was, and the other way round after it. The second click of a
+  // double click lands on whichever took the place, and is not a decision either way.
+  const sent = reviews().length;
+  await secondClick(button(panel, "Unpublish"));
+  assert.equal(reviews().length, sent);
+  button(panel, "Unpublish").click();
+  await settle();
+  await secondClick(button(panel, "Publish"));
+  assert.deepEqual(reviews().slice(sent), [{ visibility: "private" }]);
+  assert.equal(svc.finding.visibility, "private");
+  panel.close();
+});
+
+test("a held Enter or a double click on Revoke arms it and revokes nothing; a second decision revokes once", async () => {
+  await loadConsole();
+  resetService();
+  const keys = await import("../js/console/keys.js");
+  sideButton("Keys").click();
+  await settle();
+  const revokes = () => env.calls.filter((c) => /^\/v1\/owner\/keys\/\w+\/revoke$/.test(c.path));
+  const before = revokes().length;
+  const revoke = (label) => $("keysSlot").querySelectorAll("button").find((b) => new RegExp(`evoke ${label}$`).test(b.getAttribute("aria-label") || ""));
+  // Every key that is not revoked has the button, the master key of this tab among them.
+  for (const label of ["laptop", "outside scout", "maintainer!abcdefghij"]) assert.ok(revoke(label), `Revoke ${label}`);
+
+  for (const label of ["laptop", "maintainer!abcdefghij"]) {
+    // Enter held down: the first keydown arms, and the key's repeats are refused.
+    const b = revoke(label);
+    b.focus();
+    await holdEnter();
+    assert.equal(revokes().length, before, `${label}: a held Enter sends nothing`);
+    assert.equal(b.textContent, "Confirm revoke");
+    assert.equal(b.getAttribute("aria-label"), `Confirm: revoke ${label}`);
+    assert.match($("keysSlot").textContent, new RegExp(`Press again within \\d+ seconds to revoke ${label}\\.`));
+    // Focus leaving the button disarms it.
+    b.dispatchEvent(new Event("blur"));
+    assert.equal(b.textContent, "Revoke");
+    assert.equal(b.getAttribute("aria-label"), `Revoke ${label}`);
+    assert.match($("keysSlot").textContent, /Disarmed\. Nothing was revoked\./);
+    // A double click: the first click arms, the second is not a second decision.
+    b.click();
+    await secondClick(b);
+    assert.equal(revokes().length, before, `${label}: a double click sends nothing`);
+    assert.equal(b.textContent, "Confirm revoke");
+    b.dispatchEvent(new Event("blur"));
+  }
+
+  // Left armed with nobody pressing again, it goes back by itself.
+  const wait = keys.arming.ms;
+  try {
+    keys.arming.ms = 20;
+    const b = revoke("outside scout");
+    b.click();
+    assert.equal(b.textContent, "Confirm revoke");
+    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    assert.equal(b.textContent, "Revoke");
+    assert.match($("keysSlot").textContent, /Nothing was revoked\./);
+    assert.equal(revokes().length, before);
+  } finally {
+    keys.arming.ms = wait;
+  }
+
+  // Two presses, two decisions: one request, and the row reads Revoked.
+  revoke("laptop").click();
+  revoke("laptop").click();
+  await settle();
+  assert.deepEqual(revokes().slice(before).map((c) => [c.method, c.path]), [["POST", "/v1/owner/keys/key1/revoke"]]);
+  assert.equal(revoke("laptop"), undefined);
+  assert.match($("keysSlot").textContent, /Revoked/);
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
+test("the second click of a double click on a team member's Remove does not remove the next member", async () => {
+  await loadConsole();
+  resetService();
+  // Remove has no second step. After it the list is drawn again, and the next member's Remove is
+  // where the pressed one was.
+  const members = [{ who: "trip:aaaaaaaaaa", display: "ada!aaaaaaaaaa", joinedAt: 1 }, { who: "trip:bbbbbbbbbb", display: "bob!bbbbbbbbbb", joinedAt: 1 }, { who: "trip:cccccccccc", display: "cyd!cccccccccc", joinedAt: 1 }];
+  svc.queue.team = true;
+  svc.more = (path, init, body) => {
+    if (path === "/v1/owner/queues/queue1/members") return { ok: true, members: members.map((m) => ({ ...m })), passMisses: 0, passMaxMisses: 10, locked: false };
+    if (path === "/v1/owner/queues/queue1/members/remove") {
+      members.splice(members.findIndex((m) => m.who === body.who), 1);
+      return { ok: true };
+    }
+    return undefined;
+  };
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const removes = () => $("membersSlot").querySelectorAll("button[data-who]");
+  assert.equal(removes().length, 3);
+  const before = callsTo("/v1/owner/queues/queue1/members/remove").length;
+  removes()[0].click();
+  await settle();
+  assert.equal(removes().length, 2);
+  await secondClick(removes()[0]);
+  assert.deepEqual(callsTo("/v1/owner/queues/queue1/members/remove").slice(before).map((c) => c.body), [{ who: "trip:aaaaaaaaaa" }]);
+  assert.deepEqual(members.map((m) => m.display), ["bob!bbbbbbbbbb", "cyd!cccccccccc"]);
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
+test("Add item works a second time: the form goes back to what it was drawn with", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const form = $("addItemSlot").querySelector("form");
+  const status = form.querySelector(".status-line");
+  // The stand-in keeps a value as it was assigned; a browser's input holds it as text.
+  assert.equal(String(form.elements.maxParallel.value), "1");
+  const before = callsTo("/v1/owner/queues/queue1/items").length;
+  for (const title of ["First item", "Second item"]) {
+    form.elements.title.value = title;
+    form.elements.brief.value = `What ${title} is about`;
+    form.dispatchEvent(new Event("submit"));
+    await settle();
+    assert.match(status.textContent, /^Added q1#\d+\.$/, `${title} is added`);
+    // What the owner typed is cleared, and what the form came with is back.
+    assert.equal(form.elements.title.value, "");
+    assert.equal(form.elements.brief.value, "");
+    assert.equal(String(form.elements.maxParallel.value), "1");
+  }
+  assert.deepEqual(callsTo("/v1/owner/queues/queue1/items").slice(before).map((c) => [c.body.title, c.body.maxParallel]), [["First item", 1], ["Second item", 1]]);
+  assert.match($("itemsSlot").textContent, /First item/);
+  assert.match($("itemsSlot").textContent, /Second item/);
+});
+
+test("Delete for good names the queue and counts its items as they are now, not as they were when it was opened", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const what = () => $("eraseQueueWhat").textContent;
+  assert.match(what(), /^Deletes Q1 and its 1 item, with every finding/);
+  // The owner types the confirmation and arms the button, then the queue changes under the page:
+  // an agent files an item, and the queue is renamed from another tab.
+  type($("eraseQueueConfirm"), "q1");
+  const fire = button($("settingsSlot"), "Delete for good");
+  fire.click();
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+  svc.items.push({ ...ITEM, id: "item9", ref: "q1#9", title: "Filed while the page was open", status: "open" });
+  svc.queue.name = "Q1 renamed";
+  await poll();
+  assert.equal($("queueName").textContent, "Q1 renamed");
+  assert.match(what(), /^Deletes Q1 renamed and its 2 items, with every finding/);
+  // Nothing the owner did was thrown away to say so.
+  assert.equal($("eraseQueueConfirm").value, "q1");
+  assert.equal(fire.isConnected, true);
+  assert.equal(fire.textContent, "Confirm: delete q1 for good");
+  assert.equal(fire.dataset.armed, "1");
+  // A status chip draws the overview again too, and the count holds.
+  $("countsSlot").querySelector("button[data-status]").click();
+  assert.match(what(), /and its 2 items,/);
+  $("countsSlot").querySelector("button[data-status]").click();
+  button($("settingsSlot"), "Cancel").click();
+});
+
+const OTHER_MASTER = `rk_${"m".repeat(32)}`;
+/** From the gate: paste a master key and open. */
+async function openWithKey(key) {
+  type($("ownerKeyInput"), key);
+  $("ownerKeyInput").closest("form").dispatchEvent(new Event("submit"));
+  await settle();
+}
+
+test("when the master key in the tab stops working, the console goes back to the gate, says so, and forgets the key", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  assert.equal(panel.open, true);
+  assert.equal(state.keyMode, true);
+  assert.ok(sessionStorage.getItem("ruche:master"));
+  // The key is revoked from another device, or retired by a recovery there. The next owner call
+  // of any kind is answered 401: here it is the console's own timer.
+  svc.dead = true;
+  await poll();
+  assert.equal($("console").hidden, true);
+  assert.equal($("gate").hidden, false);
+  assert.equal(panel.open, false, "no dialog is left over the gate");
+  // The key is gone from the tab, and from what the console remembers.
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+  assert.equal(state.keyMode, false);
+  assert.equal(state.signedIn, false);
+  assert.equal(state.me, null);
+  assert.equal(sideButton("Forget key"), undefined);
+  // One plain notice, with the focus on it, above the three ways back in.
+  const note = $("keyStopped");
+  assert.match(note.textContent, /^The master key that was in this tab no longer works and has been forgotten: it was revoked, retired by a recovery, or its owner account was deleted\./);
+  assert.match(note.textContent, /Unless the account was deleted, your recovery secret gives you a new master key under "Lost your key\? Recover it" below\.$/);
+  assert.equal(document.activeElement, note);
+  assert.equal($("gate").querySelectorAll("#keyStopped").length, 1);
+  for (const id of ["ownerKeyInput", "ownerName", "ownerRecoverSecret"]) assert.ok($(id), `${id} is offered`);
+  assert.match($("gate").textContent, /Lost your key\? Recover it/);
+  // With no key there is nothing to ask with: the timer goes quiet.
+  const asked = env.calls.length;
+  await poll();
+  await poll();
+  assert.equal(env.calls.length, asked);
+
+  // A key that is refused the moment the console opens with it lands on the same notice, not on a
+  // bare "Missing or unknown key".
+  let reads = 0;
+  svc.dead = false;
+  svc.more = (path) => (path === "/v1/owner/me" && ++reads === 2 ? structuredClone(UNAUTHORIZED) : undefined);
+  await openWithKey(OTHER_MASTER);
+  assert.equal(reads, 2);
+  assert.equal($("console").hidden, true);
+  assert.match($("keyStopped").textContent, /no longer works and has been forgotten/);
+  assert.doesNotMatch($("gate").textContent, /Missing or unknown key/);
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+
+  // A key that works opens the console again.
+  svc.more = () => undefined;
+  await openWithKey(OTHER_MASTER);
+  assert.equal($("gate").hidden, true);
+  assert.equal($("console").hidden, false);
+  assert.equal(sessionStorage.getItem("ruche:master"), OTHER_MASTER);
+  assert.equal(state.keyMode, true);
+  assert.ok(sideButton("Forget key"));
+  assert.equal($("queueName").textContent, "Q1");
+  // And the timer asks again.
+  const again = env.calls.length;
+  await poll();
+  assert.ok(env.calls.length > again);
+});
+
+test("once the console opens, the gate keeps nothing: no revealed master key, no recovery secret, no notice", async () => {
+  await loadConsole();
+  resetService();
+  // Back at the gate, as after a key that stopped working.
+  svc.dead = true;
+  await poll();
+  svc.dead = false;
+  assert.equal($("gate").hidden, false);
+  // Get an owner key: the once-only reveal shows the master key and the recovery secret made here.
+  $("ownerName").closest("form").dispatchEvent(new Event("submit"));
+  await settle();
+  const sent = callsTo("/v1/owners/register").at(-1).body;
+  const key = $("ownerMasterKey");
+  const secret = $("ownerRecovery");
+  assert.equal(key.value, `rk_${"n".repeat(32)}`);
+  assert.equal(secret.value, sent.tripSecret);
+  assert.ok(secret.value.length >= 40);
+  // Neither field is offered to the browser's own memory of form values.
+  for (const input of [key, secret]) assert.equal(input.getAttribute("autocomplete"), "off");
+  button($("gate"), "Open the console with this key").click();
+  await settle();
+  assert.equal($("console").hidden, false);
+  assert.equal($("gate").hidden, true);
+  // The reveal said "This is the only time these are shown". The page no longer holds either.
+  assert.equal($("gate").childNodes.length, 0);
+  assert.equal($("ownerMasterKey"), null);
+  assert.equal($("ownerRecovery"), null);
+  assert.equal($("keyStopped"), null);
+  const held = document.querySelectorAll("input, textarea").map((n) => String(n.value));
+  assert.equal(held.some((v) => v.includes(sent.tripSecret) || v.includes(key.value)), false);
+  // The key itself is where the tab keeps it, and nowhere else.
+  assert.equal(sessionStorage.getItem("ruche:master"), `rk_${"n".repeat(32)}`);
+});
+
+// Where the keyboard is after a dialog closes. The list behind an open dialog is drawn again by
+// every action in it and by the console's timer, which replaces the button the dialog came from.
+const rowFor = (id) => $("itemsSlot").querySelectorAll("button").find((b) => b.dataset.item === id);
+const focusedRow = () => {
+  const at = document.activeElement;
+  return at?.isConnected && at.localName === "button" ? at.dataset.item ?? null : null;
+};
+
+test("closing the item panel puts the keyboard back on the item's row, even after the list was drawn again", async () => {
+  await loadConsole();
+  resetService();
+  svc.items.push({ ...ITEM, id: "item2", ref: "q1#4", title: "A second item", status: "open" });
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const panel = $("itemPanel");
+  const openFromRow = async () => {
+    const opener = rowFor("item1");
+    opener.focus();
+    opener.click();
+    await settle();
+    assert.equal(panel.open, true);
+    return opener;
+  };
+
+  // Closed at once: the row it came from is still there, and gets the focus back.
+  const first = await openFromRow();
+  panel.close();
+  assert.equal(document.activeElement, first);
+
+  // Open for one turn of the timer: the table was drawn again, and the opener is gone.
+  const second = await openFromRow();
+  await poll();
+  assert.equal(second.isConnected, false);
+  panel.close();
+  assert.equal(focusedRow(), "item1");
+  assert.equal(document.activeElement, rowFor("item1"));
+
+  // With the focus on a row and no dialog open, the timer's next draw keeps it on that row.
+  await poll();
+  assert.equal(focusedRow(), "item1");
+  rowFor("item2").focus();
+  await poll();
+  assert.equal(focusedRow(), "item2");
+
+  // The same after an action in the panel: Refresh draws the list the way an action does.
+  const third = await openFromRow();
+  $("refreshBtn").click();
+  await settle();
+  assert.equal(third.isConnected, false);
+  panel.close();
+  assert.equal(focusedRow(), "item1");
+
+  // The item is no longer in the list when the panel closes: the queue's heading takes the focus.
+  await openFromRow();
+  svc.items.shift();
+  await poll();
+  panel.close();
+  assert.equal(document.activeElement, $("queueName"));
+});
+
+test("pressing a status chip, or a turn of the timer, leaves the keyboard on that chip", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const chip = (status) => $("countsSlot").querySelectorAll("button").find((b) => b.dataset.status === status);
+  // The chips are drawn again on every press: the one pressed is replaced by its pressed twin.
+  const first = chip("review");
+  first.focus();
+  first.click();
+  assert.equal(first.isConnected, false);
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(chip("review").getAttribute("aria-pressed"), "true");
+  await poll();
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(document.activeElement.isConnected, true);
+  chip("review").click();
+  assert.equal(document.activeElement, chip("review"));
+  assert.equal(chip("review").getAttribute("aria-pressed"), "false");
+});
+
+test("closing the fact panel puts the keyboard back on what opened it, even after that was drawn again", async () => {
+  await loadConsole();
+  resetService();
+  const fact = { ...ownerView.fact, id: "fact1" };
+  const facts = [{ ...fact }, { ...fact, id: "fact2", text: "A second fact" }];
+  svc.finding.assertions = [{ position: 0, kind: "observation", text: "The flag defaults to off", anchor: "anchored", evidence: [], factId: "fact1", reused: true, check: "reused", verdicts: [], votes: 0, from: [] }];
+  // What the list leaves out, as a status filter does once a fact's status has changed.
+  const unlisted = new Set();
+  svc.more = (path, init, body) => {
+    if (path.startsWith("/v1/owner/known?")) return { ok: true, facts: facts.filter((f) => !unlisted.has(f.id)).map((f) => ({ ...f })) };
+    const one = /^\/v1\/owner\/known\/(\w+)$/.exec(path);
+    if (one && init.method === "PATCH") {
+      facts.find((f) => f.id === one[1]).status = body.action === "retire" ? "retired" : "live";
+      return { ok: true };
+    }
+    if (one) return { ok: true, fact: { ...facts.find((f) => f.id === one[1]) }, justifications: [] };
+    return undefined;
+  };
+  const panel = $("factPanel");
+  const factRow = (id) => $("knownSlot").querySelectorAll("button").find((b) => b.dataset.fact === id);
+
+  // From the Known facts list.
+  sideButton("Known facts").click();
+  await settle();
+  const opener = factRow("fact1");
+  opener.focus();
+  opener.click();
+  await settle();
+  assert.equal(panel.open, true);
+  // Retire it: the panel reloads and the list behind it is drawn again.
+  button(panel, "Retire").click();
+  await settle();
+  assert.equal(opener.isConnected, false);
+  panel.close();
+  assert.equal(document.activeElement, factRow("fact1"));
+  assert.equal(document.activeElement.isConnected, true);
+  // The fact is not in the list any more when the panel closes: the view's heading takes the focus.
+  factRow("fact1").click();
+  await settle();
+  unlisted.add("fact1");
+  button(panel, "Restore").click();
+  await settle();
+  assert.equal(factRow("fact1"), undefined);
+  panel.close();
+  assert.equal(document.activeElement, $("knownTitle"));
+  unlisted.clear();
+
+  // From an item's finding: the fact panel opens over the item panel.
+  const item = await openItemPanel();
+  const reused = () => item.querySelectorAll("button").find((b) => b.textContent === "Open the known fact it reused");
+  const from = reused();
+  from.focus();
+  from.click();
+  await settle();
+  assert.equal(panel.open, true);
+  // One turn of the timer draws the item panel again, and the button under the fact panel is new.
+  await poll();
+  assert.equal(from.isConnected, false);
+  panel.close();
+  assert.equal(document.activeElement, reused());
+  assert.equal(document.activeElement.isConnected, true);
+  item.close();
+});
+
+test("Forget key forgets the address of the last queue too, and reloads the page", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  // The last queue opened is kept on the device so the console opens on it next time. A private
+  // or team queue's address is half of what joins it, and must not outlive the session.
+  assert.equal(localStorage.getItem("ruche-site:last-queue"), "q1");
+  const key = sessionStorage.getItem("ruche:master");
+  const reloads = page.reloads;
+  try {
+    sideButton("Forget key").click();
+    assert.equal(sessionStorage.getItem("ruche:master"), null);
+    assert.equal(localStorage.getItem("ruche-site:last-queue") || "", "");
+    assert.equal(page.reloads, reloads + 1);
+  } finally {
+    // A browser would now load the page afresh. The tests after this one go on with the key.
+    sessionStorage.setItem("ruche:master", key);
+  }
+});
+
+// Keep this test last among those that drive the whole console: it closes it for good.
+test("an owner account deleted with a key closes on the key's own page, whatever a refused poll did first", async () => {
+  await loadConsole();
+  resetService();
+  // The key dies the moment the service accepts the deletion, and the console's timer may ask
+  // with it before the deletion's own answer is read. Here it does: the timer's 401 comes first.
+  svc.erasures = [{ ...RECEIPT, id: "er_5", doneAt: null }];
+  svc.more = (path, init) => {
+    if (path === "/v1/owner/erase" && init.method === "POST") {
+      svc.dead = true;
+      return { ok: true, receipt: { ...RECEIPT, id: "er_9", kind: "owner" } };
+    }
+    return undefined;
+  };
+  sideButton("Your data").click();
+  await settle();
+  const zone = $("dataSlot").querySelector(".danger-zone");
+  type(zone.querySelector("input"), "erase my account");
+  const fire = button(zone, "Delete my owner account");
+  fire.click();
+  const answered = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const res = await realFetch(url, init);
+    const path = new URL(url).pathname;
+    if (path === "/v1/owner/erase") await settle(3);
+    answered.push(path);
+    return res;
+  };
+  try {
+    fire.click();
+    page.intervals.find((i) => i.ms === 15000).fn();
+    await settle();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(answered, ["/v1/owner/erasures", "/v1/owner/erase"]);
+  const closed = $("accountErased");
+  assert.ok(closed, "the console closes on the receipt");
+  assert.match(closed.textContent, /The master key that was in this tab no longer works and has been forgotten\./);
+  assert.doesNotMatch(closed.textContent, /Neorgon sign-in/);
+  assert.match(closed.textContent, /the key that could ask for it is gone/);
+  assert.equal($("keyStopped"), null);
+  assert.equal(document.activeElement, closed);
+  assert.equal(sessionStorage.getItem("ruche:master"), null);
+  // The console is closed for good in this tab, as it is in a browser until the page is loaded
+  // again: this is the last test that drives it.
+  assert.equal(state.closed, true);
+  assert.equal($("console").hidden, true);
+});
+
 // ── The page itself ───────────────────────────────────────────────────────────
 
 test("console.html carries the version, the storage line and what the page loads, and offers nothing by itself", () => {
@@ -992,4 +1873,17 @@ test("console.html carries the version, the storage line and what the page loads
   for (const id of ["activitySheet", "activitySlot", "dataView", "dataTitle", "dataSlot"]) assert.ok(html.includes(`id="${id}"`), `#${id}`);
   assert.match(html, /data-view="data"/);
   assert.ok(!html.includes("\u2014"), "no em dash");
+});
+
+test("a long name with no spaces wraps inside its heading and inside the delete block", () => {
+  // Layout is checked in a browser (a 60 character name at 390 px). This holds the two rules that
+  // make it fit: a queue's name is free text and may be one unbroken run of characters.
+  const rule = (file, selector) => {
+    const css = readFileSync(new URL(`../css/${file}`, import.meta.url), "utf8");
+    const at = css.indexOf(`\n${selector} {`);
+    assert.ok(at >= 0, `${file} has ${selector}`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  assert.match(rule("style.css", ".section__title"), /overflow-wrap:\s*anywhere/);
+  assert.match(rule("ruche.css", ".danger-zone"), /overflow-wrap:\s*anywhere/);
 });

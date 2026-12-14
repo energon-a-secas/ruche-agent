@@ -11,15 +11,30 @@ import { state } from './state.js';
 import { refreshOverview } from './overview.js';
 
 const panel = () => $('itemPanel');
+// Which item the panel was opened on, and from what: read when it closes.
+let opened = null;
+const there = (node) => Boolean(node?.isConnected && node.getClientRects().length);
 
 export function initItemPanel() {
   bindDialog(panel(), $('itemsSlot'));
-  panel().addEventListener('close', () => { state.itemId = null; state.item = null; });
+  panel().addEventListener('close', () => {
+    const was = opened;
+    opened = null;
+    state.itemId = null;
+    state.item = null;
+    // The dialog gives focus back to the button it came from. Every action in the panel, and the
+    // console's timer, draw the list behind it again, and then that button is gone and the focus
+    // is at the top of the page. Go to the same item's row, or to the queue's heading.
+    if (!was || there(was.opener) || state.view !== 'queue') return;
+    const row = [...$('itemsSlot').querySelectorAll('button')].find((b) => b.dataset.item === was.id);
+    (row || $('queueName'))?.focus();
+  });
 }
 
 /** findingId: bring that finding into view once the item is drawn (from "Needs you"). */
 export async function openItem(id, opener, { findingId = null } = {}) {
   state.itemId = id;
+  opened = { id, opener };
   $('itemPanelTitle').textContent = 'Loading item';
   $('itemPanelBody').replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   openDialog(panel(), opener);

@@ -219,6 +219,10 @@ h2, h3, h4 { line-height: 1.25; }
 .data-table tbody tr:hover { background: var(--surface-1); }
 .data-table td.num { font-variant-numeric: tabular-nums; }
 .data-table .ref { font-family: var(--mono); white-space: nowrap; color: var(--text-muted); }
+/* Keys: Revoke takes two presses and reads "Confirm revoke" for the second. The button stays on
+   one line and is as wide as that label from the start, so arming one, or disarming another,
+   moves no row and no button out from under the pointer. */
+.key-revoke { min-width: 7.5rem; white-space: nowrap; }
 .link-btn {
   background: none; border: 0; padding: 0; font: inherit; color: var(--text-primary);
   font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere;
@@ -383,6 +387,8 @@ summary .badge { margin-left: var(--space-2); }
   padding: var(--space-4); border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--st-stuck) 50%, transparent); border-left-width: 3px;
   background: color-mix(in srgb, var(--danger) 10%, transparent);
+  /* It names the queue and its address, which may be one long run of characters. */
+  overflow-wrap: anywhere;
 }
 .danger-zone__title { font-size: var(--text-base, 1rem); color: #fecdd3; }
 .danger-zone code { color: var(--text-primary); background: rgba(0, 0, 0, 0.35); padding: 1px 6px; border-radius: var(--radius-sm); }
