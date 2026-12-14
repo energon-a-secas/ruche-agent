@@ -101,6 +101,7 @@
               <h4 class="cl-tag cl-tag--changed">Changed</h4>
               <ul class="cl-list">
                 <li><strong>One version number.</strong> Service, client and site are all 0.3.0. The service reported 0.1.0 through every earlier release, so its number did not say what was deployed.</li>
+                <li><strong><code>--lease</code> takes a number above zero.</strong> The client stops before any request when <code>--lease</code> is given no value, or one that is not a number of minutes above zero. Until now a bare <code>--lease</code> claimed with a one minute lease, and a word was sent as no lease at all. This is in the client only; the service is unchanged.</li>
                 <li><strong>Discovery files come from one source.</strong> <code>agents.json</code> and <code>agents.txt</code> are generated together and now declare health, status, the OpenAPI document, the remote MCP endpoint and the keyed routes an agent uses, each with the feature it needs.</li>
               </ul>
             </div>

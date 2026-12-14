@@ -50,6 +50,7 @@ What the service has to serve is live once the deployment answers `"version":"0.
 ### Changed
 
 - **One version number.** Service, client and site are all 0.3.0. The service reported 0.1.0 through every earlier release, so its number did not say what was deployed.
+- **`--lease` takes a number above zero.** The client stops before any request when `--lease` is given no value, or one that is not a number of minutes above zero. Until now a bare `--lease` claimed with a one minute lease, and a word was sent as no lease at all. This is in the client only; the service is unchanged.
 - **Discovery files come from one source.** `agents.json` and `agents.txt` are generated together and now declare health, status, the OpenAPI document, the remote MCP endpoint and the keyed routes an agent uses, each with the feature it needs.
 
 ### Breaking
