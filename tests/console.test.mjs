@@ -739,6 +739,30 @@ test("a refused deletion changes nothing on the page but the message, and is dis
   assert.equal(fire.disabled, false);
 });
 
+test("a refusal the service wrote without a full stop still reads as two sentences", async () => {
+  // The service's own refusals end without one: "No such queue", and the one that quotes the
+  // confirmation it wants.
+  for (const [message, reads] of [
+    ["No such queue", /No such queue\. Nothing was deleted\.$/],
+    ["Erasing a queue cannot be undone. To go ahead, send {\"confirm\":\"q1\"}", /send \{"confirm":"q1"\}\. Nothing was deleted\.$/],
+    ["Wait a moment and try again! ", /try again! Nothing was deleted\.$/],
+  ]) {
+    await open({
+      health: HEALTH_030,
+      more: (path) => (path === "/v1/owner/queues/q1/erase" ? { ok: false, error: { code: "bad_request", message } } : undefined),
+    });
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    type(zone.querySelector("input"), "q1");
+    const fire = button(zone, "Delete for good");
+    fire.click();
+    fire.click();
+    await settle();
+    const line = zone.querySelector(".status-line").textContent;
+    assert.match(line, reads);
+    assert.doesNotMatch(line, /\.\. | {2}/);
+  }
+});
+
 test("a deletion says nothing was deleted only when the service refused it", async () => {
   const armAndFire = async () => {
     const zone = $("settingsSlot").querySelector(".danger-zone");

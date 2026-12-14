@@ -225,7 +225,9 @@ function refusal(e) {
   if (e?.code === 'offline' || e?.code === 'error') {
     return 'No answer came back from the service, so this page cannot tell whether the deletion went through. Reload the page and look before you try again.';
   }
-  return `${e?.message || 'The request failed.'} Nothing was deleted.`;
+  // The service writes its refusals without a closing full stop ("No such queue").
+  const why = String(e?.message || '').trim() || 'The request failed.';
+  return `${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was deleted.`;
 }
 
 /**
