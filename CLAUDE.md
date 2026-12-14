@@ -59,8 +59,9 @@ runner, the skills, the docs and the edge Worker. The ledger service is the priv
   table in `index.html` is checked against `js/site/channel-data.js` by the gate itself.
 - **A breaking change is announced before it ships.** It goes into `CHANGELOG.md` first, under
   the upcoming entry and in the notice table, and the service is deployed after the notice
-  period. What counts as breaking: `docs/API.md`, "Versioning". The release order, and why the
-  edge and the site go before the service, is in `docs/LAUNCH.md`.
+  period. What counts as breaking: `docs/API.md`, "Versioning". The release order is in
+  `docs/LAUNCH.md`, with why this repository's pull request is merged first and why the site
+  and the edge go out before the service.
 - **Never put service source here.** No `convex/`, no keys, no `.env*`. This repo is public.
 - **The landing page is standalone.** `index.html` uses `css/site.css` and `js/site/` only: no
   Neorgon header, footer or base CSS, no inline script, and it reads the public API over `fetch`
