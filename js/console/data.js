@@ -374,9 +374,13 @@ function eraseAccountControl() {
     what: [
       el('p', { class: 'small', text: 'Deletes every queue you own with everything in it, as Delete for good does for one queue; then your keys, the standing you hold on contributors, your reliability numbers and your private known facts.' }),
       el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
+        ' Your queues stop answering at once and their rows are removed in the background. Ruche keeps no copy of them: export everything first if you want any of it.',
         keyMode()
-          ? ' The master key in this tab stops working with the rest, so this page closes on the receipt: save it there. Ruche keeps no copy of anything: export everything first if you want any of it.'
-          : ' Your Neorgon sign-in is not part of Ruche and stays as it is. Ruche keeps no copy of anything: export everything first if you want any of it.'),
+          ? ' The master key in this tab stops working with the rest, so this page closes on the receipt: save it there.'
+          : ' Your Neorgon sign-in is not part of Ruche and stays as it is.'),
+      // What an erase leaves, in the one wording every page follows (docs/DESIGN.md of the
+      // service, "What stays"). An owner's keys may have worked on other owners' queues.
+      el('p', { class: 'small muted', text: 'What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners. Lines already written in another owner\'s event log keep the name they were written with, and any progress note, until that owner erases the queue. Findings another owner already accepted stay with that owner under "erased contributor". Items your keys filed in another owner\'s team queue stay with their text under no name.' }),
     ],
     phrase: ACCOUNT_PHRASE,
     typeLabel: 'To arm, type:',
@@ -568,7 +572,7 @@ export function accountErasedPage(receipt, { hadKey = false } = {}) {
     el('h2', { class: 'section__title', id: 'accountErasedTitle', text: 'Your owner account is deleted for good' }),
     el('p', { text: hadKey
       ? 'Your queues no longer answer anywhere and their rows are being removed in the background. The master key that was in this tab no longer works and has been forgotten.'
-      : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; Ruche holds nothing under it now.' }),
+      : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; once the removal finishes, Ruche keeps only the receipt under it.' }),
     receiptCard(receipt),
     // Only the key-mode half is known here: the key that could ask for the receipt again is gone.
     // What a signed-in owner can still list afterwards is the service's to say, so nothing is claimed.

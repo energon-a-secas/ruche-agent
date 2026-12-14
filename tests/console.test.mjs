@@ -898,6 +898,35 @@ test("Delete my owner account needs the phrase typed and two presses, and closes
   assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { receipt: ownerReceipt });
 });
 
+test("the account deletion says what stays, and claims nothing that is untrue while rows are still being removed", async () => {
+  await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: [] } : undefined) });
+  await showYourData();
+  const zone = $("dataSlot").querySelector(".danger-zone").textContent;
+  // No copy of the queues: that much is true. "Of anything" was not: the receipt stays, and so
+  // does what the account's keys left with other owners.
+  assert.doesNotMatch(zone, /no copy of anything/);
+  assert.match(zone, /stop answering at once and their rows are removed in the background\. Ruche keeps no copy of them: export everything first/);
+  assert.match(zone, /What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners\./);
+  assert.match(zone, /Lines already written in another owner's event log keep the name they were written with, and any progress note, until that owner erases the queue\./);
+  assert.match(zone, /Findings another owner already accepted stay with that owner under "erased contributor"\./);
+  assert.match(zone, /Items your keys filed in another owner's team queue stay with their text under no name\./);
+  // Closed rounds and checklist ticks are not among what stays.
+  assert.doesNotMatch(zone.slice(zone.indexOf("What stays")), /round|tick/i);
+  // The queue's own block keeps its sentence: a queue takes every finding on it along.
+  await open({ health: HEALTH_030 });
+  const queueZone = $("settingsSlot").querySelector(".danger-zone").textContent;
+  assert.match(queueZone, /its rows are removed in the background\. Ruche keeps no copy: export the queue first/);
+  assert.match(queueZone, /What stays is a receipt: a hash of the queue's id/);
+
+  // The page a signed-in owner lands on: the rows are still going, and the receipt stays.
+  const signedIn = data.accountErasedPage({ ...RECEIPT, id: "er_3", kind: "owner" }, { hadKey: false }).textContent;
+  assert.doesNotMatch(signedIn, /holds nothing/);
+  assert.match(signedIn, /their rows are being removed in the background\. Your Neorgon sign-in is untouched; once the removal finishes, Ruche keeps only the receipt under it\./);
+  // With a key, the page says nothing about what Ruche holds: only that the key is gone.
+  const withKey = data.accountErasedPage({ ...RECEIPT, id: "er_3", kind: "owner" }, { hadKey: true }).textContent;
+  assert.doesNotMatch(withKey, /holds nothing|keeps only|no copy/);
+});
+
 test("the Activity sheet shows the queue's events newest first, readable, with their place in the chain", async () => {
   const opens = [];
   activity.initActivity({ open: (id, opener) => opens.push([id, opener]) });
