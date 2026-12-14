@@ -4083,7 +4083,7 @@
         ]
       },
       "Error413": {
-        "description": "too_large: A body over 64 KiB, or a list longer than its cap.",
+        "description": "too_large: A body over 64 KiB, or a text field or a list longer than its cap.",
         "content": {
           "application/json": {
             "schema": {

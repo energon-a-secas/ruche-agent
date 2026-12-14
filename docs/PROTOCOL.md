@@ -103,7 +103,7 @@ Every JSON answer is one of two shapes:
 | `not_a_route` | 404 | No such route, or the wrong method for it. On a feature's route it means this deployment does not serve the feature yet. |
 | `conflict` | 409 | The state does not allow it: every slot is taken, the claim already has a finding, a finding is published before it is accepted. |
 | `lease_lost` | 409 | The claim or task is no longer active: released, lapsed, past its cap, or the owner withdrew access. |
-| `too_large` | 413 | A body over 64 KiB, or a list longer than its cap. |
+| `too_large` | 413 | A body over 64 KiB, or a text field or a list longer than its cap. |
 | `looks_like_secret` | 422 | A written field looks like a credential. Nothing was written. |
 | `limit_reached` | 422 | A cap was hit: items held at once, tasks held, items per queue, queues or keys per owner. |
 | `rate_limited` | 429 | Too many calls this hour. Retry-After says how many seconds until the window turns. |
@@ -459,7 +459,7 @@ flowchart LR
   s0 -->|"service, person"| s1
   s1 -->|"service, person"| s0
   s0 -->|"person"| s2
-  s1 -->|"person"| s2
+  s1 -->|"person, service"| s2
   s2 -->|"person"| s1
   s2 -->|"person"| s0
 ```
@@ -472,12 +472,13 @@ flowchart LR
 
 | From | To | By | When |
 |---|---|---|---|
-| `live` | `in_doubt` | service | A source it rests on is gone, changed or unreachable, a fact it rests on left live, or a reuse of it was refuted. |
-| `live` | `in_doubt` | person | The owner takes back the grade or the review that justified it. |
+| `live` | `in_doubt` | service | A source it rests on is gone, changed or unreachable, a fact it rests on left live, or verifiers no longer confirm the assertion behind it. |
+| `live` | `in_doubt` | person | The owner takes back the grade or the review that justified it, or grades a reuse of it refuted. |
 | `in_doubt` | `live` | service | Its evidence holds again: the pages read as before, or verifiers confirmed a recheck. |
 | `in_doubt` | `live` | person | The owner confirms it against its pages as they are now, or restores it and the evidence holds. |
 | `live` | `retired` | person | The owner retires it, or refutes the only assertion behind it. |
 | `in_doubt` | `retired` | person | The owner retires it, or refutes the only assertion behind it. |
+| `in_doubt` | `retired` | service | Verifiers refuted a recheck of it. |
 | `retired` | `in_doubt` | person | The owner restores it, takes the refutation back, or asserts the same sentence again, and something it rests on still does not hold. |
 | `retired` | `live` | person | The owner restores or confirms it, or asserts the same sentence again, and its evidence holds. |
 <!-- /contract:machines -->

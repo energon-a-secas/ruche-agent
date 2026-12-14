@@ -57,6 +57,8 @@ test("every error code is listed once, with an HTTP status and a meaning", () =>
   assert.equal(status.looks_like_secret, 422);
   assert.equal(status.rate_limited, 429);
   assert.equal(status.busy, 503);
+  // A text field past its cap answers too_large as a list does.
+  assert.match(PROTOCOL.errors.find((e) => e.code === "too_large").meaning, /text field/);
 });
 
 test("every state machine is closed: transitions join declared states, and every state can be reached", () => {
@@ -110,6 +112,20 @@ test("publishing is never an agent's move, in any machine", () => {
   for (const t of vis.transitions) assert.equal(t.by, "person", "only a person changes a finding's visibility");
   const review = PROTOCOL.machines.find((m) => m.id === "finding-review");
   for (const t of review.transitions) assert.equal(t.by, "person", "only a person reviews a finding");
+});
+
+test("a known fact: verifiers can retire one in doubt, and only a person moves a retired one", () => {
+  const fact = PROTOCOL.machines.find((m) => m.id === "fact");
+  assert.equal(fact.feature, "panal");
+  const by = (from, to) => fact.transitions.filter((t) => t.from === from && t.to === to).map((t) => t.by).sort();
+  // A refuted recheck is the service's move; the service's own tests hold this to the code.
+  assert.deepEqual(by("in_doubt", "retired"), ["person", "service"]);
+  assert.deepEqual(by("live", "retired"), ["person"], "a live fact is never retired by a recheck: only a fact in doubt is rechecked");
+  for (const t of fact.transitions.filter((x) => x.from === "retired")) assert.equal(t.by, "person", "nothing but the owner's word brings a retired fact back");
+  // A refuted reuse is the owner's grade, so it is not among the service's reasons.
+  const doubt = (who) => fact.transitions.find((t) => t.from === "live" && t.to === "in_doubt" && t.by === who).when;
+  assert.match(doubt("person"), /reuse/);
+  assert.doesNotMatch(doubt("service"), /reuse/);
 });
 
 test("limits are named once and carry numbers", () => {
