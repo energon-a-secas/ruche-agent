@@ -16,8 +16,9 @@ const CHAR = 7.3;    // estimated width of one label character at 13px
 const TONES = ['a', 'b', 'c', 'd', 'e'];
 
 // Whoever causes a step picks its line. Agents and owners keep their colour on every diagram;
-// steps nobody asks for (the clock, a scheduled job) are dashed.
-const AUTOMATIC = new Set(['ledger', 'system', 'clock', 'time', 'schedule', 'cron', 'reaper', 'watcher']);
+// steps nobody asks for (the clock, a scheduled job) are dashed. `service` is the word the
+// generated data uses for those, and `ruche` the one the ledger signs its own events with.
+const AUTOMATIC = new Set(['service', 'ruche', 'ledger', 'system', 'clock', 'time', 'schedule', 'cron', 'reaper', 'watcher']);
 
 /** Line style per actor, the same across every machine on the page. */
 export function actorTones(machines) {
