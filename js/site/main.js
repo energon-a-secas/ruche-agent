@@ -1,4 +1,6 @@
-// Entry point for the landing page. Wiring only.
+// Entry point for the landing page. Wiring only. js/site/features.js is not imported here: the
+// page loads it with its own script tag, and modules read what it leaves on <html> and listen for
+// its `ruche:features` event.
 import { $, copyText, showToast } from '../utils.js';
 import { getKeyPanel, openConsoleWith, recoverPanel } from '../ownerkey.js';
 import { initPrompt, arrowTabs } from './hero.js';
@@ -7,6 +9,7 @@ import { initConnect } from './connect.js';
 import { initHelp } from './help.js';
 import { initFlows } from './flows.js';
 import { initChannels } from './channels.js';
+import { initKnown } from './known.js';
 
 function bindCopy() {
   document.addEventListener('click', async (e) => {
@@ -62,16 +65,36 @@ function bindNav() {
       if (id === current) a.setAttribute('aria-current', 'location');
       else a.removeAttribute('aria-current');
     }
+    // On the narrowest phones the bottom bar scrolls sideways: keep the current link in it.
+    const nav = document.querySelector('.nav');
+    const a = links.get(current);
+    if (a && nav.scrollWidth > nav.clientWidth + 1) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
   }, { rootMargin: '-45% 0px -50% 0px' });
   for (const id of links.keys()) { const s = document.getElementById(id); if (s) io.observe(s); }
+}
+
+/** The footer carries this site's version. When the API behind it reports another one, say so
+ *  next to it, so nobody reads the site's number as the service's. */
+function bindVersion() {
+  const site = document.querySelector('meta[name="ruche-version"]')?.content?.trim() || '';
+  const show = () => {
+    const api = document.documentElement.dataset.rucheVersion || '';
+    const differs = /^\d+\.\d+\.\d+/.test(api) && api !== site;
+    $('footApi').textContent = differs ? `the API here answers ${api}` : '';
+    $('footApi').hidden = !differs;
+  };
+  document.addEventListener('ruche:features', show);
+  show();
 }
 
 bindCopy();
 bindRoles();
 bindNav();
+bindVersion();
 if (fromOwnerLink) setRole('owner');
 initPrompt();
 initQuests();
+initKnown();
 initConnect();
 initHelp();
 initFlows();

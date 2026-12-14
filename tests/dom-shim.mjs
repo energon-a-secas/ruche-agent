@@ -2,6 +2,7 @@
 // no dependencies: elements, text, attributes, dataset, bubbling events, focus, <details> and
 // <dialog>, and compound selectors (tag, #id, .class, [attr], [attr="value"]). Not a test file:
 // the test files import it before they import any page module.
+// <html> is document.documentElement and holds <head> and <body>; CustomEvent carries `detail`.
 
 const camel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
@@ -21,6 +22,7 @@ class Node {
 
 class Text extends Node {
   constructor(t) { super(); this.data = String(t); }
+  get nodeType() { return 3; }
   get textContent() { return this.data; }
   set textContent(v) { this.data = String(v); }
 }
@@ -55,6 +57,15 @@ function matcher(selector) {
 }
 
 const BOOL = ['hidden', 'disabled', 'open', 'checked', 'required', 'selected'];
+
+/** The nearest element before (-1) or after (1) `node` under the same parent, or null. */
+function siblingOf(node, step) {
+  const all = node.parentNode?.childNodes || [];
+  for (let i = all.indexOf(node) + step; i >= 0 && i < all.length; i += step) {
+    if (all[i] instanceof Element) return all[i];
+  }
+  return null;
+}
 
 class Element extends Node {
   constructor(tag) {
@@ -95,7 +106,10 @@ class Element extends Node {
   get className() { return this.getAttribute('class') || ''; }
   set className(v) { this.setAttribute('class', v); }
 
+  get nodeType() { return 1; }
   get children() { return this.childNodes.filter((n) => n instanceof Element); }
+  get nextElementSibling() { return siblingOf(this, 1); }
+  get previousElementSibling() { return siblingOf(this, -1); }
   get childElementCount() { return this.children.length; }
   get firstChild() { return this.childNodes[0] ?? null; }
   get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
@@ -185,12 +199,22 @@ class Event {
   stopPropagation() { this.stopped = true; }
 }
 
+/** An event with a payload, as pages dispatch them: new CustomEvent(type, { detail, bubbles }). */
+class CustomEvent extends Event {
+  constructor(type, init = {}) {
+    super(type, init);
+    this.detail = init.detail ?? null;
+  }
+}
+
 class Document extends Element {
   constructor() {
     super('#document');
+    this.documentElement = new Element('html');
     this.head = new Element('head');
     this.body = new Element('body');
-    this.append(this.head, this.body);
+    this.documentElement.append(this.head, this.body);
+    this.append(this.documentElement);
     this.activeElement = this.body;
     this.visibilityState = 'visible';
   }
@@ -238,7 +262,7 @@ export function installDom({ meta = {}, routes = () => ({ ok: true }) } = {}) {
     },
   };
   const globals = {
-    document, Node, Element, Text, Event,
+    document, Node, Element, Text, Event, CustomEvent,
     window: globalThis,
     sessionStorage: storage(),
     localStorage: storage(),

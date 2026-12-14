@@ -1,5 +1,7 @@
 // Troubleshooting: symptom, cause, fix. Searchable by error text, so a pasted message finds its
-// entry. Also the error-code table and a live probe of /v1/health from this browser.
+// entry. Also the error-code table and a live probe of /v1/health from this browser. The page asks
+// /v1/health once on load (js/site/features.js labels the page from the same answer): the probe
+// shows that answer, and "Check now" asks again.
 import { $, el } from '../utils.js';
 import { health } from './api.js';
 
@@ -61,7 +63,7 @@ const PROBLEMS = [
     ['Keep the file in a folder only your user can read, or keep the key in a secret manager and pass it as RUCHE_KEY.']],
   ['I lost my master key', 'lost master key recover recovery secret owner',
     'Owners without an account recover with the recovery secret shown once at creation.',
-    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Older master keys keep working until you revoke them. Lose both the key and the secret and that owner is out of reach.']],
+    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Recovering gives you a new master key and the older ones stop working, a leaked one included. Lose both the key and the secret and that owner is out of reach.']],
   ['Sign-in on the console does not work', 'sign in clerk account console login neorgon',
     'Account sign-in uses the Neorgon account service, which only accepts its own hosts so far.',
     ['Use an owner key instead: "Get an owner key" under Quick start needs no account, and the console opens with it.']],
@@ -105,7 +107,8 @@ export function initHelp() {
   list.replaceChildren(...GROUPS.flatMap(([name, ids]) => [el('h3', { class: 'faq__group', text: name }), ...ids.map((i) => entries[i])]));
   $('helpSearch').addEventListener('input', (e) => filter(e.target.value));
   $('codeTable').replaceChildren(...CODES.map(([c, h, w]) => el('tr', {}, el('td', {}, el('code', { text: c })), el('td', { text: h }), el('td', { text: w }))));
-  $('probeBtn').addEventListener('click', probe);
+  $('probeBtn').addEventListener('click', () => probe(true));
+  probe(false);
 }
 
 function filter(raw) {
@@ -127,15 +130,18 @@ function filter(raw) {
   $('helpStatus').textContent = words.length ? (shown ? `${shown} match${shown === 1 ? '' : 'es'}.` : 'No match. Try the error code, or run ruche doctor.') : '';
 }
 
-async function probe() {
+/** `fresh` is the button: ask again. Without it, show the answer the page already asked for. */
+async function probe(fresh) {
   const btn = $('probeBtn');
   const out = $('probeResult');
-  btn.disabled = true;
-  out.textContent = 'Checking.';
+  if (fresh) {
+    btn.disabled = true;
+    out.textContent = 'Checking.';
+  }
   try {
-    const r = await health();
+    const r = await health({ fresh });
     out.dataset.tone = 'ok';
-    out.textContent = `Up: ruche ${r.version}, answered in ${r.ms} ms. If your agent still fails, the problem is on its machine (proxy, key, Node): run ruche doctor there.`;
+    out.textContent = `Up: ruche ${r.version}${r.protocol ? `, protocol ${r.protocol}` : ''}, answered in ${r.ms} ms. If your agent still fails, the problem is on its machine (proxy, key, Node): run ruche doctor there.`;
   } catch (e) {
     out.dataset.tone = 'bad';
     out.textContent = `${e.message} If other sites load, a network filter may be blocking api.ruche.neorgon.org.`;

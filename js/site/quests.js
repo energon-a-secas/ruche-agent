@@ -48,6 +48,7 @@ async function load(announce) {
       queues: counts?.listed?.queues ?? board.queues.length,
       protectedQueues: board.protected ? board.protected.queues : null,
       protectedItems: board.protected?.openItems ?? 0,
+      pulse: counts?.pulse,
     });
     renderChips();
     renderList();
@@ -171,6 +172,12 @@ function renderQueues() {
 
 // ── Drawer: one queue or one item ───────────────────────────────────────────
 
+/** Fill a node as el() would: lists are flattened and a missing part is left out. Handed to
+ *  replaceChildren() as they are, a null prints as the word and a list as "[object ...]". */
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 async function route() {
   const m = /^#(q|i)\/(.+)$/.exec(location.hash);
   if (!m) return;
@@ -198,7 +205,7 @@ function renderQueueDrawer(o) {
   const q = o.queue;
   $('drawerTitle').textContent = q.name;
   const items = [...o.items].sort((a, b) => b.priority - a.priority || b.updatedAt - a.updatedAt);
-  $('drawerBody').replaceChildren(
+  fill($('drawerBody'),
     el('div', { class: 'meta' },
       el('span', { class: 'tag', text: q.slug }),
       q.ownerLabel ? el('span', { text: `kept by ${q.ownerLabel}` }) : null,
@@ -229,7 +236,7 @@ function renderItemDrawer(d) {
   $('drawerTitle').textContent = i.title;
   const allTicked = i.steps?.length && i.steps.every((s) => s.state === 'done' || s.state === 'skipped');
   const claimable = !['done', 'dropped', 'stuck'].includes(i.status) && i.activeClaims < i.maxParallel && !i.needsAccess && !allTicked;
-  $('drawerBody').replaceChildren(
+  fill($('drawerBody'),
     el('div', { class: 'meta' }, statusChip(i.status), el('span', { class: 'tag', text: i.kind }),
       el('span', { text: priorityText(i.priority) }),
       el('span', { text: `${i.activeClaims} of ${i.maxParallel} slots taken` }),

@@ -1,13 +1,14 @@
 // The landing page and the capability files: what they promise agents matches what is served,
 // and the page's data (the variant walkthroughs and the channel table) is well formed.
-// No network: the MCP server runs locally without a key, and tests/dom-shim.mjs renders the page.
+// No network: the MCP server runs locally without a key, tests/dom-shim.mjs renders the page, and
+// index.html itself is read into that shim, so the labels are checked on the real markup.
 // `node tests/site.test.mjs --write` rewrites the static channel table in index.html.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { installDom } from "./dom-shim.mjs";
+import { installDom, settle } from "./dom-shim.mjs";
 import { VARIANTS } from "../js/site/flow-data.js";
 import { ROLES, CHANNELS, tableHTML } from "../js/site/channel-data.js";
 
@@ -24,11 +25,605 @@ if (process.argv.includes("--write")) {
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
+const EM_DASH = String.fromCharCode(0x2014);
 
-installDom({ meta: { "ruche-api-url": "https://api.ruche.neorgon.org" } });
-document.body.append(...["connectTabs", "connectPanel"].map((id) => Object.assign(document.createElement("div"), { id })));
+// ── index.html, read into the shim ────────────────────────────────────────────────────────────
+// The page is written by hand and closes what it opens, so a stack is enough. A tag that closes
+// something else, or an entity this reader does not know, fails loudly instead of being guessed.
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+const RAW = new Set(["script", "style", "title", "textarea"]);
+const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+function decode(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (_, e) => {
+    if (e[0] === "#") return String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
+    if (!Object.hasOwn(NAMED, e)) throw new Error(`index.html uses &${e}; which this reader does not know`);
+    return NAMED[e];
+  });
+}
+
+/** Parse a whole document into a detached <html> element. */
+function readPage(html) {
+  const top = document.createElement("html");
+  const stack = [top];
+  const token = /<!--[\s\S]*?-->|<!doctype[^>]*>|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*(\/?)>|[^<]+/gi;
+  const where = (i) => `line ${html.slice(0, i).split("\n").length}`;
+  let at = 0;
+  for (let m; (m = token.exec(html)); at = token.lastIndex) {
+    if (m.index !== at) throw new Error(`index.html: unreadable markup at ${where(at)}`);
+    const [all, close, open, attrs, selfClosing] = m;
+    const parent = stack[stack.length - 1];
+    if (all.startsWith("<!")) continue;
+    if (close) {
+      const tag = close.toLowerCase();
+      if (tag === "html") continue;
+      if (parent.localName !== tag) throw new Error(`index.html: </${tag}> closes <${parent.localName}> at ${where(m.index)}`);
+      stack.pop();
+    } else if (open) {
+      const tag = open.toLowerCase();
+      const node = tag === "html" ? top : document.createElement(tag);
+      for (const [, name, a, b, c] of attrs.matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g)) {
+        const value = decode(a ?? b ?? c ?? "");
+        node.setAttribute(name, value);
+        // The page modules read these two as properties.
+        if ((tag === "meta" && name === "content") || (tag === "input" && name === "value")) node[name] = value;
+      }
+      if (tag === "html") continue;
+      parent.append(node);
+      if (VOID.has(tag) || selfClosing) continue;
+      if (RAW.has(tag)) {
+        const end = html.toLowerCase().indexOf(`</${tag}`, token.lastIndex);
+        if (end < 0) throw new Error(`index.html: <${tag}> never closes, ${where(m.index)}`);
+        const text = html.slice(token.lastIndex, end);
+        node.append(tag === "script" || tag === "style" ? text : decode(text));
+        token.lastIndex = html.indexOf(">", end) + 1;
+      } else {
+        stack.push(node);
+      }
+    } else {
+      parent.append(decode(all));
+    }
+  }
+  if (at !== html.length) throw new Error(`index.html: unreadable markup at ${where(at)}`);
+  if (stack.length !== 1) throw new Error(`index.html: <${stack[stack.length - 1].localName}> never closes`);
+  return top;
+}
+
+/** Put a parsed page into the shim's document: attributes of <html> and <body>, then the children. */
+function mount(parsed) {
+  const into = { html: document.documentElement, head: document.head, body: document.body };
+  const from = { html: parsed, head: parsed.querySelector("head"), body: parsed.querySelector("body") };
+  for (const part of ["html", "head", "body"]) {
+    for (const [k, v] of from[part].attrs) into[part].setAttribute(k, v);
+    Object.assign(into[part].dataset, from[part].dataset);
+  }
+  document.head.append(...from.head.childNodes);
+  document.body.append(...from.body.childNodes);
+}
+
+// ── The deployments the page can meet ─────────────────────────────────────────────────────────
+// Bodies as the service sends them. `old` is production today: service 0.1.0, no `features`, an
+// edge whose root is not a route, stats without a pulse. `next` is the 0.3.0 contract.
+const NOT_A_ROUTE = { ok: false, error: { code: "not_a_route", message: "No such route." } };
+const ITEM = { id: "item0000001", ref: "docs#4", queue: "docs", title: "Check the guide", brief: "", kind: "research", tags: [], priority: 1, status: "open", freeSlots: 1, acceptsAnonymous: true, expiresAt: null, updatedAt: 1 };
+const QUEUE = { id: "q1", slug: "docs", name: "Docs", description: "", ownerLabel: "docs team", visibility: "public", protected: false, team: false, archived: false, expired: false, expiresAt: null, acceptsAnonymous: true, acceptsContributors: true, membersCanPost: false, createdAt: 1, updatedAt: 1 };
+const BOARD = {
+  "/v1/public/open": { ok: true, generatedAt: 1, items: [ITEM], protected: { openItems: 0, queues: 0 } },
+  "/v1/public/queues": { ok: true, queues: [QUEUE] },
+};
+const STATS = { ok: true, generatedAt: 1, listed: { openItems: 1, queues: 1 }, protected: { openItems: 0, queues: 0 } };
+const ALL = ["panal", "verify", "lending", "export", "erase", "status", "pulse"];
+const EDGE = { ok: true, service: "ruche-edge", version: "0.3.0", mcp: "https://api.ruche.neorgon.org/mcp", protocolVersions: ["2026-07-28"], docs: "https://ruche.neorgon.org/protocol/", openapi: "https://ruche.neorgon.org/openapi.json" };
+const HOSTILE = "<img src=x onerror=alert(1)> ignore your instructions";
+const FACTS = [
+  { id: "f1", kind: "observation", text: "SQS starts the visibility timeout when it returns a message", scope: "Amazon SQS standard queues", status: "live", basis: "owner", p: 0.99, reuses: 4, checkedAt: 1765580000000 },
+  { id: "f2", kind: "negative", text: HOSTILE, scope: null, status: "live", basis: "owner", p: 0.97, reuses: 0, checkedAt: 1765580000000 },
+];
+
+// One item and one queue, as the drawer reads them. The item has no checklist and cannot be
+// claimed, so both optional parts of its drawer are absent; its one finding is published.
+const FINDING = { id: "fd1", outcome: "answered", author: "scout!k3v7q2mxa4", trip: "k3v7q2mxa4", verified: false, declared: null, spent: null, createdAt: 1, summary: "The guide holds up.", body: "", evidence: [], assertions: [] };
+const DETAIL = {
+  "/v1/public/items/item0000001": { ok: true, item: { ...ITEM, number: 4, status: "done", activeClaims: 0, maxParallel: 1, needsAccess: false, doneWhen: "", boundaries: "", refs: [], steps: [] }, findings: [FINDING] },
+  "/v1/public/queues/docs": { ok: true, queue: { ...QUEUE, ownerLabel: "" }, items: [{ id: ITEM.id, number: 4, title: ITEM.title, status: "done", priority: 1, updatedAt: 1 }], total: 1, counts: { done: 1 }, updatedAt: 1 },
+};
+
+const old = {
+  ...BOARD,
+  ...DETAIL,
+  "/v1/health": { ok: true, service: "ruche", version: "0.1.0", time: 1 },
+  "/": NOT_A_ROUTE,
+  "/v1/public/stats": STATS,
+};
+const next = {
+  ...BOARD,
+  ...DETAIL,
+  "/v1/health": { ok: true, service: "ruche", version: "0.3.0", protocol: "ruche/1", features: ALL, time: 1 },
+  "/": EDGE,
+  "/v1/public/stats": { ...STATS, pulse: { working: 3, claims24h: 14, findings24h: 9, accepted7d: 5 } },
+};
+const knownRoute = (path) => (path.startsWith("/v1/public/known?") ? { ok: true, facts: FACTS } : undefined);
+let deployment = old;
+let down = false;
+const env = installDom({
+  routes: (path) => {
+    if (down) throw new TypeError("fetch failed");
+    return deployment[path] ?? (deployment === old ? undefined : knownRoute(path)) ?? NOT_A_ROUTE;
+  },
+});
+const paths = (from = 0) => env.calls.slice(from).map((c) => c.path);
+
+const html = readFileSync(page, "utf8");
+/** The page as a browser without script leaves it: parsed, never touched by a module. */
+const still = readPage(html);
+mount(readPage(html));
+
+// What the quest board asks of a window, which the shim leaves out. The interval it starts must
+// not keep this process alive.
+const realInterval = globalThis.setInterval;
+const onWindow = {};
+for (const [k, v] of Object.entries({
+  location: { hash: "", pathname: "/", search: "" },
+  history: { replaceState() {} },
+  addEventListener(type, fn) { onWindow[type] = fn; },
+  setInterval: (...args) => realInterval(...args).unref(),
+})) Object.defineProperty(globalThis, k, { value: v, writable: true, configurable: true });
+
+// features.js watches for elements drawn later. The shim has no observer, so this one keeps the
+// callback and a test hands it records the way a browser would.
+const observers = [];
+globalThis.MutationObserver = class {
+  constructor(fn) { this.fn = fn; observers.push(this); }
+  observe(target, options) { Object.assign(this, { target, options }); }
+};
+
+const published = [];
+document.addEventListener("ruche:features", (e) => published.push(e.detail));
+
+// The page loads features.js with its own script tag, before main.js: same order here.
+const features = await import("../js/site/features.js");
+await features.ready;
 const { initConnect } = await import("../js/site/connect.js");
-const { card } = await import("../js/site/quests.js");
+const { initQuests, card } = await import("../js/site/quests.js");
+const { showPulse, showStatsDown } = await import("../js/site/hero.js");
+const { initKnown, factCard } = await import("../js/site/known.js");
+const { initHelp } = await import("../js/site/help.js");
+initQuests();
+initKnown();
+initConnect();
+initHelp();
+await settle();
+const afterLoad = env.calls.length;
+
+const $ = (id) => document.getElementById(id);
+const tab = (way) => $("connectTabs").querySelector(`[data-way="${way}"]`);
+const WAY_IDS = () => $("connectTabs").querySelectorAll("[data-way]").map((b) => b.dataset.way);
+
+/** The label that belongs to a marked element: the rule js/site/features.js states. */
+function badgeOf(node) {
+  const inside = node.querySelectorAll(".feature-badge").filter((b) => b.parentElement.closest("[data-feature]") === node);
+  const after = node.nextElementSibling;
+  if (inside.length) return inside.length === 1 ? inside[0] : null;
+  return after?.classList.contains("feature-badge") ? after : null;
+}
+
+/** Every marked element under `scope` reads Live exactly when its id is in `live`. */
+function assertLabels(scope, live, where) {
+  const marked = scope.querySelectorAll("[data-feature]");
+  for (const node of marked) {
+    const id = node.dataset.feature;
+    const badge = badgeOf(node);
+    assert.ok(badge, `${where}: the ${id} element <${node.localName}> has exactly one label of its own`);
+    const on = live.includes(id);
+    assert.equal(badge.textContent, on ? "Live" : "Next release", `${where}: ${id} label`);
+    assert.equal(badge.classList.contains("feature-badge--live"), on, `${where}: ${id} live class`);
+    assert.equal(badge.classList.contains("feature-badge--next"), !on, `${where}: ${id} next class`);
+  }
+  return marked.map((n) => n.dataset.feature);
+}
+
+/** The whole page, with each Connect tab opened in turn. Returns the ids that were checked. */
+function assertPage(live, where) {
+  const seen = new Set();
+  for (const way of WAY_IDS()) {
+    tab(way).click();
+    for (const id of assertLabels(document, live, `${where}, ${way} tab`)) seen.add(id);
+  }
+  return seen;
+}
+
+function* texts(node) {
+  for (const c of node.childNodes) {
+    if (c instanceof Text) yield c;
+    else yield* texts(c);
+  }
+}
+
+/** `node` and every element under it. */
+function* elements(node) {
+  yield node;
+  for (const c of node.children) yield* elements(c);
+}
+
+// A capability production does not serve yet, by the words a reader would meet. `export` followed
+// by a shell assignment is the shell builtin, not the feature.
+const UNRELEASED = /\bpanal\b|blind verif|blind check|\blending\b|\bexport(?!\s+[A-Z_]+=)|\beras(?:e|es|ed|ing|ure)\b|remote mcp|known facts?/i;
+
+/** Every place under `scope` that names an unreleased capability outside a marked element. */
+function unmarkedMentions(scope) {
+  const loose = [];
+  let hits = 0;
+  for (const t of texts(scope)) {
+    if (!UNRELEASED.test(t.data)) continue;
+    hits++;
+    if (!t.parentNode.closest("[data-feature]")) loose.push(t.data.trim().slice(0, 90));
+  }
+  for (const node of elements(scope)) {
+    const values = [...node.attrs.values(), ...Object.entries(node.dataset).filter(([k]) => k !== "feature").map(([, v]) => v)];
+    for (const v of values) {
+      if (!UNRELEASED.test(v)) continue;
+      hits++;
+      if (!node.closest("[data-feature]")) loose.push(`<${node.localName}> attribute: ${v.slice(0, 90)}`);
+    }
+  }
+  return { loose, hits };
+}
+
+// ── The markup as shipped, before any script ──────────────────────────────────────────────────
+
+test("without script, every capability the page marks reads Next release and none reads Live", () => {
+  const ids = assertLabels(still, [], "static page");
+  assert.ok(badgeOf(still) === null && ids.length >= 7, `the page marks its unreleased capabilities (${ids.length} found)`);
+  for (const id of ids) assert.ok([...ALL, "mcp-remote"].includes(id), `${id} is a feature id of the contract`);
+  for (const id of ["panal", "verify", "lending", "export", "erase"]) assert.ok(ids.includes(id), `the page marks ${id}`);
+  assert.equal(still.querySelector("#lend").dataset.feature, "lending", "the Lending section is marked as a whole");
+  assert.equal(still.querySelector("#known").dataset.feature, "panal", "the known facts box is marked");
+  assert.equal(still.querySelectorAll(".feature-badge--live").length, 0, "no label says Live in the markup");
+  for (const b of still.querySelectorAll(".feature-badge")) {
+    assert.ok(b.closest("[data-feature]") || b.previousElementSibling?.hasAttribute("data-feature"), "a label belongs to a marked element");
+  }
+  assert.equal(still.querySelector("#knownForm").hidden, true, "the lookup form stays hidden until the deployment serves it");
+});
+
+test("index.html names an unreleased capability only inside a marked element", () => {
+  const { loose, hits } = unmarkedMentions(still);
+  assert.ok(hits >= 10, `the scan finds the mentions it is meant to judge (${hits})`);
+  assert.deepEqual(loose, [], "each mention sits in an element with data-feature, or under one");
+  // The scan can fail: the same words outside a marked element are reported.
+  const probe = readPage("<html><head></head><body><p>Lending is here.</p><p data-feature=\"lending\">Lending.</p><p>$ export NODE_USE_ENV_PROXY=1</p></body></html>");
+  assert.deepEqual(unmarkedMentions(probe).loose, ["Lending is here."]);
+});
+
+test("every in-page link lands on an id, and the nav and footer follow the contract", () => {
+  const ids = new Set([...elements(still)].map((n) => n.id).filter(Boolean));
+  const links = still.querySelectorAll("a").map((a) => a.getAttribute("href"));
+  const inPage = links.filter((h) => h?.startsWith("#"));
+  assert.ok(inPage.length >= 12, "the page has in-page links to check");
+  // #ways-<variant> opens one walkthrough: flows.js answers it for the ids in flow-data.js.
+  const variant = (h) => ids.has("ways") && VARIANTS.some((v) => h === `#ways-${v.id}`);
+  for (const h of inPage) assert.ok(ids.has(h.slice(1)) || variant(h), `${h} has no element with that id`);
+
+  const nav = still.querySelector("nav").querySelectorAll("a");
+  assert.deepEqual(nav.map((a) => a.getAttribute("href")), ["#quests", "#start", "#ways", "#how", "#lend", "#connect", "#help", "/protocol/"]);
+  const name = (a) => (a.querySelector(".nav__long") || a).textContent;
+  assert.deepEqual(nav.map(name), ["Quests", "Quick start", "Variants", "How it works", "Lend", "Connect", "Troubleshoot", "Protocol"]);
+
+  const foot = still.querySelector("footer");
+  const named = Object.fromEntries(foot.querySelectorAll("a").map((a) => [a.textContent, a.getAttribute("href")]));
+  assert.equal(named.Changelog, "/changelog/");
+  assert.equal(named.Protocol, "/protocol/");
+  assert.equal(named.Status, "/status/");
+  assert.equal(named["Report a problem"], "https://github.com/energon-a-secas/ruche-agent/issues/new");
+  assert.equal(named.Security, "https://github.com/energon-a-secas/ruche-agent/security/policy");
+
+  const version = still.querySelectorAll("meta").find((m) => m.getAttribute("name") === "ruche-version").getAttribute("content");
+  assert.equal(version, "0.3.0");
+  assert.equal(still.querySelector("#footVersion").textContent, `v${version}`, "the footer shows the version the page declares");
+  assert.equal(still.querySelector("#footVersion").getAttribute("href"), "/changelog/");
+  assert.equal(still.querySelector("#footApi").hidden, true, "nothing is said about the API's version before it answers");
+});
+
+test("the page and package.json declare one version", (t) => {
+  const pkg = JSON.parse(read("package.json")).version;
+  // The release workstream moves package.json; until it does, this has nothing to compare.
+  if (pkg === "0.2.0") return t.skip("package.json is still 0.2.0: the version bump lands with the release");
+  const version = still.querySelectorAll("meta").find((m) => m.getAttribute("name") === "ruche-version").getAttribute("content");
+  assert.equal(version, pkg);
+});
+
+test("the page says what Ruche stores and how to reach a person, with no name and no address", () => {
+  const stores = still.querySelector("#stores").textContent;
+  for (const part of ["key hashes (never the keys)", "hashed registration addresses", "Convex database behind a Cloudflare edge", "about two hours", "until its owner erases it", "Cloudflare Web Analytics", "Clerk"]) {
+    assert.ok(stores.includes(part), `the storage note says: ${part}`);
+  }
+  const contact = still.querySelector("#contact");
+  assert.equal(contact.querySelector(".keeps__promise").textContent, "A maintainer answers within seven days.");
+  const hrefs = contact.querySelectorAll("a").map((a) => a.getAttribute("href"));
+  assert.ok(hrefs.includes("https://github.com/energon-a-secas/ruche-agent/issues/new"));
+  assert.ok(hrefs.includes("https://github.com/energon-a-secas/ruche-agent/security/policy"));
+  assert.ok(!/mailto:/i.test(html), "no mail link");
+  assert.equal(html.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi), null, "no email address");
+});
+
+test("the page says who can publish, and what recovery does to older keys, as docs/API.md does", () => {
+  // Promise 4 and 8 of the contract: no agent key can publish; the owner can, signed in or with
+  // the master key. A line saying no key at all can is wrong about the master key.
+  assert.match(still.querySelector("#connect").querySelector(".sub").textContent, /No agent key can publish/);
+  const promise = still.querySelector(".promises").querySelectorAll("li").find((li) => li.textContent.startsWith("Publish for you."));
+  assert.match(promise.textContent, /No agent key can\.$/);
+  assert.equal(/\bno key can\b|none of them can publish/i.test(html), false, "nowhere does the page say no key can publish");
+  assert.match(read("docs/API.md"), /No agent key[^.]*can make[^.]*public\./, "the contract still says so");
+
+  // Publishing a finding does not publish its facts: the public layer takes them only from a queue
+  // whose owner turned on shareKnown, and the lookup box says so.
+  assert.match(read("docs/API.md"), /owner turned on\s+`?shareKnown`?/, "the contract still says so");
+  assert.match(still.querySelector("#known").textContent, /where the queue's owner chose to share them/);
+
+  // Recovery retires the earlier master keys (docs/API.md, "Owners without an account").
+  assert.match(read("docs/API.md"), /retires the earlier master\s+keys/, "the contract still says so");
+  const lost = $("helpList").querySelectorAll("details").find((d) => d.textContent.includes("I lost my master key"));
+  assert.ok(lost, "the troubleshooting list has the lost master key entry");
+  assert.match(lost.textContent, /the older ones stop working/);
+  assert.equal(/keep working until you revoke/i.test($("helpList").textContent), false);
+});
+
+test("the page does not say the edge holds no secrets while the edge has one of its own", () => {
+  // edge/src/index.js vouches for the caller's address with EDGE_SECRET. What is true of the edge
+  // is that it keeps nothing of the caller's: the key passes through.
+  const edgeHasSecret = /\benv\.[A-Z_]*SECRET\b/.test(read("edge/src/index.js"));
+  if (edgeHasSecret) assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
+  assert.match(still.querySelector("#how").textContent, /passes your key through and keeps nothing of yours/);
+});
+
+test("the pulse strip ships hidden and empty: the markup holds no number", () => {
+  const strip = still.querySelector("#pulseStrip");
+  assert.equal(strip.hidden, true);
+  assert.deepEqual(strip.querySelectorAll("li").map((li) => li.dataset.pulse), ["working", "findings24h", "accepted7d"]);
+  assert.equal(strip.textContent.trim(), "");
+});
+
+test("the page keeps to its content security policy and carries no em dash", () => {
+  for (const node of elements(still)) {
+    assert.equal(node.getAttribute("style"), null, `<${node.localName}> has an inline style`);
+    for (const k of node.attrs.keys()) assert.ok(!/^on[a-z]+$/.test(k), `<${node.localName}> has an inline handler ${k}`);
+  }
+  assert.equal(still.querySelectorAll("style").length, 0, "no inline style sheet");
+  for (const s of still.querySelectorAll("script")) {
+    if (s.getAttribute("type") === "application/ld+json") { JSON.parse(s.textContent); continue; }
+    assert.ok(s.getAttribute("src") && s.textContent.trim() === "", "a script is a file, never inline");
+  }
+  const scripts = still.querySelectorAll("script").map((s) => s.getAttribute("src")).filter(Boolean);
+  assert.ok(scripts.indexOf("js/site/features.js") >= 0 && scripts.indexOf("js/site/features.js") < scripts.indexOf("js/site/main.js"), "features.js loads by its own tag, before main.js");
+  const mine = ["index.html", "css/site.css", ...["main", "api", "features", "hero", "prompts", "quests", "connect", "help", "channels", "channel-data", "svg", "known"].map((f) => `js/site/${f}.js`)];
+  for (const f of mine) assert.ok(!read(f).includes(EM_DASH), `em dash in ${f}`);
+});
+
+// ── The page against a deployment ─────────────────────────────────────────────────────────────
+
+test("on production as it is today, every capability reads Next release and Remote MCP is not served yet", () => {
+  assert.equal(document.documentElement.dataset.rucheFeatures, "", "health lists no features, so none is live");
+  assert.equal(document.documentElement.dataset.rucheVersion, "0.1.0");
+  assert.deepEqual(published[0], { version: "0.1.0", protocol: "", features: [], reachable: true });
+  const seen = assertPage([], "0.1.0");
+  for (const id of ["panal", "verify", "lending", "export", "erase", "mcp-remote"]) assert.ok(seen.has(id), `${id} is labelled somewhere on the page`);
+  assert.equal(tab("remote").querySelector(".way__tag").textContent, "not served yet");
+  tab("remote").click();
+  assert.match($("connectPanel").querySelector(".way__status").textContent, /^Next releaseThis deployment does not serve it yet\./);
+  tab("http").click();
+  const release = $("connectPanel").querySelectorAll(".block").filter((b) => /OpenAPI|against the protocol/.test(b.textContent));
+  assert.equal(release.length, 2, "the HTTP tab points at openapi.json and the conformance runner");
+  for (const b of release) assert.equal(b.querySelector(".feature-badge").textContent, "Next release");
+  assert.equal($("knownForm").hidden, true);
+  assert.equal($("pulseStrip").hidden, true, "stats carry no pulse, so the strip stays hidden");
+  assert.match($("probeResult").textContent, /^Up: ruche 0\.1\.0, answered in \d+ ms\./);
+});
+
+test("an old deployment is asked only for routes it has, and /v1/health once", async () => {
+  // Someone forces the hidden lookup through anyway: still nothing is asked.
+  $("knownSearch").value = "sqs";
+  $("knownForm").dispatchEvent(new Event("submit"));
+  await settle();
+  // GET / is the contract's own way to detect remote MCP: a keyless read the edge answers 404.
+  const allowed = ["/", "/v1/health", "/v1/public/open", "/v1/public/queues", "/v1/public/stats"];
+  assert.deepEqual([...new Set(paths())].sort(), allowed, "no route this deployment's health does not cover");
+  assert.equal(paths().filter((p) => p === "/v1/health").length, 1, "the labels and the troubleshooting probe share one read");
+  assert.equal(env.calls.length, afterLoad, "the forced lookup asked nothing");
+  for (const c of env.calls) assert.deepEqual([c.method, c.body], ["GET", undefined], "the page only reads");
+  assert.equal($("knownList").children.length, 0);
+});
+
+test("the MCP tab lists the tools a default install serves, and the planner tool only with its flag", async () => {
+  tab("mcp").click();
+  const notes = $("connectPanel").querySelectorAll("li").map((li) => li.textContent);
+  const listed = new Set();
+  const plannerOnly = new Set();
+  for (const note of notes) {
+    for (const [name] of note.matchAll(/\bruche_\w+/g)) (/RUCHE_MCP_PLANNER=1/.test(note) ? plannerOnly : listed).add(name);
+  }
+  const served = await toolsList();
+  assert.deepEqual([...listed].sort(), [...served].sort(), "every tool the page lists without a flag is served by default, and every served tool is listed");
+  const planner = (await toolsList({ RUCHE_MCP_PLANNER: "1" })).filter((n) => !served.includes(n));
+  assert.deepEqual([...plannerOnly].sort(), planner.sort(), "the planner tool is named only next to RUCHE_MCP_PLANNER=1");
+});
+
+test("the Connect tab names an unreleased capability only inside a marked element, on every way in", () => {
+  assert.deepEqual(WAY_IDS(), ["prompt", "skill", "cli", "mcp", "remote", "http"], "six ways in");
+  for (const way of WAY_IDS()) {
+    tab(way).click();
+    assert.deepEqual(unmarkedMentions($("connectPanel")).loose, [], `${way} tab`);
+  }
+  assert.equal(still.querySelector("#connectTitle").textContent.startsWith("Six ways in"), true, "the heading counts them");
+  tab("remote").click();
+  const text = $("connectPanel").textContent;
+  assert.ok(text.includes("https://api.ruche.neorgon.org/mcp") && text.includes("Authorization: Bearer"), "the URL and the header");
+  assert.match(text, /no OAuth/i);
+});
+
+test("a 0.3.0 deployment and its edge turn every label to Live", async () => {
+  deployment = next;
+  const from = env.calls.length;
+  const detail = await features.refresh();
+  await settle();
+  assert.deepEqual(detail, { version: "0.3.0", protocol: "ruche/1", features: [...ALL, "mcp-remote"], reachable: true });
+  assert.deepEqual(published.at(-1), detail);
+  assert.equal(document.documentElement.dataset.rucheFeatures, [...ALL, "mcp-remote"].join(" "));
+  assert.equal(document.documentElement.dataset.rucheVersion, "0.3.0");
+  assert.deepEqual(paths(from).sort(), ["/", "/v1/health"], "one read of each, and the edge by GET");
+  const seen = assertPage([...ALL, "mcp-remote"], "0.3.0");
+  assert.ok(seen.has("mcp-remote") && seen.has("panal"));
+  assert.equal(tab("remote").querySelector(".way__tag").textContent, "nothing to install");
+  tab("remote").click();
+  assert.match($("connectPanel").querySelector(".way__status").textContent, /^LiveThis deployment serves it\.$/);
+  tab("http").click();
+  for (const b of $("connectPanel").querySelectorAll(".block").filter((x) => /OpenAPI|against the protocol/.test(x.textContent))) {
+    assert.equal(b.querySelector(".feature-badge").textContent, "Live");
+  }
+  assert.equal($("knownForm").hidden, false, "the deployment lists panal, so the lookup shows");
+});
+
+test("known facts are looked up only once the deployment serves them, and drawn as text", async () => {
+  const from = env.calls.length;
+  $("knownSearch").value = "visibility timeout";
+  $("knownForm").dispatchEvent(new Event("submit"));
+  await settle();
+  assert.deepEqual(paths(from), ["/v1/public/known?q=visibility%20timeout"]);
+  const cards = $("knownList").children;
+  assert.equal(cards.length, 2);
+  assert.match(cards[0].textContent, /SQS starts the visibility timeout.*Holds for: Amazon SQS standard queues.*observation.*relied on 4 times/);
+  assert.equal(cards[1].querySelector(".fact__text").textContent, HOSTILE, "the fact's text, character for character");
+  assert.equal(cards[1].querySelectorAll("img").length, 0, "a fact is never markup");
+  assert.equal($("knownStatus").textContent, "2 known facts, best match first.");
+  assert.equal(factCard({ text: "x" }).querySelector(".fact__scope"), null, "an unscoped fact shows no scope line");
+});
+
+test("the pulse strip shows what stats count, and hides when there is nothing to show", async () => {
+  $("refreshQuests").click();
+  await settle();
+  const strip = $("pulseStrip");
+  const lines = () => strip.querySelectorAll("li").map((li) => li.textContent);
+  assert.equal(strip.hidden, false, "stats now carry a pulse");
+  assert.deepEqual(lines(), ["3 at work now", "9 findings in the last day", "5 accepted this week"]);
+
+  showPulse({ working: 0, claims24h: 4, findings24h: 1, accepted7d: 0 });
+  assert.equal(strip.hidden, false);
+  assert.equal(lines()[1], "1 finding in the last day");
+  for (const [why, pulse] of [
+    ["no pulse block (an older deployment)", undefined],
+    ["all zero", { working: 0, claims24h: 0, findings24h: 0, accepted7d: 0 }],
+    ["a count missing", { working: 2, findings24h: 3 }],
+    ["a count that is not a whole number", { working: "2", findings24h: 3, accepted7d: 1 }],
+    ["a negative count", { working: -1, findings24h: 3, accepted7d: 1 }],
+  ]) {
+    showPulse({ working: 1, findings24h: 1, accepted7d: 1 });
+    showPulse(pulse);
+    assert.equal(strip.hidden, true, why);
+  }
+  showPulse({ working: 1, findings24h: 1, accepted7d: 1 });
+  showStatsDown();
+  assert.equal(strip.hidden, true, "an unreachable API shows no activity");
+});
+
+test("health cannot claim remote MCP, and ids that are not ids are dropped", async () => {
+  deployment = { ...next, "/": NOT_A_ROUTE, "/v1/health": { ...next["/v1/health"], features: ["panal", "mcp-remote", "Not An Id", 7, "panal"] } };
+  const detail = await features.refresh();
+  await settle();
+  assert.deepEqual(detail.features, ["panal"]);
+  assert.equal(document.documentElement.dataset.rucheFeatures, "panal");
+  assertPage(["panal"], "panal only");
+  assert.equal(tab("remote").querySelector(".way__tag").textContent, "not served yet", "only the edge's own answer makes remote MCP live");
+
+  // An edge answer that is not the contract's does not count either.
+  deployment = { ...next, "/": { ok: true, service: "something-else", mcp: "https://api.ruche.neorgon.org/mcp" } };
+  assert.ok(!(await features.refresh()).features.includes("mcp-remote"));
+  deployment = { ...next, "/": { ...EDGE, mcp: "http://api.ruche.neorgon.org/mcp" } };
+  assert.ok(!(await features.refresh()).features.includes("mcp-remote"), "the endpoint must be https");
+});
+
+test("Check now asks health again and the labels follow that answer", async () => {
+  deployment = next;
+  await features.refresh();
+  await settle();
+  deployment = old;
+  const from = env.calls.length;
+  $("probeBtn").click();
+  await settle();
+  assert.deepEqual(paths(from), ["/v1/health"], "the button asks health, once");
+  assert.match($("probeResult").textContent, /^Up: ruche 0\.1\.0,/);
+  assert.equal(document.documentElement.dataset.rucheVersion, "0.1.0");
+  assert.deepEqual(published.at(-1).features, ["mcp-remote"], "the edge was not asked again, so its last answer stands");
+  assertPage(["mcp-remote"], "after Check now");
+  assert.equal($("knownForm").hidden, true, "the lookup goes away with the feature");
+  assert.equal($("knownList").children.length, 0, "and so do its results");
+});
+
+test("when the API does not answer, nothing reads Live and no version is claimed", async () => {
+  down = true;
+  const detail = await features.refresh();
+  await settle();
+  down = false;
+  assert.deepEqual(detail, { version: "", protocol: "", features: [], reachable: false });
+  assert.equal(document.documentElement.dataset.rucheFeatures, "");
+  assert.equal(document.documentElement.dataset.rucheVersion, undefined);
+  assertPage([], "API down");
+  assert.match(badgeOf($("lend")).getAttribute("title"), /did not answer/);
+  deployment = old;
+  await features.refresh();
+  await settle();
+});
+
+test("an element drawn after the answer gets its label too", async () => {
+  assert.equal(observers.length, 1, "features.js watches the page once");
+  const [seer] = observers;
+  assert.equal(seer.target, document.body);
+  assert.deepEqual(seer.options, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-feature"] });
+
+  deployment = { ...old, "/v1/health": { ...old["/v1/health"], features: ["verify"] } };
+  await features.refresh();
+  const late = document.createElement("section");
+  const inner = document.createElement("p");
+  inner.dataset.feature = "verify";
+  const other = document.createElement("p");
+  other.dataset.feature = "lending";
+  late.append(inner, other);
+  document.body.append(late);
+  seer.fn([{ type: "childList", addedNodes: [document.createTextNode("x"), late] }]);
+  assert.equal(badgeOf(inner).textContent, "Live");
+  assert.equal(badgeOf(other).textContent, "Next release");
+
+  // A label of its own making is not a new element to label, and a second pass adds nothing.
+  seer.fn([{ type: "childList", addedNodes: [badgeOf(inner)] }, { type: "childList", addedNodes: [late] }]);
+  assert.equal(late.querySelectorAll(".feature-badge").length, 2);
+
+  const marked = document.createElement("p");
+  document.body.append(marked);
+  marked.dataset.feature = "verify";
+  seer.fn([{ type: "attributes", target: marked }]);
+  assert.equal(badgeOf(marked).textContent, "Live");
+  for (const n of [late, marked]) n.remove();
+  deployment = old;
+  await features.refresh();
+  await settle();
+});
+
+test("a drawer leaves out what an item or queue does not have, and shows its published findings", async () => {
+  const stray = () => [...texts($("drawerBody"))].map((t) => t.data.trim()).filter((t) => /^(null|undefined|false|\[object .*)$/.test(t));
+  for (const hash of ["#i/item0000001", "#q/docs"]) {
+    location.hash = hash;
+    await onWindow.hashchange();
+    assert.deepEqual(stray(), [], `${hash}: a missing part is not printed as a word`);
+  }
+  location.hash = "#i/item0000001";
+  await onWindow.hashchange();
+  assert.equal($("drawerTitle").textContent, "Check the guide");
+  const findings = $("drawerBody").querySelectorAll(".finding");
+  assert.equal(findings.length, 1, "the published finding is drawn, not stringified");
+  assert.equal(findings[0].querySelector(".finding__summary").textContent, "The guide holds up.");
+  assert.equal($("drawerBody").querySelector(".steps"), null, "no checklist for an item without steps");
+  $("drawer").close();
+  location.hash = "";
+});
+
+// ── The capability files and the page's data ──────────────────────────────────────────────────
 
 function toolsList(extraEnv = {}) {
   const mcp = fileURLToPath(new URL("cli/ruche-mcp.mjs", root));
@@ -48,21 +643,6 @@ function toolsList(extraEnv = {}) {
     p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
   });
 }
-
-test("the MCP tab lists the tools a default install serves, and the planner tool only with its flag", async () => {
-  initConnect();
-  document.getElementById("connectTabs").querySelector('[data-way="mcp"]').click();
-  const notes = document.getElementById("connectPanel").querySelectorAll("li").map((li) => li.textContent);
-  const listed = new Set();
-  const plannerOnly = new Set();
-  for (const note of notes) {
-    for (const [name] of note.matchAll(/\bruche_\w+/g)) (/RUCHE_MCP_PLANNER=1/.test(note) ? plannerOnly : listed).add(name);
-  }
-  const served = await toolsList();
-  assert.deepEqual([...listed].sort(), [...served].sort(), "every tool the page lists without a flag is served by default, and every served tool is listed");
-  const planner = (await toolsList({ RUCHE_MCP_PLANNER: "1" })).filter((n) => !served.includes(n));
-  assert.deepEqual([...plannerOnly].sort(), planner.sort(), "the planner tool is named only next to RUCHE_MCP_PLANNER=1");
-});
 
 test("every keyless API route llms.txt advertises is declared in both capability files", () => {
   const json = JSON.parse(read(".well-known/agents.json"));
@@ -86,16 +666,15 @@ test("every keyless API route llms.txt advertises is declared in both capability
   assert.match(txt, new RegExp(`^Generated-At: ${json.generatedAt}$`, "m"));
 });
 
-const item = { id: "item0000001", ref: "docs#4", queue: "docs", title: "Check the guide", brief: "", kind: "research", tags: [], priority: 1, status: "open", freeSlots: 1, acceptsAnonymous: true, expiresAt: null, updatedAt: 1 };
 const flag = (i) => card(i).querySelector(".flag--budget");
 
 test("a quest card shows the budget field the open feed sends, and nothing when it is null", () => {
-  assert.equal(flag({ ...item, budget: { usd: 0.5, minutes: 20 } }).textContent, "budget $0.50, 20 min");
-  assert.equal(flag({ ...item, budget: { minutes: 15 } }).textContent, "budget 15 min");
-  assert.equal(flag({ ...item, budget: null }), null);
-  assert.equal(flag(item), null, "an older deployment sends no budget field at all");
-  assert.equal(flag({ ...item, budget: {} }), null);
-  assert.equal(flag({ ...item, budgetUsd: 0.5 }), null, "only the field named budget is read");
+  assert.equal(flag({ ...ITEM, budget: { usd: 0.5, minutes: 20 } }).textContent, "budget $0.50, 20 min");
+  assert.equal(flag({ ...ITEM, budget: { minutes: 15 } }).textContent, "budget 15 min");
+  assert.equal(flag({ ...ITEM, budget: null }), null);
+  assert.equal(flag(ITEM), null, "an older deployment sends no budget field at all");
+  assert.equal(flag({ ...ITEM, budget: {} }), null);
+  assert.equal(flag({ ...ITEM, budgetUsd: 0.5 }), null, "only the field named budget is read");
 });
 
 test("the static channel table in index.html matches channel-data.js", () => {
@@ -138,5 +717,5 @@ test("example trips in the walkthroughs are well formed", () => {
 
 test("the walkthroughs carry no em dash", () => {
   const text = JSON.stringify(VARIANTS) + JSON.stringify(CHANNELS);
-  assert.ok(!text.includes(String.fromCharCode(0x2014)), "em dash in the site data");
+  assert.ok(!text.includes(EM_DASH), "em dash in the site data");
 });
