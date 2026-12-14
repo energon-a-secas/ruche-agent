@@ -225,6 +225,102 @@ test('pages: what is written hidden stays hidden without script, and an anchor l
   assert.doesNotMatch(css, /scroll-margin-top/);
 });
 
+// A browser scrolls to the place an address names once, when the page loads. These pages go on
+// writing after that, so each one keeps that place until its own writing is done or the reader
+// touches the page: js/site/pages/shell.js holdAnchor(). The fixture stands in for the address,
+// for the scrolling and for the browser saying that the body changed height.
+const landedOn = (anchor) => anchor.scrolled.map((x) => x.id);
+
+test('protocol: a link to a section the page draws after load lands on it, with the keyboard there too', async () => {
+  // #routes and every machine are drawn from the data, so the browser found nothing to scroll to.
+  for (const id of ['routes', `machine-${FIXTURE.machines[FIXTURE.machines.length - 1].id}`, 'limits']) {
+    const { anchor } = openPage('protocol/index.html', undefined, { hash: `#${id}` });
+    assert.equal($(id), null, `${id} is not in the HTML`);
+    stubFetch(OLD);
+    await protocolPage.start({ load: async () => FIXTURE });
+    assert.ok(landedOn(anchor).length > 0, `#${id}: the page scrolled to it once it was drawn`);
+    assert.deepEqual([...new Set(landedOn(anchor))], [id], `#${id}: and to nothing else`);
+    assert.deepEqual(anchor.scrolled[0].options, { block: 'start', behavior: 'instant' });
+    // A browser focuses the target of the address when it finds one (HTML, "scroll to the
+    // fragment"); here it found none, so the page does that part too.
+    assert.equal(document.activeElement, $(id), `#${id}: focus is on it, as after a link followed on the page`);
+    assert.equal($(id).getAttribute('tabindex'), '-1');
+    // The page is done writing: nothing holds the reader in place any more.
+    assert.equal(anchor.holding(), false);
+    const n = anchor.scrolled.length;
+    anchor.resize();
+    assert.equal(anchor.scrolled.length, n, `#${id}: a later change of height scrolls nothing`);
+  }
+});
+
+test('protocol: a section that was in the HTML is brought back under the header once the drawn ones push it down', async () => {
+  const { anchor } = openPage('protocol/index.html', undefined, { hash: '#programs' });
+  const before = document.activeElement;
+  stubFetch(OLD);
+  await protocolPage.start({ load: async () => FIXTURE });
+  assert.deepEqual([...new Set(landedOn(anchor))], ['programs']);
+  assert.equal(document.activeElement, before, 'the browser found this one itself, so the page moves no focus');
+});
+
+test('pages: with no place named, or one the page does not have, nothing is scrolled', async () => {
+  // The last is a fragment that is not valid percent-encoding: it names nothing, and breaks nothing.
+  for (const hash of ['', '#', '#nowhere', '#%E0%A4%A']) {
+    const { anchor } = openPage('protocol/index.html', undefined, { hash });
+    stubFetch(OLD);
+    const result = await protocolPage.start({ load: async () => FIXTURE });
+    assert.equal(result.drawn, true, `"${hash}": the page still draws`);
+    assert.deepEqual(anchor.scrolled, [], `"${hash}"`);
+    assert.equal(document.activeElement, document.body, `"${hash}": and focus stays where it was`);
+    assert.equal(anchor.holding(), false);
+  }
+});
+
+test('pages: once the reader touches the page it is theirs, and nothing scrolls it again', async () => {
+  for (const input of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
+    // The reader moves while the data is still on its way.
+    const { anchor } = openPage('protocol/index.html', undefined, { hash: '#routes' });
+    stubFetch(OLD);
+    await protocolPage.start({ load: async () => { document.body.dispatchEvent(new Event(input, { bubbles: true })); return FIXTURE; } });
+    assert.ok($('routes'), 'the section is drawn all the same');
+    assert.deepEqual(anchor.scrolled, [], `${input}: no scroll after it`);
+    assert.notEqual(document.activeElement, $('routes'), `${input}: and no focus taken`);
+    assert.equal(anchor.holding(), false);
+  }
+});
+
+test('changelog and status: a link to a section holds while the answers change the page above it', async () => {
+  for (const [path, id, page] of [['changelog/index.html', 'breaking-changes-and-notice', changelogPage], ['status/index.html', 'mcp', statusPage]]) {
+    const { anchor } = openPage(path, undefined, { hash: `#${id}` });
+    assert.ok($(id), `${path} has #${id} in its HTML`);
+    stubFetch(OLD);
+    const done = page.start();
+    // While the page waits for the deployment, a change of the body's height brings the place back.
+    assert.equal(anchor.holding(), true, `${path}: holding from the start`);
+    anchor.resize();
+    assert.deepEqual(landedOn(anchor), [id], path);
+    await done;
+    await settle();
+    // The answers are drawn (on a narrow screen the release line of the changelog wraps, and the
+    // status cards grow): one last time, then the page lets go.
+    assert.deepEqual(landedOn(anchor), [id, id], `${path}: brought back once more after the last write`);
+    assert.equal(anchor.holding(), false, path);
+    anchor.resize();
+    assert.equal(anchor.scrolled.length, 2, `${path}: and never after`);
+    assert.equal(document.activeElement, document.body, `${path}: the browser found the place itself, so focus is not moved`);
+  }
+});
+
+test('status: Check again does not take the reader back to the place the address names', async () => {
+  const { anchor } = openPage('status/index.html', undefined, { hash: '#mcp' });
+  stubFetch(OLD);
+  await statusPage.start();
+  await settle();
+  const n = anchor.scrolled.length;
+  $('recheck').click();
+  await settle();
+  assert.equal(anchor.scrolled.length, n);
+});
+
 test('status: without script the page still says how to ask, and claims nothing', () => {
   const page = html.status;
   for (const line of ['/v1/health', '/v1/public/status', '/v1/public/stats', '/']) {
@@ -419,7 +515,16 @@ test('changelog: readable without script, and honest about whether the release i
     assert.equal((page.match(/class="cl-cell--bad">Not announced/g) || []).length, 5, name);
     assert.match(page, /Counted from 2026-12-07, thirty days without one are complete on 2027-01-06/);
     assert.doesNotMatch(page, /2027-01-04/);
-    assert.doesNotMatch(page, /feature-badge/);
+    // A line tied to a feature carries its label in the HTML, the way the landing page carries
+    // its own: the careful one, which is also what a reader without script is told. Script then
+    // changes what a label says and adds none, so labelling moves no text under a reader who
+    // followed a link to a section further down.
+    const tied = [doc.upcoming, ...doc.releases].filter(Boolean).flatMap((e) => e.sections).flatMap((x) => x.items).filter((i) => i.feature);
+    assert.ok(tied.length >= 8, name);
+    const labelled = [...page.matchAll(/<li data-feature="([a-z-]+)">.* <span class="feature-badge feature-badge--next">Next release<\/span><\/li>/g)].map((m) => m[1]);
+    assert.deepEqual(labelled, tied.map((i) => i.feature), `${name}: every tied line ends with its label`);
+    assert.equal((page.match(/class="feature-badge/g) || []).length, tied.length, `${name}: and nothing else is labelled`);
+    assert.doesNotMatch(page, /feature-badge--live|>Live</, `${name}: nothing static says a feature is live`);
     assert.equal((page.match(/<article class="cl-entry"/g) || []).length, doc.releases.length, name);
     const ids = [...page.matchAll(/<article class="cl-entry[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
     assert.equal(new Set(ids).size, ids.length, `${name}: every entry has an anchor of its own`);
@@ -429,9 +534,19 @@ test('changelog: readable without script, and honest about whether the release i
 test('changelog: the release and its features are labelled from what the deployment reports', async () => {
   for (const { name, md, page } of changelogStates()) {
     const upcoming = Boolean(changelogBuild.parse(md).upcoming);
+    // What the HTML holds before script runs: each tied line, its label and how many nodes it
+    // has. Whatever the deployment answers, script changes what a label says and adds nothing to
+    // a line, so no text moves.
+    const asWritten = () => {
+      const lines = document.querySelectorAll('[data-feature]').map((line) => ({ line, label: line.children.find((c) => c.classList.contains('feature-badge')), nodes: line.childNodes.length }));
+      assert.ok(lines.length >= 8 && lines.every((w) => w.label && text(w.label) === 'Next release'), `${name}: the labels are in the HTML`);
+      return () => { for (const w of lines) assert.ok(w.line.childNodes.length === w.nodes && w.line.children.includes(w.label), `${name}: a line keeps the label it was written with, and gains nothing`); };
+    };
     openPage('changelog/index.html', page);
+    let untouched = asWritten();
     let calls = stubFetch(OLD);
     await changelogPage.start();
+    untouched();
     if (upcoming) {
       assert.equal(text($('releaseState')), 'Not live yet: this deployment reports 0.1.0');
       assert.equal($('releaseState').dataset.tone, 'next');
@@ -445,8 +560,10 @@ test('changelog: the release and its features are labelled from what the deploym
     assertOnlyKeylessReads(calls);
 
     openPage('changelog/index.html', page);
+    untouched = asWritten();
     calls = stubFetch(NEW);
     await changelogPage.start();
+    untouched();
     if (upcoming) assert.equal(text($('releaseState')), 'Live: this deployment reports 0.3.0');
     all = badges();
     assert.ok(all.every((b) => b.live && b.text === 'Live'), name);

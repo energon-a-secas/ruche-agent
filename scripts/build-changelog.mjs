@@ -199,10 +199,15 @@ function when(e) {
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48).replace(/-$/, '');
 const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// A line tied to a feature carries its label in the HTML, the careful one, as the landing page
+// does. The page's script changes what the label says when the deployment lists the feature and
+// adds nothing, so labelling moves no text under a reader who followed a link further down.
+const NEXT_LABEL = ' <span class="feature-badge feature-badge--next">Next release</span>';
+
 function groups(e, pad) {
   return e.sections.map((s) => {
     const kind = s.name.toLowerCase();
-    const items = s.items.map((it) => `${pad}    <li${it.feature ? ` data-feature="${it.feature}"` : ''}>${inline(it.md)}</li>`).join('\n');
+    const items = s.items.map((it) => `${pad}    <li${it.feature ? ` data-feature="${it.feature}"` : ''}>${inline(it.md)}${it.feature ? NEXT_LABEL : ''}</li>`).join('\n');
     return `${pad}<div class="cl-group" data-kind="${kind}">
 ${pad}  <h4 class="cl-tag cl-tag--${kind}">${s.name}</h4>
 ${pad}  <ul class="cl-list">

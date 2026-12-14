@@ -4,7 +4,7 @@
 // limits and the event hash. When that file is missing, or not in the shape this page reads,
 // the page says so and keeps pointing at the specification. Nothing here is typed by hand twice.
 import { $, el, copyText, showToast } from '../../utils.js';
-import { API, NOT_SERVED, ask, readDeployment, applyBadges, current, compareVersions, arrowKeys } from './shell.js';
+import { API, NOT_SERVED, ask, readDeployment, applyBadges, current, compareVersions, arrowKeys, holdAnchor } from './shell.js';
 import { actorTones, machineFigure } from './machine.js';
 
 export const SPEC_URL = 'https://github.com/energon-a-secas/ruche-agent/blob/main/docs/PROTOCOL.md';
@@ -288,6 +288,7 @@ function showOpenapi(r) {
 
 /** Wire the page: draw the data when it is there, then ask the deployment what it serves. */
 export async function start({ load = loadProtocol } = {}) {
+  const anchor = holdAnchor();
   for (const b of document.querySelectorAll('[data-copy]')) b.hidden = false;
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-copy]');
@@ -300,10 +301,14 @@ export async function start({ load = loadProtocol } = {}) {
   const usable = Boolean(data) && !issues.length;
   if (usable) renderProtocol(data);
   else showFallback(Boolean(data), issues);
+  // The sections exist only now. An address that names one (#routes, a machine) found nothing
+  // to scroll to when the page loaded, and one that names a later section was pushed down.
+  anchor.land();
   const [openapi, { detail }] = await Promise.all([ask('/openapi.json', { site: true }), readDeployment()]);
   showOpenapi(openapi);
   markSince();
   showDeployment(detail, usable ? data : null);
+  anchor.release();
   return { drawn: usable, issues, detail };
 }
 

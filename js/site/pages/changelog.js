@@ -1,10 +1,10 @@
 // The changelog page. The page itself is static HTML written from CHANGELOG.md by
 // scripts/build-changelog.mjs and reads whole without script. This module adds three things:
 // the upcoming entry says whether the live deployment already runs it, each line tied to a
-// feature gets a Live or Next release badge from the same answer, and the history can be
-// narrowed to the entries that broke something.
+// feature has its Next release label (written in the HTML) changed to Live when the same answer
+// says so, and the history can be narrowed to the entries that broke something.
 import { $ } from '../../utils.js';
-import { readDeployment, compareVersions } from './shell.js';
+import { readDeployment, compareVersions, holdAnchor } from './shell.js';
 
 function showRelease(detail) {
   const entry = document.querySelector('.cl-entry--upcoming');
@@ -35,9 +35,13 @@ function bindFilter() {
 
 /** Wire the page, then ask the deployment what it runs. */
 export async function start() {
+  // On a narrow screen the release line wraps once it names the deployment, which pushes the
+  // sections under it down: a reader who came for one of them stays on it.
+  const anchor = holdAnchor();
   bindFilter();
   const { detail } = await readDeployment();
   showRelease(detail);
+  anchor.release();
   return detail;
 }
 

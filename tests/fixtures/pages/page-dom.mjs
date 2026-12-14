@@ -108,10 +108,15 @@ export function parseHtml(html) {
 
 /**
  * A fresh document holding one page of the site, with the globals the page modules use and the
- * shim lacks. Returns { events } where every "ruche:features" detail is collected. `source` is
- * the page's HTML when it is not the file on disk (a page generated in memory).
+ * shim lacks. Returns { events, anchor }: every "ruche:features" detail is collected in `events`.
+ * `source` is the page's HTML when it is not the file on disk (a page generated in memory).
+ *
+ * `hash` is the fragment the page was opened with ("#routes"), empty by default. `anchor` is what
+ * a test needs to watch a page keep that place: `scrolled` lists every element scrolled into view,
+ * `resize()` does what a browser does when the body changes height, and `holding()` says whether
+ * anything still listens for that.
  */
-export function openPage(path, source = read(path)) {
+export function openPage(path, source = read(path), { hash = '' } = {}) {
   installDom();
   const html = parseHtml(source);
   const head = html.children.find((n) => n.localName === 'head');
@@ -129,7 +134,24 @@ export function openPage(path, source = read(path)) {
   if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true });
   const events = [];
   document.addEventListener('ruche:features', (e) => events.push(e.detail));
-  return { events };
+  // An address, a ResizeObserver that fires when the test says so, and a record of every scroll.
+  // The shim's own scrollIntoView does nothing, and Node has neither of the other two.
+  const scrolled = [];
+  const observers = [];
+  const define = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  define('location', { hash });
+  define('ResizeObserver', class {
+    constructor(fn) { this.fn = fn; this.on = false; observers.push(this); }
+    observe() { this.on = true; }
+    disconnect() { this.on = false; }
+  });
+  globalThis.Element.prototype.scrollIntoView = function scrollIntoView(options) { scrolled.push({ id: this.id, options }); };
+  const anchor = {
+    scrolled,
+    resize() { for (const o of observers) if (o.on) o.fn([]); },
+    holding: () => observers.some((o) => o.on),
+  };
+  return { events, anchor };
 }
 
 /** The text of an element, with runs of white space folded the way a reader sees them. */
