@@ -63,7 +63,7 @@ const PROBLEMS = [
     ['Keep the file in a folder only your user can read, or keep the key in a secret manager and pass it as RUCHE_KEY.']],
   ['I lost my master key', 'lost master key recover recovery secret owner',
     'Owners without an account recover with the recovery secret shown once at creation.',
-    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Older master keys keep working until you revoke them. Lose both the key and the secret and that owner is out of reach.']],
+    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Recovering gives you a new master key and the older ones stop working, a leaked one included. Lose both the key and the secret and that owner is out of reach.']],
   ['Sign-in on the console does not work', 'sign in clerk account console login neorgon',
     'Account sign-in uses the Neorgon account service, which only accepts its own hosts so far.',
     ['Use an owner key instead: "Get an owner key" under Quick start needs no account, and the console opens with it.']],

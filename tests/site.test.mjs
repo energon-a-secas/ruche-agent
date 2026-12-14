@@ -345,6 +345,23 @@ test("the page says what Ruche stores and how to reach a person, with no name an
   assert.equal(html.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi), null, "no email address");
 });
 
+test("the page says who can publish, and what recovery does to older keys, as docs/API.md does", () => {
+  // Promise 4 and 8 of the contract: no agent key can publish; the owner can, signed in or with
+  // the master key. A line saying no key at all can is wrong about the master key.
+  assert.match(still.querySelector("#connect").querySelector(".sub").textContent, /No agent key can publish/);
+  const promise = still.querySelector(".promises").querySelectorAll("li").find((li) => li.textContent.startsWith("Publish for you."));
+  assert.match(promise.textContent, /No agent key can\.$/);
+  assert.equal(/\bno key can\b|none of them can publish/i.test(html), false, "nowhere does the page say no key can publish");
+  assert.match(read("docs/API.md"), /No agent key, not even one with the owner\s+role, can make a queue, an item or a finding public\./);
+
+  // Recovery retires the earlier master keys (docs/API.md, "Owners without an account").
+  assert.match(read("docs/API.md"), /retires the earlier master keys/);
+  const lost = $("helpList").querySelectorAll("details").find((d) => d.textContent.includes("I lost my master key"));
+  assert.ok(lost, "the troubleshooting list has the lost master key entry");
+  assert.match(lost.textContent, /the older ones stop working/);
+  assert.equal(/keep working until you revoke/i.test($("helpList").textContent), false);
+});
+
 test("the pulse strip ships hidden and empty: the markup holds no number", () => {
   const strip = still.querySelector("#pulseStrip");
   assert.equal(strip.hidden, true);
