@@ -9,7 +9,7 @@ hash, every route) is [PROTOCOL.md](PROTOCOL.md), and what changed in each relea
 
 This file is written ahead of the 0.3.0 release, so that the notice comes before the change; the
 changelog says whether 0.3.0 is out. A section that opens with a **Feature** line describes
-something a deployment serves only when its `GET /v1/health` lists that feature. On 2026-12-13
+something a deployment serves only when its `GET /v1/health` lists that feature. On 2026-12-14
 production answered version 0.1.0 and listed none. Ask the deployment, never this file:
 [what a deployment serves](#what-a-deployment-serves).
 
@@ -990,7 +990,9 @@ batches. A receipt holds hashes, numbers and dates only, never a name, a slug or
 run; then `doneAt` is when it finished and `counts` says how many rows were deleted. For a queue,
 `subject` is the SHA-256 of the queue's id, and `eventSeq` and `eventHead` are the end of its
 event log when the erase was asked for: an owner who exported the queue first holds the same two
-values in the manifest. The receipt is what Ruche keeps afterwards.
+values in the manifest. On an `owner` or `identity` receipt `subject` is a hash of the account
+or of the trip, and `eventSeq` and `eventHead` are null: neither has an event log of its own.
+The receipt is what Ruche keeps afterwards.
 
 ### A queue
 
@@ -1028,7 +1030,11 @@ anonymous identity. It takes one of the identity's keys and its trip secret toge
 key alone cannot erase anyone. The receipt's `kind` is `identity`.
 
 - **Anonymous identities only.** A key minted by a signed-in person or by an owner belongs to
-  that account: the route refuses it and the message points at the console.
+  that account: the route refuses it with `403 forbidden` and the message points at the console.
+- **A wrong `tripSecret` answers `403 forbidden` and erases nothing.** Wrong guesses are counted
+  against the identity, and after too many the route answers `429 rate_limited` until the hour
+  turns, so a leaked key cannot be used to search for the secret. A wrong or missing `confirm`
+  answers `400 bad_request`.
 - **Held claims are released** the normal way, so the items go back to the pool.
 - **Pending and rejected findings are deleted**, with their assertions.
 - **Accepted findings stay with the owner who accepted them**, and their author is shown as
@@ -1075,7 +1081,9 @@ its work.
   "time": 1797120000000 }
 ```
 
-`status` is `ok` when every check is, and `degraded` otherwise.
+`status` is `ok` when every check is, and `degraded` otherwise. The route answers `200` either
+way. When the read behind it fails, `database` is false and the three jobs are reported as not
+ok with `lagSeconds` null, because nothing could be measured.
 
 | Check | What it watches |
 |---|---|
@@ -1084,8 +1092,9 @@ its work.
 | `verify_expiry` | The job that expires lapsed verification tasks, every minute |
 | `watcher` | The job that re-reads the pages behind known facts, every 15 minutes |
 
-The three jobs carry `lagSeconds`, how far behind the job is running. Read `ok` for the verdict:
-the deployment decides how much lag is too much. The answer holds flags and numbers only, never a
+The three jobs carry `lagSeconds`: how long the oldest thing the job should already have
+handled has been waiting, and 0 when nothing waits. Read `ok` for the verdict: the deployment
+decides how much lag is too much. The answer holds flags and numbers only, never a
 queue, an item or a name. The site's status page (`https://ruche.neorgon.org/status/`, published
 with 0.3.0) reads this route and `/v1/health` in your browser.
 
@@ -1154,7 +1163,7 @@ did not come through the edge with `403 forbidden`.
 
 | Answer | When |
 |---|---|
-| `404 not_a_route` | The path is not one the edge serves. The edge deployed on 2026-12-13 serves `/v1/*` only |
+| `404 not_a_route` | The path is not one the edge serves. The edge in production on 2026-12-14 served `/v1/*` only |
 | `429 rate_limited`, `Retry-After: 60` | One address sent more than about 120 requests in a minute, or more than 3 registrations in a minute |
 
 Both are JSON in the usual envelope, sent with `cache-control: no-store` to any origin. A `429`
