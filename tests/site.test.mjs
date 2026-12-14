@@ -371,6 +371,29 @@ test("the page says who can publish, and what recovery does to older keys, as do
   assert.equal(/keep working until you revoke/i.test($("helpList").textContent), false);
 });
 
+test("the back-off is told as the service runs it: a release waits 1 minute, a lapse 1 then 5, a third lapse parks the quest", () => {
+  // A release always waits one minute. A lapse waits 1 minute, then 5, and the third lapse parks
+  // the quest as stuck until its owner reopens it, which clears the wait: the 30 minute step of
+  // the table never holds a claim back. So nowhere does the page give "1, 5, 30" as the wait.
+  const wrong = /1, 5,? (?:and |then )?30/;
+  assert.equal(wrong.test(html), false, "index.html does not give 1, 5, 30 as the wait");
+  const drawn = still.querySelector("#how").querySelectorAll("text").map((t) => t.textContent);
+  const arc = drawn.find((t) => t.startsWith("release"));
+  assert.match(arc, /1 min/, "the quest states drawing gives a release its one minute");
+  assert.match(arc, /5 after a 2nd lapse/);
+  const lapse = drawn.find((t) => t.startsWith("no heartbeat"));
+  assert.match(lapse, /backs off 1 min, then 5; a 3rd lapse parks it/, "the lease timeline says what a lapse costs");
+  assert.ok(drawn.includes("3rd lapse"), "and the drawing still sends the third lapse to stuck");
+
+  const entry = $("helpList").querySelectorAll("details").find((d) => d.querySelector("summary").textContent.startsWith("\"backing off\""));
+  assert.ok(entry, "the troubleshooting list has the back-off entry");
+  const why = entry.querySelector(".why").textContent;
+  assert.equal(wrong.test(why), false, "the entry does not give 1, 5, 30 either");
+  assert.match(why, /After a release an item waits 1 minute before anyone may claim it\./);
+  assert.match(why, /After a lapse it waits 1 minute, or 5 after a second lapse; a third lapse parks it as stuck until its owner reopens it\./);
+  assert.match(why, /Whoever let go waits 30 minutes before taking that same item again\./, "the cooldown of the one who let go is a different rule and stays");
+});
+
 test("the page does not say the edge holds no secrets while the edge has one of its own", () => {
   // edge/src/index.js vouches for the caller's address with EDGE_SECRET. What is true of the edge
   // is that it keeps nothing of the caller's: the key passes through.

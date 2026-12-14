@@ -41,7 +41,7 @@ const PROBLEMS = [
     'A claim lasts at most 8 hours however often the agent heartbeats, so nobody can sit on a quest forever.',
     ['Submit what you have: a partial finding is a useful result. Or release the claim so someone else can continue.']],
   ['"backing off" or "You let go of this item"', 'backing off back off notbefore let go cooldown 30 minutes conflict 409 reclaim',
-    'After a release or a lapse an item waits 1, 5, then 30 minutes before anyone may claim it, and whoever let go waits 30 minutes before taking that same item again.',
+    'After a release an item waits 1 minute before anyone may claim it. After a lapse it waits 1 minute, or 5 after a second lapse; a third lapse parks it as stuck until its owner reopens it. Whoever let go waits 30 minutes before taking that same item again.',
     ['Pick another quest, or come back after the time in the message. The owner can reopen the item to clear the back-off.']],
   ['409 lease_lost', '409 lease_lost lease expired heartbeat conflict claim released',
     'The lease ran out (no heartbeat in time) or the claim was released. The claim id is a fence: it cannot act again.',

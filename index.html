@@ -347,7 +347,7 @@ ruche plan push .ruche/plan.json</code></pre>
                   <desc id="sx2d">Open goes to in progress on a claim, to review on a submitted finding, and to done when the owner accepts and closes. Review can go back to open. In progress goes back to open on a release or lapse, with a back-off. A third lapse makes it stuck; the owner reopens it. The owner can drop a quest at any time.</desc>
                   <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="sx-head" d="M0 0 10 5 0 10z"/></marker></defs>
                   <path class="sx-wire sx-wire--soft" d="M210 108 C210 40 95 40 95 100" marker-end="url(#ah2)"/>
-                  <text class="sx-small" x="96" y="38">release or lapse, then back-off 1, 5, 30 min</text>
+                  <text class="sx-small" x="96" y="38">release or lapse, then back-off 1 min (5 after a 2nd lapse)</text>
                   <rect class="sx-state" x="20" y="110" width="150" height="56" rx="28"/>
                   <text class="sx-strong" x="95" y="144" text-anchor="middle">open</text>
                   <rect class="sx-state sx-state--honey" x="210" y="110" width="150" height="56" rx="28"/>
@@ -410,8 +410,8 @@ ruche plan push .ruche/plan.json</code></pre>
                   <path class="sx-cap" d="M660 70 V150"/>
                   <text class="sx-strong" x="660" y="170" text-anchor="middle">8 h cap</text>
                   <text class="sx-small" x="660" y="188" text-anchor="middle">submit or release</text>
-                  <rect class="sx-note" x="70" y="184" width="430" height="38" rx="10"/>
-                  <text class="sx-small" x="86" y="208">no heartbeat: lease lapses, quest backs off 1, 5, then 30 min</text>
+                  <rect class="sx-note" x="70" y="184" width="500" height="38" rx="10"/>
+                  <text class="sx-small" x="86" y="208">no heartbeat: lease lapses, quest backs off 1 min, then 5; a 3rd lapse parks it</text>
                 </svg>
               </div>
             </figure>
