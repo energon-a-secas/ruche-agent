@@ -708,3 +708,38 @@ test("caps an old deployment ignored are never taken for caps it applied: the it
   assert.equal(JSON.parse(capped.stdout).item.budget, null);
   assert.equal(fake.requests.filter((q) => q.path.endsWith("/release")).length, 0);
 });
+
+test("--lease takes a number of minutes above zero: a word, zero or the bare flag is refused before any request", async () => {
+  reset();
+  const refused = [
+    ["watch", "--queue", "alpha", "--lease", "abc"],
+    ["watch", "--queue", "alpha", "--lease", "0"],
+    ["watch", "--queue", "alpha", "--lease"],
+    ["next", "--lease"],
+    ["next", "--lease", "--json"],
+    ["next", "--lease", "-5"],
+    ["next", "--lease", ""],
+    ["next", "--lease", "5", "--lease", "10"],
+    ["claim", "item_alpha_1", "--lease"],
+    ["beat", "claim_12345678", "--lease"],
+    ["verify", "--lease"],
+  ];
+  for (const args of refused) {
+    const r = await asAgent(args, {}, emptyHome, { timeout: 20_000 });
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.stderr.trim(), "--lease takes a number of minutes, for example --lease 20", args.join(" "));
+    assert.equal(r.stdout, "", args.join(" "));
+  }
+  assert.deepEqual(fake.requests, []);
+  // A number travels as it was typed, whole or not.
+  for (const [typed, sent] of [["20", 20], ["0.5", 0.5]]) {
+    fake.requests.length = 0;
+    const r = await asAgent(["next", "--lease", typed]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(fake.requests.at(-1).body).leaseMinutes, sent);
+  }
+  // Without the flag no lease is asked for, and the service gives its own.
+  fake.requests.length = 0;
+  await asAgent(["next"]);
+  assert.ok(!("leaseMinutes" in JSON.parse(fake.requests.at(-1).body)));
+});

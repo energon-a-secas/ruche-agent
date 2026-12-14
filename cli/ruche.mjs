@@ -2529,10 +2529,12 @@ async function eraseCommand() {
   die(usage);
 }
 
-const lease = flags.lease ? Number(flags.lease) : undefined;
-// A lease that is not a number would reach the service as no lease at all, while the heartbeat
-// timer of `ruche watch`, computed from the same value, would fire without pause.
-if (flags.lease !== undefined && !(Number.isFinite(lease) && lease > 0)) die("--lease takes a number of minutes, for example --lease 20");
+// Only text that reads as a number is a lease. A bare --lease is `true`, and Number(true) is 1: a
+// lease of one minute nobody typed. A lease that is not a number would reach the service as no
+// lease at all, while the heartbeat timer of `ruche watch`, computed from the same value, would
+// fire without pause.
+const lease = flags.lease === undefined ? undefined : typeof flags.lease === "string" && flags.lease.trim() !== "" ? Number(flags.lease) : Number.NaN;
+if (lease !== undefined && !(Number.isFinite(lease) && lease > 0)) die("--lease takes a number of minutes, for example --lease 20");
 
 switch (cmd) {
   case "me":
