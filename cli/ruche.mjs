@@ -24,7 +24,8 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche status [--json]                 the deployment's own checks (database, reaper, verify
                                         expiry, watcher); no key needed. Exit 0 when ok, 1 when
                                         degraded or unreachable. A deployment that does not serve
-                                        the deep status yet answers its health check, and this says so
+                                        the deep status yet answers its health check, and this says so.
+                                        With --json the answer is JSON in every one of these cases
   ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
              [--max-usd n] [--max-minutes n] [--require-budget]
                                         claim the best open item (prints JSON)
@@ -53,7 +54,9 @@ const HELP = `ruche: hand work to agents, get findings back
                [--spent-usd 0.42] [--spent-minutes 11] [--spent-tokens 120000]
                                             what the work cost you, self-declared and shown as such
                [--request-id id]            give the same id when you run the whole command again
-                                            after a crash, and the finding lands once (also on record)
+                                            after a crash, and the finding lands once (also on record).
+                                            Use one id per claim: on another claim or item the same
+                                            id files nothing, and the command says so (exit 3)
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
                [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]
                                         owner keys, or members of a team queue that lets them post
@@ -173,13 +176,19 @@ shows what yours lists, and until then each command says it is not served yet.
                                         to <file> (mode 600) or to stdout. It then recomputes each
                                         queue's event chain from the exported events and reports
                                         it intact, or the first broken seq (exit 7; the document
-                                        is written either way)
+                                        is written either way). Only --out is all or nothing: a run
+                                        that fails leaves no file. Stdout is written as the pages
+                                        arrive, so a run that fails there has already printed part
+                                        of a document, and says so on stderr
   ruche export --me [--out <file>]      what Ruche holds about the identity behind your agent key:
                                         its claims, findings, verifications and unlocks
-  ruche erase queue <slug>              erase one queue for good, with its items, findings and events
-  ruche erase owner                     erase every queue, then the keys and records of this
+  ruche erase queue <slug> [--confirm <slug>] [--json]
+                                        erase one queue for good, with its items, findings and events
+  ruche erase owner [--confirm "erase my account"] [--json]
+                                        erase every queue, then the keys and records of this
                                         owner; the master key that asked stops working
-  ruche erase me                        erase an anonymous identity (name!trip): reads its trip
+  ruche erase me [--confirm "erase my identity"] [--json]
+                                        erase an anonymous identity (name!trip): reads its trip
                                         secret from the config file, never from a flag. Pending and
                                         rejected findings go; accepted ones stay with the owner who
                                         accepted them, their author shown as an erased contributor.
@@ -188,7 +197,8 @@ shows what yours lists, and until then each command says it is not served yet.
   Erasing cannot be undone, so each erase asks you to type the queue's slug, or the phrase
   "erase my account" or "erase my identity", on a terminal. Without a terminal it refuses, unless
   --confirm carries that exact text. No agent key of any role can erase a queue or an account.
-  Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done.
+  Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done;
+  --json prints the answer that carries it as JSON.
   The export document:
     { "format": "ruche-export/1", "version": "<service version>", "generatedAt": <ms>,
       "owner": "<label>", "scope": "account" | "queue", "client": "ruche-cli/<version>",
@@ -823,6 +833,28 @@ function requestIdField() {
   if (id === undefined) return {};
   if (id.length > 80 || !/^[A-Za-z0-9._:-]+$/.test(id)) die("--request-id takes up to 80 letters, digits, dots, dashes, colons or underscores");
   return { requestId: id };
+}
+
+// Print what submit or record answered. The server looks a request id up before it reads the claim
+// or the item in the path, so an id used before is answered with the finding filed then, whatever
+// this run asked for: nothing new is filed, and printed as it came that reads as success. A replay
+// under an id the caller chose is therefore checked first. record names its item, which the
+// finding either belongs to or does not; a claim that GET /v1/me still lists as held was never
+// submitted. Exit 3, as for a conflict.
+async function printFiled(r, { requestId }, { claimId, itemId }) {
+  if (requestId === undefined || r.replayed !== true) return out(r);
+  const earlier = `the server answered with the finding it filed then (${short(r.finding?.id, 80)} on ${short(r.finding?.itemId, 80)})`;
+  const again = "run the command again with an id of its own";
+  if (itemId !== undefined) {
+    if (r.finding?.itemId === itemId) return out(r);
+    die(`--request-id ${requestId} was already used on another item: ${earlier}.\nNothing was recorded on ${tty(itemId)}. Use one id per finding: ${again}.`, 3);
+  }
+  const me = await call("GET", "/v1/me", undefined, { soft: true });
+  if (me.ok && Array.isArray(me.claims) && me.claims.some((c) => c?.id === claimId)) {
+    die(`--request-id ${requestId} was already used for another claim: ${earlier}.\nNothing was filed for ${tty(claimId)}, which is still open. Use one id per claim: ${again}.`, 3);
+  }
+  if (!me.ok) console.error(`note: the server answered with a finding it had already filed under --request-id ${requestId}. Whether that was for this claim could not be checked (${me.error.code}: ${me.error.message}); \`ruche me\` lists the claim if it is still open.`);
+  out(r);
 }
 
 // What the caller declares about itself, recorded as self-declared. Verification counts votes by
@@ -2143,6 +2175,12 @@ async function statusCommand() {
   const { url } = config();
   const r = await peek("/v1/public/status", url);
   const j = r.json;
+  // No Ruche answered. With --json that is said in JSON too, so a script reads stdout the same way
+  // whatever happened: http is what GET /v1/public/status answered, 0 when nothing did.
+  const down = (text) => {
+    if (flags.json) out({ ok: false, status: null, reachable: false, http: r.status, error: text });
+    die(text);
+  };
   if (j?.ok === true && typeof j.status === "string") {
     const fine = j.status === "ok";
     if (flags.json) out(j);
@@ -2169,9 +2207,9 @@ async function statusCommand() {
       }
       process.exit(0);
     }
-    die(`Ruche at ${url}: its health check did not answer as Ruche${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
+    down(`Ruche at ${url}: its health check did not answer as Ruche${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
   }
-  die(`Ruche at ${url}: unreachable${r.error ? `\n${networkError(r.error)}` : ` (GET /v1/public/status answered HTTP ${r.status}${j?.error?.code ? `, ${clip(tty(j.error.code), 40)}` : ""})`}`);
+  down(`Ruche at ${url}: unreachable${r.error ? `\n${networkError(r.error)}` : ` (GET /v1/public/status answered HTTP ${r.status}${j?.error?.code ? `, ${clip(tty(j.error.code), 40)}` : ""})`}`);
 }
 
 // ── The event chain ──────────────────────────────────────────────────────────
@@ -2207,6 +2245,7 @@ function chainCheck(anchor) {
       c.verified = want;
       c.head = h;
     },
+    broken: () => c.brokenAt !== null,
     done() {
       if (anchor && c.brokenAt === null) {
         if (anchor.seq === 0 && anchor.hash !== GENESIS) fail(0, `the queue's head is at seq 0, yet it is not "${GENESIS}"`);
@@ -2226,6 +2265,9 @@ function chainText(r) {
 }
 
 const SLUG_RE = /^[a-z0-9-]{1,48}$/;
+// How far past the head it read first a chain walk follows a feed that keeps growing. A queue logs
+// a few events while its chain is read; this many means the feed has no end to reach.
+const CHAIN_OVERRUN = 100_000;
 
 // ruche queue chain: the owner's own events, walked from the first. Needs nothing newer than the
 // events feed, so it works against any deployment.
@@ -2234,13 +2276,21 @@ async function chainCommand() {
   if (!slug || !SLUG_RE.test(slug)) die("ruche queue chain <slug> [--json]");
   // The head first: the events read after it always reach it, since the log only grows.
   const q = (await own("GET", `/v1/owner/queues/${slug}`)).queue;
-  const walk = chainCheck(anchorOf(q?.events, q?.eventHead));
+  const anchor = anchorOf(q?.events, q?.eventHead);
+  const walk = chainCheck(anchor);
+  const most = (anchor?.seq ?? 0) + CHAIN_OVERRUN;
   let after = 0;
+  let read = 0;
   for (;;) {
     const page = await own("GET", `/v1/owner/queues/${slug}/events?after=${after}&limit=200`);
     if (!Array.isArray(page.events)) die(`The server's events feed for ${slug} has no events list; the chain was not checked`, 2);
     for (const e of page.events) walk.feed(e);
-    if (!page.events.length || !(page.after > after) || page.after >= page.head) break;
+    read += page.events.length;
+    // The first break is the answer: nothing read after it changes it.
+    if (walk.broken() || !page.events.length || !(page.after > after) || page.after >= page.head) break;
+    if (read > most) {
+      die(`The events feed for ${slug} does not end: ${read} events were read, ${anchor ? `the queue's head was at seq ${anchor.seq} when the walk began` : "the queue named no head"}, and the feed says there are more (head ${short(page.head, 20)} now). The chain was not checked to an end: the events read link up, and the walk stops here.`, 2);
+    }
     after = page.after;
   }
   const r = walk.done();
@@ -2256,12 +2306,30 @@ async function chainCommand() {
 const EXPORT_FORMAT = "ruche-export/1";
 const QUEUE_PARTS = new Set(["items", "findings", "assertions", "events", "claims", "rounds", "ledger"]);
 const ACCOUNT_PARTS = new Set(["queues", "keys", "standing", "reliability", "facts"]);
+// The signals that end a command someone stopped. Each one's default ends the process at once,
+// without the "exit" event the half-written copy is removed on.
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
 
 // Where the document goes: stdout, or a file written beside itself and renamed once whole, so a
 // run that stops halfway never leaves something that looks like an export. Mode 600: it holds the
 // owner's private text.
 function exportSink(file) {
-  if (!file) return { write: (s) => process.stdout.write(s), done: () => {} };
+  if (!file) {
+    // Stdout is written as the pages arrive, so nothing can be taken back: a run that stops after
+    // the first byte has printed part of a document. It says so, since the part looks like one.
+    let begun = false;
+    const cut = () => {
+      if (begun) console.error("The export stopped before it was whole: what reached stdout is not a complete document. Run it again, or give --out a file: a run that fails leaves nothing there.");
+    };
+    process.on("exit", cut);
+    return {
+      write: (s) => {
+        begun = true;
+        process.stdout.write(s);
+      },
+      done: () => process.off("exit", cut),
+    };
+  }
   // Said now, not after every page was fetched: the last step renames onto this path.
   let isDir = false;
   try {
@@ -2281,18 +2349,17 @@ function exportSink(file) {
   }
   const drop = () => rmSync(tmp, { force: true });
   process.on("exit", drop);
-  // Ctrl-C mid-export: leave through exit, so the half-written copy goes too.
+  // Stopped mid-export (Ctrl-C, a kill, a closed terminal or a dropped ssh session, Ctrl-\): leave
+  // through exit, so the half-written copy goes too. A signal's own default would skip "exit".
   const stop = () => process.exit(130);
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  for (const signal of STOP_SIGNALS) process.once(signal, stop);
   return {
     write: (s) => writeSync(fd, s),
     done: () => {
       closeSync(fd);
       renameSync(tmp, file);
       process.off("exit", drop);
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
+      for (const signal of STOP_SIGNALS) process.off(signal, stop);
     },
   };
 }
@@ -2529,10 +2596,12 @@ async function eraseCommand() {
   die(usage);
 }
 
-const lease = flags.lease ? Number(flags.lease) : undefined;
-// A lease that is not a number would reach the service as no lease at all, while the heartbeat
-// timer of `ruche watch`, computed from the same value, would fire without pause.
-if (flags.lease !== undefined && !(Number.isFinite(lease) && lease > 0)) die("--lease takes a number of minutes, for example --lease 20");
+// Only text that reads as a number is a lease. A bare --lease is `true`, and Number(true) is 1: a
+// lease of one minute nobody typed. A lease that is not a number would reach the service as no
+// lease at all, while the heartbeat timer of `ruche watch`, computed from the same value, would
+// fire without pause.
+const lease = flags.lease === undefined ? undefined : typeof flags.lease === "string" && flags.lease.trim() !== "" ? Number(flags.lease) : Number.NaN;
+if (lease !== undefined && !(Number.isFinite(lease) && lease > 0)) die("--lease takes a number of minutes, for example --lease 20");
 
 switch (cmd) {
   case "me":
@@ -2636,14 +2705,18 @@ switch (cmd) {
     if (!pos[0]) die("ruche release <claimId> [reason]");
     out(await call("POST", `/v1/claims/${pos[0]}/release`, { reason: pos.slice(1).join(" ") || undefined }));
     break;
-  case "submit":
+  case "submit": {
     if (!pos[0] || !flags.summary) die("ruche submit <claimId> --summary ...");
-    out(await call("POST", `/v1/claims/${pos[0]}/submit`, { ...findingBody(flags), ...requestIdField() }));
+    const id = requestIdField();
+    await printFiled(await call("POST", `/v1/claims/${pos[0]}/submit`, { ...findingBody(flags), ...id }), id, { claimId: pos[0] });
     break;
-  case "record":
+  }
+  case "record": {
     if (!pos[0] || !flags.summary) die("ruche record <itemId> --summary ...");
-    out(await call("POST", `/v1/items/${pos[0]}/findings`, { ...findingBody(flags), ...requestIdField() }));
+    const id = requestIdField();
+    await printFiled(await call("POST", `/v1/items/${pos[0]}/findings`, { ...findingBody(flags), ...id }), id, { itemId: pos[0] });
     break;
+  }
   case "add":
     if (!pos[0] || !flags.title) die("ruche add <queue> --title ...");
     out(

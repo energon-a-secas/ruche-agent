@@ -64,7 +64,17 @@ const queueRow = (slug) => ({ slug, name: slug === "alpha" ? "Alpha" : "Beta", e
 
 // What the tests turn: an old deployment, a changed event, a chain written again whole, events cut
 // from the end, a row or an event that repeats a key, a newer part, a time no clock shows.
-const fresh = () => ({ old: false, degraded: false, flip: null, forge: null, cut: null, echoKey: false, keyInEvent: false, statusTime: 1797156000000, extraParts: [], requests: [], erasures: [] });
+const fresh = () => ({
+  old: false, degraded: false, flip: null, forge: null, cut: null, echoKey: false, keyInEvent: false, statusTime: 1797156000000, extraParts: [], requests: [], erasures: [],
+  // Something that is not Ruche behind the health check, and a status route that refuses.
+  notRuche: false, statusDown: 0,
+  // The claims GET /v1/me lists as held, the findings filed by request id, and a busy /v1/me.
+  held: [], filed: new Map(), meBusy: false,
+  // An events feed whose head keeps moving away: "garbage" rows, or a "valid" chain with no end.
+  endless: null,
+  // An export part that is never answered (onHold is told when it is asked for), or is refused.
+  holdPart: null, onHold: null, failPart: null,
+});
 const fake = fresh();
 const reset = () => Object.assign(fake, fresh());
 
@@ -76,6 +86,18 @@ function servedEvents(slug) {
   if (fake.forge?.slug === slug) rows = chain(rows.map((e) => (fake.forge.seq === e.seq ? { ...e, detail: "written again" } : e)));
   if (fake.cut?.slug === slug) rows = rows.slice(0, rows.length - fake.cut.rows);
   return rows;
+}
+
+// Alpha's chain as it was logged, then one that goes on for as long as it is asked for.
+const ENDLESS = [...EVENTS.alpha];
+function endlessRows(from, count) {
+  while (ENDLESS.length < from + count) {
+    const prev = ENDLESS.at(-1);
+    const e = { seq: prev.seq + 1, at: prev.at + 1000, type: "item.progress", itemId: "item_alpha_1", actor: "scout!abcdefghij", detail: null, public: false, prevHash: prev.hash };
+    e.hash = sha256([e.prevHash, e.seq, e.type, e.itemId, e.actor, "", e.at].join("|"));
+    ENDLESS.push(e);
+  }
+  return ENDLESS.slice(from, from + count);
 }
 
 function partRows(part, slug, auth) {
@@ -110,10 +132,29 @@ before(async () => {
     const body = () => (raw ? JSON.parse(raw) : {});
 
     if (req.method === "GET" && path === "/v1/health") {
+      if (fake.notRuche) return ok({ service: "something-else", time: 1 });
       return fake.old ? ok({ service: "ruche", version: "0.1.0", time: 1 }) : ok({ service: "ruche", version: "0.3.0", protocol: "ruche/1", features: FEATURES, time: 1 });
     }
     // Routes every deployment has.
-    if (req.method === "GET" && path === "/v1/me") return auth === AGENT ? ok({ key: { prefix: "rk_aaaaaa", display: "scout!abcdefghij", role: "contributor", anonymous: true }, claims: [] }) : refuse(401, "unauthorized", "Unknown key");
+    if (req.method === "GET" && path === "/v1/me") {
+      if (fake.meBusy) return refuse(429, "rate_limited", "Too many requests");
+      return auth === AGENT ? ok({ key: { prefix: "rk_aaaaaa", display: "scout!abcdefghij", role: "contributor", anonymous: true }, claims: fake.held }) : refuse(401, "unauthorized", "Unknown key");
+    }
+    // Submit and record as the service answers them: a request id this key has used before is
+    // answered with the finding it filed then, whatever claim or item the path names.
+    const submitTo = /^\/v1\/claims\/([a-z0-9_]+)\/submit$/.exec(path)?.[1];
+    const recordOn = /^\/v1\/items\/([a-z0-9_]+)\/findings$/.exec(path)?.[1];
+    if (req.method === "POST" && (submitTo || recordOn)) {
+      const b = body();
+      const prior = fake.filed.get(b.requestId);
+      if (prior) return ok({ finding: prior, replayed: true });
+      const claim = fake.held.find((c) => c.id === submitTo);
+      if (submitTo && !claim) return refuse(409, "conflict", "This claim already has a finding; claim the item again to add another");
+      const finding = { id: `finding_${fake.filed.size + 1}`, itemId: claim?.itemId ?? recordOn, summary: b.summary, review: "pending" };
+      fake.filed.set(b.requestId, finding);
+      fake.held = fake.held.filter((c) => c !== claim);
+      return ok({ finding, replayed: false });
+    }
     // Claiming: a deployment that serves lending sends "budget" on every item (null when unpriced);
     // an older one has no such field, and takes no account of the caps in the body.
     if (req.method === "POST" && path === "/v1/claim") {
@@ -129,12 +170,18 @@ before(async () => {
       const row = queueRow(slug);
       if (!feed) return ok({ queue: { slug, name: row.name, visibility: "private", events: row.eventSeq, eventHead: row.eventHead } });
       const from = Number(url.searchParams.get("after") ?? 0);
+      if (fake.endless === "garbage") return ok({ events: [{ seq: "x" }], after: from + 1, head: from + 1000 });
+      if (fake.endless === "valid") {
+        const count = Number(url.searchParams.get("limit") ?? 200);
+        return ok({ events: endlessRows(from, count), after: from + count, head: from + count + 1000 });
+      }
       const page = servedEvents(slug).filter((e) => e.seq > from).slice(0, 3);
       return ok({ events: page, after: page.length ? page.at(-1).seq : from, head: row.eventSeq });
     }
     if (fake.old) return notARoute();
 
     if (req.method === "GET" && path === "/v1/public/status") {
+      if (fake.statusDown) return refuse(fake.statusDown, "unavailable", "try again");
       return ok({
         status: fake.degraded ? "degraded" : "ok",
         version: "0.3.0",
@@ -152,6 +199,9 @@ before(async () => {
       const perQueue = ["items", "findings", "assertions", "events", "claims", "rounds", "ledger", "future-rows"].includes(part);
       if (perQueue && !slug) return refuse(400, "bad_request", `The part ${part} needs ?queue=`);
       if (slug && !EVENTS[slug]) return refuse(404, "not_found", "No such queue");
+      if (fake.failPart === part) return refuse(401, "unauthorized", "Unknown key");
+      // Never answered: the connection stays open until the client goes away.
+      if (fake.holdPart === part) return fake.onHold?.();
       const rows = partRows(part, perQueue ? slug : null, auth);
       // Three rows a page, so every part of any size is walked by cursor.
       const from = Number(Buffer.from(url.searchParams.get("cursor") ?? "", "base64url").toString() || 0);
@@ -198,16 +248,16 @@ after(() => server?.close());
 const tmp = mkdtempSync(join(tmpdir(), "ruche-dataout-"));
 const emptyHome = join(tmp, "empty");
 mkdirSync(emptyHome);
-function ruche(args, env = {}, home = emptyHome) {
+function ruche(args, env = {}, home = emptyHome, opts = {}) {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, HOME: home, RUCHE_URL: base, ...env } }, (err, stdout, stderr) =>
+    const child = execFile(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, HOME: home, RUCHE_URL: base, ...env }, ...opts }, (err, stdout, stderr) =>
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr }),
     );
     child.stdin.end();
   });
 }
-const asOwner = (args, env = {}) => ruche(args, { RUCHE_OWNER_KEY: MASTER, ...env });
-const asAgent = (args, env = {}) => ruche(args, { RUCHE_KEY: AGENT, ...env });
+const asOwner = (args, env = {}, ...rest) => ruche(args, { RUCHE_OWNER_KEY: MASTER, ...env }, ...rest);
+const asAgent = (args, env = {}, ...rest) => ruche(args, { RUCHE_KEY: AGENT, ...env }, ...rest);
 const feature = (name) => `This deployment (version 0.1.0) does not serve ${name} yet.`;
 
 test("version --server reads what the deployment reports; an old one lists nothing", async () => {
@@ -657,4 +707,191 @@ test("caps an old deployment ignored are never taken for caps it applied: the it
   assert.equal(capped.code, 0, capped.stderr);
   assert.equal(JSON.parse(capped.stdout).item.budget, null);
   assert.equal(fake.requests.filter((q) => q.path.endsWith("/release")).length, 0);
+});
+
+test("--lease takes a number of minutes above zero: a word, zero or the bare flag is refused before any request", async () => {
+  reset();
+  const refused = [
+    ["watch", "--queue", "alpha", "--lease", "abc"],
+    ["watch", "--queue", "alpha", "--lease", "0"],
+    ["watch", "--queue", "alpha", "--lease"],
+    ["next", "--lease"],
+    ["next", "--lease", "--json"],
+    ["next", "--lease", "-5"],
+    ["next", "--lease", ""],
+    ["next", "--lease", "5", "--lease", "10"],
+    ["claim", "item_alpha_1", "--lease"],
+    ["beat", "claim_12345678", "--lease"],
+    ["verify", "--lease"],
+  ];
+  for (const args of refused) {
+    const r = await asAgent(args, {}, emptyHome, { timeout: 20_000 });
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.stderr.trim(), "--lease takes a number of minutes, for example --lease 20", args.join(" "));
+    assert.equal(r.stdout, "", args.join(" "));
+  }
+  assert.deepEqual(fake.requests, []);
+  // A number travels as it was typed, whole or not.
+  for (const [typed, sent] of [["20", 20], ["0.5", 0.5]]) {
+    fake.requests.length = 0;
+    const r = await asAgent(["next", "--lease", typed]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(fake.requests.at(-1).body).leaseMinutes, sent);
+  }
+  // Without the flag no lease is asked for, and the service gives its own.
+  fake.requests.length = 0;
+  await asAgent(["next"]);
+  assert.ok(!("leaseMinutes" in JSON.parse(fake.requests.at(-1).body)));
+});
+
+test("a --request-id already used for another claim files nothing, and the CLI says so instead of printing the earlier finding", async () => {
+  reset();
+  fake.held = [{ id: "claim_aaaaaaaa", itemId: "item_alpha_1", state: "active" }, { id: "claim_bbbbbbbb", itemId: "item_alpha_2", state: "active" }];
+  const first = ["submit", "claim_aaaaaaaa", "--summary", "Finding for the first item", "--request-id", "nightly"];
+  const one = await asAgent(first);
+  assert.equal(one.code, 0, one.stderr);
+  assert.deepEqual([JSON.parse(one.stdout).finding.itemId, JSON.parse(one.stdout).replayed], ["item_alpha_1", false]);
+  // The whole command again, as after a crash: the same finding, filed once, and exit 0.
+  const again = await asAgent(first);
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual([JSON.parse(again.stdout).finding.id, JSON.parse(again.stdout).replayed], ["finding_1", true]);
+  assert.equal(again.stderr, "");
+
+  // The same id on another claim: the service answers with the first finding and files nothing.
+  const two = await asAgent(["submit", "claim_bbbbbbbb", "--summary", "Finding for the second item", "--request-id", "nightly"]);
+  assert.equal(two.code, 3, two.stdout);
+  assert.equal(two.stdout, "");
+  assert.ok(two.stderr.includes("--request-id nightly was already used for another claim"), two.stderr);
+  assert.ok(two.stderr.includes("Nothing was filed for claim_bbbbbbbb, which is still open"), two.stderr);
+  assert.ok(two.stderr.includes("finding_1 on item_alpha_1"), two.stderr);
+  assert.deepEqual(fake.held.map((c) => c.id), ["claim_bbbbbbbb"]);
+  // An id of its own lands it.
+  const three = await asAgent(["submit", "claim_bbbbbbbb", "--summary", "Finding for the second item", "--request-id", "nightly-2"]);
+  assert.equal(three.code, 0, three.stderr);
+  assert.deepEqual([JSON.parse(three.stdout).finding.itemId, JSON.parse(three.stdout).replayed], ["item_alpha_2", false]);
+
+  // When the held claims cannot be read, the answer is printed with a note, not passed off as checked.
+  fake.meBusy = true;
+  const unsure = await asAgent(first);
+  assert.equal(unsure.code, 0, unsure.stderr);
+  assert.equal(JSON.parse(unsure.stdout).finding.id, "finding_1");
+  assert.ok(unsure.stderr.includes("could not be checked"), unsure.stderr);
+
+  // record names its item on the command line, so the answer is compared with it.
+  reset();
+  const rec = await asAgent(["record", "item_alpha_1", "--summary", "Recorded for the first item", "--request-id", "rec-1"]);
+  assert.equal(rec.code, 0, rec.stderr);
+  assert.equal(JSON.parse((await asAgent(["record", "item_alpha_1", "--summary", "Recorded for the first item", "--request-id", "rec-1"])).stdout).replayed, true);
+  const other = await asAgent(["record", "item_alpha_2", "--summary", "Recorded for the second item", "--request-id", "rec-1"]);
+  assert.equal(other.code, 3, other.stdout);
+  assert.equal(other.stdout, "");
+  assert.ok(other.stderr.includes("--request-id rec-1 was already used on another item"), other.stderr);
+  assert.ok(other.stderr.includes("Nothing was recorded on item_alpha_2"), other.stderr);
+  // No request beyond the one that was refused: the item is on the command line.
+  assert.deepEqual(fake.requests.slice(-1).map((q) => q.path), ["/v1/items/item_alpha_2/findings"]);
+  assert.match((await asAgent(["help"])).stdout, /\[--request-id id\][^\n]*\n[^\n]*\n[^\n]*one id per claim/);
+});
+
+test("status --json prints JSON when nothing answers as Ruche, with the same exit code", async () => {
+  reset();
+  const read = (r) => {
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(j), ["ok", "status", "reachable", "http", "error"]);
+    assert.deepEqual([j.ok, j.status, j.reachable, typeof j.error], [false, null, false, "string"]);
+    return j;
+  };
+  // Nothing listening.
+  const down = await ruche(["status", "--json"], { RUCHE_URL: "http://127.0.0.1:9" });
+  assert.equal(down.code, 1);
+  assert.equal(read(down).http, 0);
+  assert.match(read(down).error, /unreachable\nnetwork: /);
+  assert.match(down.stderr, /unreachable/);
+  // The status route refuses.
+  fake.statusDown = 503;
+  const refused = await ruche(["status", "--json"]);
+  assert.equal(refused.code, 1);
+  assert.equal(read(refused).http, 503);
+  assert.match(read(refused).error, /GET \/v1\/public\/status answered HTTP 503, unavailable/);
+  // No status route, and what answers the health check is not Ruche.
+  reset();
+  fake.old = true;
+  fake.notRuche = true;
+  const other = await ruche(["status", "--json"]);
+  assert.equal(other.code, 1);
+  assert.equal(read(other).http, 404);
+  assert.match(read(other).error, /its health check did not answer as Ruche \(HTTP 200\)/);
+  // Without --json nothing changes: one line on stderr, nothing on stdout.
+  const plain = await ruche(["status"]);
+  assert.equal(plain.code, 1);
+  assert.equal(plain.stdout, "");
+  assert.match(plain.stderr, /did not answer as Ruche/);
+});
+
+test("queue chain stops at the first break, and gives up on a feed whose head keeps moving away", async () => {
+  // One row that is no event, a cursor that moves by one and a head a thousand ahead, every time.
+  reset();
+  fake.endless = "garbage";
+  const broken = await asOwner(["queue", "chain", "alpha"], {}, emptyHome, { timeout: 20_000 });
+  assert.equal(broken.code, 7, `${broken.stdout}${broken.stderr}`);
+  assert.match(broken.stdout, /^alpha: chain BROKEN at seq 1: expected seq 1 here, found seq x/);
+  assert.deepEqual(fake.requests.map((q) => `${q.path}${q.search}`), ["/v1/owner/queues/alpha", "/v1/owner/queues/alpha/events?after=0&limit=200"]);
+
+  // A chain that checks out for as long as it is read, whose head is never reached.
+  reset();
+  fake.endless = "valid";
+  const endless = await asOwner(["queue", "chain", "alpha"], {}, emptyHome, { timeout: 60_000 });
+  assert.equal(endless.code, 2, `${endless.stdout}${endless.stderr}`.slice(0, 400));
+  assert.equal(endless.stdout, "");
+  assert.match(endless.stderr, /^The events feed for alpha does not end: /);
+  assert.ok(endless.stderr.includes("The chain was not checked"), endless.stderr);
+  // The queue's head was at seq 7: the walk went 100,000 events past it, 200 a page, and stopped.
+  assert.ok(fake.requests.length > 500 && fake.requests.length < 510, `${fake.requests.length} requests`);
+});
+
+test("an export stopped by a signal leaves no half-written copy beside --out", { skip: process.platform === "win32" }, async () => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) {
+    reset();
+    const dir = mkdtempSync(join(tmp, "stopped-"));
+    const file = join(dir, "half.json");
+    fake.holdPart = "events";
+    const asked = new Promise((resolve) => { fake.onHold = resolve; });
+    const child = execFile(process.execPath, [cli, "export", "--out", file], { env: { PATH: process.env.PATH, HOME: emptyHome, RUCHE_URL: base, RUCHE_OWNER_KEY: MASTER } }, () => {});
+    child.stdin.end();
+    const ended = new Promise((resolve) => child.on("exit", (code, killedBy) => resolve({ code, killedBy })));
+    // The events part is waited for: queues, items and findings are already in the copy.
+    await asked;
+    assert.deepEqual(readdirSync(dir), [`half.json.tmp-${child.pid}`], signal);
+    child.kill(signal);
+    const end = await ended;
+    assert.deepEqual(readdirSync(dir), [], `${signal}: ended ${JSON.stringify(end)}`);
+    // It left through its own exit, not by the signal's default.
+    assert.deepEqual(end, { code: 130, killedBy: null }, signal);
+  }
+});
+
+test("export to stdout says when it stopped before the document was whole; --out leaves nothing", async () => {
+  reset();
+  fake.failPart = "events";
+  const piped = await asOwner(["export"]);
+  assert.equal(piped.code, 2);
+  assert.match(piped.stderr, /^unauthorized: Unknown key$/m);
+  assert.throws(() => JSON.parse(piped.stdout), "half a document is not JSON");
+  assert.ok(piped.stderr.includes("The export stopped before it was whole: what reached stdout is not a complete document."), piped.stderr);
+  // The same failure with --out: no file, no copy, and nothing to warn about.
+  const dir = mkdtempSync(join(tmp, "failed-"));
+  const filed = await asOwner(["export", "--out", join(dir, "export.json")]);
+  assert.equal(filed.code, 2);
+  assert.deepEqual(readdirSync(dir), []);
+  assert.doesNotMatch(filed.stderr, /not a complete document/);
+  // A refusal before the first byte, and a run that ends well, say nothing of the kind.
+  fake.failPart = null;
+  const none = await asOwner(["export", "--queue", "nope"]);
+  assert.equal(none.code, 2);
+  assert.equal(none.stdout, "");
+  assert.doesNotMatch(none.stderr, /not a complete document/);
+  assert.doesNotMatch((await asOwner(["export"])).stderr, /not a complete document/);
+  assert.doesNotMatch((await asAgent(["export", "--me"])).stderr, /not a complete document/);
+  // The help does not present the two destinations as the same.
+  const help = (await ruche(["help"])).stdout;
+  assert.ok(help.includes("Only --out is all or nothing"), "help says which destination is all or nothing");
 });

@@ -80,9 +80,10 @@ test("the CLI help names every 0.3.0 command", () => {
     "ruche status [--json]",
     "ruche export [--queue <slug>] [--out <file>]",
     "ruche export --me [--out <file>]",
-    "ruche erase queue <slug>",
-    "ruche erase owner",
-    "ruche erase me",
+    // Each erase names the flags its parser reads: --confirm with the text it must carry, and --json.
+    "ruche erase queue <slug> [--confirm <slug>] [--json]",
+    'ruche erase owner [--confirm "erase my account"] [--json]',
+    'ruche erase me [--confirm "erase my identity"] [--json]',
     "ruche erase status [--json]",
     "ruche queue chain <slug> [--json]",
     "[--request-id id]",
