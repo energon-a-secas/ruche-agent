@@ -718,6 +718,48 @@ test("a deletion says nothing was deleted only when the service refused it", asy
   }
 });
 
+test("while a deletion is on its way nothing disarms it or says that nothing was deleted", async () => {
+  const landed = [];
+  data.initData({ queueErased: async (q, receipt) => { landed.push(receipt.id); } });
+  let answer;
+  try {
+    await open({
+      health: HEALTH_030,
+      // The service takes its time: the answer comes when the test lets it.
+      more: (path) => (path === "/v1/owner/queues/q1/erase" ? new Promise((resolve) => { answer = () => resolve({ ok: true, receipt: RECEIPT }); }) : undefined),
+    });
+    const zone = $("settingsSlot").querySelector(".danger-zone");
+    const input = zone.querySelector("input");
+    type(input, "q1");
+    const fire = button(zone, "Delete for good");
+    // The call log is shared by every test in this file, so count from here.
+    const before = callsTo("/v1/owner/queues/q1/erase").length;
+    fire.click();
+    fire.click();
+    await settle();
+    assert.match(zone.textContent, /Deleting\./);
+    // Escape, Cancel, more typing and another press: none of them is heard now.
+    const escape = new Event("keydown", { bubbles: true });
+    escape.key = "Escape";
+    fire.dispatchEvent(escape);
+    button(zone, "Cancel").click();
+    type(input, "q1x");
+    fire.click();
+    await settle();
+    assert.match(zone.textContent, /Deleting\./);
+    assert.doesNotMatch(zone.textContent, /Nothing was deleted|Cancelled|Disarmed/);
+    assert.equal(fire.textContent, "Confirm: delete q1 for good");
+    assert.equal(callsTo("/v1/owner/queues/q1/erase").length - before, 1, "one request, however many presses");
+    answer();
+    await settle();
+    assert.deepEqual(landed, ["er_1"]);
+  } finally {
+    answer?.();
+    data.initData({ queueErased: async () => {} });
+    state.erased = null;
+  }
+});
+
 test("the item count on Delete for good never understates what the overview could not list", async () => {
   await open({ health: HEALTH_030 });
   // The overview lists 500 items at most and counts those: at that number there may be more.

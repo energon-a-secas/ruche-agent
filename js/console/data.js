@@ -161,6 +161,13 @@ function fileLink(name, text, type, label) {
   return a;
 }
 
+// A button that is switched off while it works drops the keyboard's focus to the page. Once it
+// is back on, it takes the focus again, unless the owner has put it somewhere else meanwhile.
+function regainFocus(button) {
+  const at = document.activeElement;
+  if (button.isConnected && (!at || at === document.body)) button.focus();
+}
+
 function exportControl({ slug = null, action, about }) {
   const status = statusLine();
   const slot = el('div', { class: 'toolbar', hidden: true });
@@ -200,6 +207,7 @@ function exportControl({ slug = null, action, about }) {
       say(status, notServed(e) ? 'This deployment does not serve export yet.' : e.message || 'The export failed; nothing was saved.', 'error');
     } finally {
       go.disabled = false;
+      regainFocus(go);
     }
   });
   return el('div', { class: 'stack stack--tight' }, el('p', { class: 'small', text: about }), el('div', { class: 'toolbar' }, go), slot, status);
@@ -232,6 +240,9 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
   const fire = el('button', { type: 'button', class: 'btn btn--sm btn--danger-quiet', text: action, disabled: true });
   const cancel = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Cancel', hidden: true });
   const typed = () => input.value.trim() === phrase;
+  // True from the second press until the service has answered: nothing may disarm, or say that
+  // nothing was deleted, while the request that deletes is on its way.
+  let sent = false;
   const disarm = () => {
     delete fire.dataset.armed;
     fire.className = 'btn btn--sm btn--danger-quiet';
@@ -239,6 +250,7 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     cancel.hidden = true;
   };
   input.addEventListener('input', () => {
+    if (sent) return;
     if (fire.dataset.armed) {
       disarm();
       say(status, 'Disarmed. Nothing was deleted.');
@@ -246,6 +258,7 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     fire.disabled = !typed();
   });
   const stop = () => {
+    if (sent) return;
     disarm();
     input.value = '';
     fire.disabled = true;
@@ -267,6 +280,8 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
       say(status, warning, 'warn');
       return;
     }
+    if (sent) return;
+    sent = true;
     const controls = [input, fire, cancel];
     controls.forEach((c) => { c.disabled = true; });
     say(status, 'Deleting.');
@@ -274,9 +289,11 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     try {
       out = await go(input.value.trim());
     } catch (e) {
+      sent = false;
       controls.forEach((c) => { c.disabled = false; });
       disarm();
       say(status, refusal(e), 'error');
+      regainFocus(fire);
       return;
     }
     // The service said yes: from here on nothing may say that nothing was deleted. If the page
