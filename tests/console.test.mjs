@@ -1603,6 +1603,40 @@ test("when the master key in the tab stops working, the console goes back to the
   assert.ok(env.calls.length > again);
 });
 
+test("once the console opens, the gate keeps nothing: no revealed master key, no recovery secret, no notice", async () => {
+  await loadConsole();
+  resetService();
+  // Back at the gate, as after a key that stopped working.
+  svc.dead = true;
+  await poll();
+  svc.dead = false;
+  assert.equal($("gate").hidden, false);
+  // Get an owner key: the once-only reveal shows the master key and the recovery secret made here.
+  $("ownerName").closest("form").dispatchEvent(new Event("submit"));
+  await settle();
+  const sent = callsTo("/v1/owners/register").at(-1).body;
+  const key = $("ownerMasterKey");
+  const secret = $("ownerRecovery");
+  assert.equal(key.value, `rk_${"n".repeat(32)}`);
+  assert.equal(secret.value, sent.tripSecret);
+  assert.ok(secret.value.length >= 40);
+  // Neither field is offered to the browser's own memory of form values.
+  for (const input of [key, secret]) assert.equal(input.getAttribute("autocomplete"), "off");
+  button($("gate"), "Open the console with this key").click();
+  await settle();
+  assert.equal($("console").hidden, false);
+  assert.equal($("gate").hidden, true);
+  // The reveal said "This is the only time these are shown". The page no longer holds either.
+  assert.equal($("gate").childNodes.length, 0);
+  assert.equal($("ownerMasterKey"), null);
+  assert.equal($("ownerRecovery"), null);
+  assert.equal($("keyStopped"), null);
+  const held = document.querySelectorAll("input, textarea").map((n) => String(n.value));
+  assert.equal(held.some((v) => v.includes(sent.tripSecret) || v.includes(key.value)), false);
+  // The key itself is where the tab keeps it, and nowhere else.
+  assert.equal(sessionStorage.getItem("ruche:master"), `rk_${"n".repeat(32)}`);
+});
+
 // Keep this test last among those that drive the whole console: it closes it for good.
 test("an owner account deleted with a key closes on the key's own page, whatever a refused poll did first", async () => {
   await loadConsole();

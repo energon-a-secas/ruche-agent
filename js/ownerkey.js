@@ -13,7 +13,7 @@ function recoverySecret() {
 }
 
 function copyRow(id, label, value) {
-  const input = el('input', { class: 'input', id, readonly: true, 'aria-label': label });
+  const input = el('input', { class: 'input', id, readonly: true, autocomplete: 'off', 'aria-label': label });
   input.value = value;
   const copy = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: `Copy ${label.toLowerCase()}` });
   copy.addEventListener('click', async () => showToast((await copyText(value)) ? `${label} copied` : 'Copy failed; select the field instead'));

@@ -165,6 +165,9 @@ async function openConsole() {
   }
   await features;
   applyFeatures();
+  // The gate is emptied, not only hidden: a master key and a recovery secret it revealed "this one
+  // time" must not stay in the page for the rest of the session.
+  $('gate').replaceChildren();
   $('gate').hidden = true;
   $('console').hidden = false;
   const slug = state.slug || pickInitialQueue();
