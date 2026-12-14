@@ -851,6 +851,22 @@ test("the chain check reads a broken link and a head that does not match", () =>
   assert.deepEqual(activity.chainOf(rows, { events: 3, eventHead: "ff".repeat(32) }), { ok: false, at: 3, head: true });
   rows[2].prevHash = "00".repeat(32);
   assert.deepEqual(activity.chainOf(rows, null), { ok: false, at: 3 });
+  // Rows that came without their hashes prove nothing, so no link and no head is claimed for them.
+  const bare = EVENTS.map(({ hash: _h, prevHash: _p, ...e }) => e);
+  assert.deepEqual(activity.chainOf(bare, { events: 3, eventHead: "c3".repeat(32) }), { ok: true, count: 3, head: false, unhashed: true });
+});
+
+test("an Activity log served without hashes is listed, and nothing is said about its chain", async () => {
+  const bare = EVENTS.map(({ hash: _h, prevHash: _p, ...e }) => e);
+  await open({ more: (path) => (path.startsWith("/v1/owner/queues/q1/events?after=") ? { ok: true, events: bare, after: 3, head: 3 } : undefined) });
+  const sheet = $("activitySheet");
+  sheet.open = true;
+  sheet.dispatchEvent(new Event("toggle"));
+  await settle();
+  assert.equal($("activitySlot").querySelectorAll(".activity__row").length, 3);
+  assert.match($("activityChain").textContent, /Showing 3 of 3 events, newest first\. The service sent them without their hashes/);
+  assert.doesNotMatch($("activityChain").textContent, /link up/);
+  sheet.open = false;
 });
 
 test("recovery sends recover: true and says that it retires the earlier master keys", async () => {

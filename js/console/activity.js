@@ -222,6 +222,8 @@ function drawNow() {
  * the links between rows the service sent; it does not recompute a hash.
  */
 export function chainOf(rows, queue) {
+  // Rows that came without a hash say nothing about the chain: no link is claimed for them.
+  if (rows.some((r) => typeof r.hash !== 'string' || !r.hash)) return { ok: true, count: rows.length, head: false, unhashed: true };
   for (let i = 1; i < rows.length; i++) {
     if (rows[i].seq === rows[i - 1].seq + 1 && rows[i].prevHash !== rows[i - 1].hash) return { ok: false, at: rows[i].seq };
   }
@@ -250,9 +252,11 @@ function drawChain() {
     return;
   }
   const total = Math.max(log.head, rows.length);
-  parts.chain.replaceChildren(el('span', {},
-    `Showing ${rows.length} of ${total} event${total === 1 ? '' : 's'}, newest first. Each carries the hash of the one before it, and the ${rows.length} shown link up`,
-    c.head ? [', ending at the queue\'s head ', el('code', { title: last.hash, text: short(last.hash) })] : null, '.'));
+  const showing = `Showing ${rows.length} of ${total} event${total === 1 ? '' : 's'}, newest first.`;
+  parts.chain.replaceChildren(el('span', {}, c.unhashed
+    ? `${showing} The service sent them without their hashes, so this page says nothing about the chain.`
+    : [`${showing} Each carries the hash of the one before it, and the ${rows.length} shown link up`,
+      c.head ? [', ending at the queue\'s head ', el('code', { title: last.hash, text: short(last.hash) })] : null, '.']));
   parts.more.hidden = rows[0].seq <= 1;
 }
 
