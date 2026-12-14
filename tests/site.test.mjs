@@ -187,9 +187,13 @@ await features.ready;
 const { initConnect } = await import("../js/site/connect.js");
 const { initQuests, card } = await import("../js/site/quests.js");
 const { showPulse, showStatsDown, initPrompt } = await import("../js/site/hero.js");
+const { contributePrompt } = await import("../js/site/prompts.js");
 const { initKnown, factCard } = await import("../js/site/known.js");
 const { initHelp } = await import("../js/site/help.js");
+const promptAtMount = document.getElementById("promptText").firstChild;
 initPrompt();
+// The prompt box is a live region: drawing the words it already holds would read them out again.
+const promptRewrittenOnLoad = document.getElementById("promptText").firstChild !== promptAtMount;
 initQuests();
 initKnown();
 initConnect();
@@ -303,9 +307,14 @@ test("every in-page link lands on an id, and the nav and footer follow the contr
   const links = still.querySelectorAll("a").map((a) => a.getAttribute("href"));
   const inPage = links.filter((h) => h?.startsWith("#"));
   assert.ok(inPage.length >= 12, "the page has in-page links to check");
-  // #ways-<variant> opens one walkthrough: flows.js answers it for the ids in flow-data.js.
-  const variant = (h) => ids.has("ways") && VARIANTS.some((v) => h === `#ways-${v.id}`);
-  for (const h of inPage) assert.ok(ids.has(h.slice(1)) || variant(h), `${h} has no element with that id`);
+  // Every one lands on an element of the markup, so it goes somewhere with script off too.
+  // #ways-<variant> opens one walkthrough when flows.js answers it; without script it lands on
+  // the alias the Variants section keeps for it, which must name a variant that exists.
+  for (const h of inPage) assert.ok(ids.has(h.slice(1)), `${h} has no element with that id in the markup`);
+  for (const id of ids) {
+    if (id.startsWith("ways-")) assert.ok(VARIANTS.some((v) => id === `ways-${v.id}`) && still.querySelector("#ways").querySelector(`#${id}`), `#${id} is the alias of a variant, inside the Variants section`);
+  }
+  assert.ok(inPage.includes("#ways-team"), "Quick start still links the team queue walkthrough");
 
   const nav = still.querySelector("nav").querySelectorAll("a");
   assert.deepEqual(nav.map((a) => a.getAttribute("href")), ["#quests", "#start", "#ways", "#how", "#lend", "#connect", "#help", "/protocol/"]);
@@ -436,6 +445,34 @@ test("the page does not say the edge holds no secrets while the edge has one of 
   const edgeHasSecret = /\benv\.[A-Z_]*SECRET\b/.test(read("edge/src/index.js"));
   if (edgeHasSecret) assert.equal(/holds no secrets|no secrets, no storage/i.test(html), false);
   assert.match(still.querySelector("#how").textContent, /passes your key through and keeps nothing of yours/);
+});
+
+test("with script off, the hero card holds the first prompt and it and the quest board say where to go", () => {
+  // The box ships the prompt script draws first, word for word, so it can be copied by hand.
+  assert.equal(still.querySelector("#promptText").textContent, contributePrompt());
+  assert.equal(promptRewrittenOnLoad, false, "and script does not draw the same words again on load");
+
+  const note = (scope) => still.querySelector(scope).querySelectorAll("noscript");
+  const hero = note(".prompt");
+  assert.equal(hero.length, 1, "the prompt card explains itself without script");
+  assert.match(hero[0].textContent, /The tabs and the Copy button need JavaScript\./);
+  assert.match(hero[0].textContent, /select it and copy it by hand/);
+  const board = note("#quests");
+  assert.equal(board.length, 1, "the quest board explains itself without script");
+  assert.match(board[0].textContent, /The board needs JavaScript/);
+  const hrefs = (ns) => ns.querySelectorAll("a").map((a) => a.getAttribute("href"));
+  assert.ok(hrefs(board[0]).includes("https://api.ruche.neorgon.org/v1/public/open.md"), "the board points at the open quests as a plain page");
+  assert.ok(hrefs(hero[0]).includes("https://api.ruche.neorgon.org/v1/public/open.md"));
+
+  // Every note under a noscript reads as a paragraph of the page, and its links need no script:
+  // an address on the API or the site, never a fragment that only script answers.
+  const all = still.querySelectorAll("noscript");
+  assert.equal(all.length, 4, "the prompt card, the quest board, the walkthroughs and the Connect tabs");
+  for (const ns of all) {
+    assert.ok(ns.querySelector("p"), "a note is a paragraph");
+    for (const h of hrefs(ns)) assert.match(h, /^https:\/\/(api\.ruche\.neorgon\.org|ruche\.neorgon\.org|github\.com\/energon-a-secas\/ruche-agent)\//, `${h} works without script`);
+    for (const el of elements(ns)) assert.equal(el.localName === "script" || el.hasAttribute("data-copy"), false, "nothing in a note needs script");
+  }
 });
 
 test("the hero goal tabs are one Tab stop, and each names the prompt it changes", () => {

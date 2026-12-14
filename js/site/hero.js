@@ -69,9 +69,12 @@ function text() {
     : state.goal === 'queue' ? queuePrompt(state)
       : state.goal === 'plan' ? planPrompt(state)
         : questPrompt(state);
-  $('promptText').textContent = t;
+  const box = $('promptText');
+  // The markup ships the first prompt. The box is a live region, so the same words are not
+  // written twice: on load nothing changes and nothing is read out.
+  if (box.textContent !== t) box.textContent = t;
   const ready = state.goal !== 'quest' || ITEM_ID.test(state.id);
-  $('promptText').dataset.ready = String(ready);
+  box.dataset.ready = String(ready);
 }
 
 /** Left and right move between tabs, as a tablist should. */
