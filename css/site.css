@@ -621,6 +621,12 @@ div.steps { display: grid; gap: 8px; margin: 12px 0; }
 .vcard__badge[data-badge="a count"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .vcard__badge[data-badge="hidden"] { color: var(--text-2); }
 .vcard__badge[data-badge="pattern"] { color: var(--honey-text); border-color: color-mix(in srgb, var(--honey) 45%, transparent); }
+/* A recipe's release label is a card badge and a feature badge at once, and the card badge's muted
+   colour, declared later, used to win: "Live" was muted text on its green tint, under 4.5:1. */
+.vcard__badge.feature-badge--live { color: color-mix(in srgb, var(--ok) 72%, var(--text)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+/* On a selected card the honey tint is behind the badge, and these two drop under 4.5:1 on it. */
+.vcard[aria-selected="true"] .feature-badge--next { color: var(--text-2); }
+.vcard[aria-selected="true"] .vcard__badge[data-badge="listed"] { color: color-mix(in srgb, var(--ok) 72%, var(--text)); }
 .vcard__name { color: var(--text); font-size: 16.5px; font-weight: 700; letter-spacing: -0.01em; }
 .vcard__tag { font-size: 13.5px; }
 @media (max-width: 1060px) {

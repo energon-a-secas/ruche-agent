@@ -533,6 +533,14 @@ function colour(value, scheme) {
   }
   const hex = /^#([0-9a-f]{6})$/i.exec(v);
   if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(1);
+  // color-mix(in srgb, A 72%, B): a straight blend; with `transparent`, A at that alpha.
+  const mix = /^color-mix\(in srgb,\s*(\S+)\s+(\d+)%,\s*(\S+)\)$/.exec(v);
+  if (mix) {
+    const [first, share] = [colour(mix[1], scheme), Number(mix[2]) / 100];
+    if (mix[3] === "transparent") return [first[0], first[1], first[2], share];
+    const second = colour(mix[3], scheme);
+    return [0, 1, 2].map((i) => first[i] * share + second[i] * (1 - share)).concat(1);
+  }
   const rgba = /^rgba?\(([^)]+)\)$/.exec(v);
   assert.ok(rgba, `${value} resolves to a colour this test reads (${v})`);
   const parts = rgba[1].split(/[\s,/]+/).filter(Boolean).map(Number);
@@ -577,6 +585,34 @@ test("the small honey labels and the tags of a selected tab or pressed chip keep
         const background = tinted ? over(colour("var(--honey-soft)", scheme), behind) : behind;
         const ratio = contrast(colour(declared, scheme), background);
         assert.ok(ratio >= 4.5, `${selector} on ${tinted ? "the honey tint over " : ""}${surface}, ${name} scheme: ${ratio.toFixed(2)}:1 is under 4.5:1`);
+      }
+    }
+  }
+});
+
+test("the labels of a variant card keep 4.5:1 where the card is selected, and Live keeps its own colour", () => {
+  const SURFACES = ["--bg", "--bg-2", "--surface"];
+  // The helper reads a blend: half black, half white is mid grey.
+  assert.deepEqual(colour("color-mix(in srgb, #000000 50%, #ffffff)", DARK), [127.5, 127.5, 127.5, 1]);
+  // A recipe's release label is a card badge and a feature badge at once. Its Live state has a
+  // rule of its own, more specific than the card badge's muted colour, so the label is not drawn
+  // muted on the green tint; and it is the same colour the feature badge uses everywhere else.
+  const live = colourOf(".vcard__badge.feature-badge--live");
+  assert.equal(live, colourOf(".feature-badge--live"), "one Live colour for both");
+  const tint = /(?:^|[},])\s*\.feature-badge--live\s*\{[^}]*background:\s*([^;]+);/m.exec(sheet)[1].trim();
+  for (const [name, scheme] of [["dark", DARK], ["light", LIGHT]]) {
+    for (const surface of SURFACES) {
+      const plain = colour(`var(${surface})`, scheme);
+      const selected = over(colour("var(--honey-soft)", scheme), plain);
+      const pairs = [
+        ["Live, in the panel", live, over(colour(tint, scheme), plain)],
+        ["Live, on the selected card", live, over(colour(tint, scheme), selected)],
+        ["Next release, on the selected card", colourOf(".vcard[aria-selected=\"true\"] .feature-badge--next"), selected],
+        ["listed, on the selected card", colourOf(".vcard[aria-selected=\"true\"] .vcard__badge[data-badge=\"listed\"]"), selected],
+      ];
+      for (const [what, text, background] of pairs) {
+        const ratio = contrast(colour(text, scheme), background);
+        assert.ok(ratio >= 4.5, `${what}, over ${surface}, ${name} scheme: ${ratio.toFixed(2)}:1 is under 4.5:1`);
       }
     }
   }
