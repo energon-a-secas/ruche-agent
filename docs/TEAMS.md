@@ -255,8 +255,10 @@ A team queue exports like any other queue: you, the owner, get every item, findi
 ledger row in it as JSON ([API.md, Export](API.md#export)). Erasing it deletes it for everyone,
 members included, and leaves a receipt that holds hashes, numbers and dates only
 ([API.md, Erase](API.md#erase)). Both are yours alone: a member exports and erases only their own
-identity, and what you accepted from them stays with you, with its author shown as
-`erased contributor`.
+identity. When one does, what you accepted from them stays with you, with its author shown as
+`erased contributor`; an item they filed in your team queue stays with its text, under no name;
+and the lines they already wrote in your queue's event log keep their name, and any progress
+note, until you erase the queue ([API.md, What stays](API.md#what-stays)).
 
 ## What the passphrase does not do (yet)
 

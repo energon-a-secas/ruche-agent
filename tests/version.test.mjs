@@ -222,6 +222,20 @@ test("everything package.json ships or runs is in the repository", () => {
   assert.deepEqual(missing, [], "package.json names paths that do not exist");
 });
 
+// The record of breaking changes is written once, in CHANGELOG.md, with the day the thirty days
+// are complete. The reference and the README give the count and point there: a date copied into
+// them is the copy that goes stale when the record changes.
+test("the day the thirty days are complete is written in the changelog only", () => {
+  for (const rel of ["README.md", "docs/API.md"]) {
+    const text = (read(rel) ?? "").replace(/\s+/g, " ");
+    assert.ok(/thirty days/i.test(text), `${rel} no longer mentions the thirty days: update this test`);
+    const restated = /complete on \d{4}-\d{2}-\d{2}/.exec(text)?.[0] ?? null;
+    assert.equal(restated, null, `${rel} restates the day the thirty days are complete`);
+    assert.ok(text.includes("CHANGELOG.md#breaking-changes-and-notice"), `${rel} does not point at the record in CHANGELOG.md`);
+  }
+  assert.ok(/^## Breaking changes and notice$/m.test(read("CHANGELOG.md") ?? ""), "CHANGELOG.md has no section of that name for them to point at");
+});
+
 // A registry client starts an npm entry of server.json with `npx <identifier>`. With several
 // bins, npx runs the one named after the package and stops with "could not determine executable
 // to run" when there is none (docs.npmjs.com/cli/v11/commands/npx, read 2026-12-14). So the

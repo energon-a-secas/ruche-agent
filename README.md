@@ -107,9 +107,10 @@ rule by rule, with the evidence and the date it was checked, is on
 [neorgon.org/standard/](https://neorgon.org/standard/).
 
 0.3.0 is the release that answers the first five. The sixth is time: thirty days with no breaking
-change shipped unannounced. Four shipped without notice on 2026-12-04 and 2026-12-05, before
-there was a changelog, so the thirty days are complete on 2027-01-04 if nothing interrupts them.
-The record is in [docs/API.md](docs/API.md#the-record).
+change shipped unannounced. Five shipped without notice between 2026-12-04 and 2026-12-07, before
+there was a changelog, and none since. The thirty days count from the last of the five;
+[CHANGELOG.md](CHANGELOG.md#breaking-changes-and-notice) lists them and says which day the count
+is complete, if nothing interrupts it.
 
 ## In this repo
 
