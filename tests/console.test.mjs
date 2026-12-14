@@ -1,8 +1,14 @@
 // The owner console, rendered in Node against a stubbed API (key mode, so every call is a fetch).
-// No network and no dependencies: tests/dom-shim.mjs stands in for the browser.
+// No network and no dependencies: tests/dom-shim.mjs stands in for the browser. One test runs the
+// CLI beside the console, against a fake of the service on this machine's loopback address.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { installDom, settle } from "./dom-shim.mjs";
 
 const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruche-version": "0.3.0" } });
@@ -370,15 +376,20 @@ const PAGES = {
   "/v1/owner/export/events?queue=q1": { rows: EVENTS, cursor: null },
   "/v1/owner/export/keys": { rows: [{ label: "laptop", prefix: "rk_abcdef" }], cursor: null },
 };
+const PER_QUEUE = ["items", "findings", "assertions", "events", "claims", "rounds", "ledger"];
 function exportRoutes(path) {
   // A fresh object each time, as a real response is: the client strips `ok` from what it gets.
   if (path === "/v1/owner/export") return { ...MANIFEST };
   if (!path.startsWith("/v1/owner/export/")) return path === "/v1/owner/erasures" ? { ok: true, erasures: [] } : undefined;
+  const [, part, queueSlug] = /^\/v1\/owner\/export\/([a-z-]+)(?:\?queue=([a-z0-9-]+))?/.exec(path);
+  // As the service does: a part that belongs to a queue is refused without one.
+  if (PER_QUEUE.includes(part) && !queueSlug) return { ok: false, error: { code: "bad_request", message: `The ${part} part belongs to one queue: add ?queue=<slug>` } };
   const page = PAGES[path] ?? { rows: [], cursor: null };
-  const [, part, queueSlug] = /^\/v1\/owner\/export\/([a-z]+)(?:\?queue=([a-z0-9-]+))?/.exec(path);
   return { ok: true, part, queue: queueSlug ?? null, ...page };
 }
-const LAYOUT = ["format", "version", "generatedAt", "owner", "queues", "parts"];
+// The document `ruche export` writes (cli/ruche.mjs, "The export document" in its help): the
+// manifest's four fields, then scope and client, then the queues and the parts.
+const LAYOUT = ["format", "version", "generatedAt", "owner", "scope", "client", "queues", "parts"];
 const { ok: _ok, ...MANIFEST_BODY } = MANIFEST;
 // File names carry the day the export was generated, in UTC.
 const DAY = new Date(MANIFEST.generatedAt).toISOString().slice(0, 10);
@@ -395,16 +406,20 @@ test("Export this queue pages the parts and saves one ruche-export/1 file in the
   const file = await lastFile();
   assert.deepEqual(Object.keys(file), LAYOUT);
   assert.deepEqual([file.format, file.version, file.generatedAt, file.owner], ["ruche-export/1", "0.3.0", 1797000000000, "maintainer!abcdefghij"]);
+  // One queue alone, and which client put the file together.
+  assert.deepEqual([file.scope, file.client], ["queue", "ruche-console/0.3.0"]);
   assert.deepEqual(file.queues, [MANIFEST_BODY.queues[0]]);
   // Only this queue: its row of the account-wide "queues" part and its own seven parts.
-  assert.deepEqual(Object.keys(file.parts), ["queues", "items", "findings", "assertions", "events", "claims", "rounds", "ledger"]);
+  assert.deepEqual(Object.keys(file.parts), ["queues", ...PER_QUEUE]);
   assert.deepEqual(file.parts.queues, [{ slug: "q1", name: "Q1", description: "first" }]);
-  // Both pages of items, in order, with the private context the owner put in.
-  assert.deepEqual(file.parts.items.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
-  assert.equal(file.parts.items[0].context, "private note");
-  assert.equal(file.parts.findings[0].reviewNote, "good");
-  // The event chain travels with the export.
-  assert.deepEqual(file.parts.events.map((e) => [e.seq, e.prevHash, e.hash]), EVENTS.map((e) => [e.seq, e.prevHash, e.hash]));
+  // A part that belongs to a queue is kept under the queue's slug, as the CLI keeps it.
+  for (const part of PER_QUEUE) assert.deepEqual(Object.keys(file.parts[part]), ["q1"], part);
+  // Both pages of items, in order, as the service sent them, with the private context the owner put in.
+  assert.deepEqual(file.parts.items.q1, [...PAGES["/v1/owner/export/items?queue=q1"].rows, ...PAGES["/v1/owner/export/items?queue=q1&cursor=page2"].rows]);
+  assert.equal(file.parts.items.q1[0].context, "private note");
+  assert.equal(file.parts.findings.q1[0].reviewNote, "good");
+  // The event chain travels with the export: every row exactly as it was served, nothing added.
+  assert.deepEqual(file.parts.events.q1, EVENTS);
   const asked = env.calls.slice(before.calls);
   assert.ok(asked.every((c) => c.method === "GET"), "export only reads");
   assert.ok(asked.some((c) => c.path === "/v1/owner/export/items?queue=q1&cursor=page2"), "the second page was asked for with the cursor");
@@ -423,12 +438,92 @@ test("Export everything writes every queue and every part into the same layout",
   await settle();
   const file = await lastFile();
   assert.deepEqual(Object.keys(file), LAYOUT);
-  assert.deepEqual(file.queues.map((q) => q.slug), ["q1", "q2"]);
+  assert.deepEqual([file.scope, file.client], ["account", "ruche-console/0.3.0"]);
+  assert.deepEqual(file.queues, MANIFEST_BODY.queues);
   assert.deepEqual(Object.keys(file.parts), MANIFEST.parts);
-  // Rows of two queues share one list, so each says which queue it came from.
-  assert.deepEqual(file.parts.items.map((i) => [i.ref, i.queue]), [["q1#1", "q1"], ["q1#2", "q1"], ["q1#3", "q1"], ["q2#1", "q2"]]);
+  // Per queue by slug, or one list for the account: the two shapes a part has in the document.
+  for (const part of PER_QUEUE) assert.deepEqual(Object.keys(file.parts[part]), ["q1", "q2"], part);
+  for (const part of ["queues", "keys", "standing", "reliability", "facts"]) assert.ok(Array.isArray(file.parts[part]), part);
+  assert.deepEqual(file.parts.items.q1.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
+  assert.deepEqual(file.parts.items.q2, PAGES["/v1/owner/export/items?queue=q2"].rows);
+  assert.deepEqual(file.parts.findings.q2, []);
   assert.deepEqual(file.parts.keys, [{ label: "laptop", prefix: "rk_abcdef" }]);
   assert.equal($("dataSlot").querySelector("a").getAttribute("download"), `ruche-export-all-${DAY}.json`);
+  // What the page says it saved counts every row once: 2 queues, 4 items, 1 finding, 3 events, 1 key.
+  assert.match($("dataSlot").textContent, /Ready: 11 rows from 2 queues/);
+});
+
+test("a part newer than this page is kept per queue when the service wants a queue, and a list with no parts saves nothing", async () => {
+  // Two parts this page has never heard of: one the service answers for the account, one per queue.
+  const newer = (path) => {
+    if (path === "/v1/owner/export") return { ...MANIFEST, parts: [...MANIFEST.parts, "notes", "threads"] };
+    if (path === "/v1/owner/export/notes") return { ok: true, part: "notes", queue: null, rows: [{ id: "n1" }], cursor: null };
+    if (path === "/v1/owner/export/threads") return { ok: false, error: { code: "bad_request", message: "The threads part belongs to one queue: add ?queue=<slug>" } };
+    if (path === "/v1/owner/export/threads?queue=q1") return { ok: true, part: "threads", queue: "q1", rows: [{ id: "t1" }], cursor: null };
+    return exportRoutes(path);
+  };
+  await open({ health: HEALTH_030, more: newer });
+  const all = await data.collectExport();
+  assert.deepEqual(Object.keys(all.parts), [...MANIFEST.parts, "notes", "threads"]);
+  assert.deepEqual(all.parts.notes, [{ id: "n1" }]);
+  assert.deepEqual(all.parts.threads, { q1: [{ id: "t1" }], q2: [] });
+  // One queue alone: the newer per-queue part goes with it, the newer account-wide one stays out.
+  const one = await data.collectExport({ slug: "q1" });
+  assert.deepEqual(Object.keys(one.parts), ["queues", ...PER_QUEUE, "threads"]);
+  assert.deepEqual(one.parts.threads, { q1: [{ id: "t1" }] });
+
+  // A manifest that lost its parts would make a file that looks whole and holds nothing.
+  const files = savedFiles.length;
+  useWorld({ health: HEALTH_030, more: (path) => (path === "/v1/owner/export" ? { ...MANIFEST, parts: undefined } : exportRoutes(path)) });
+  button($("settingsSlot"), "Export this queue").click();
+  await settle();
+  assert.equal(savedFiles.length, files);
+  assert.match($("settingsSlot").textContent, /without its list of queues or of parts; nothing was saved/);
+});
+
+// `ruche export` arrives with the 0.3.0 client, in another change than the console's. Once
+// cli/ruche.mjs in this checkout has it, both writers read one fake of the service and their
+// documents are compared whole; until then this test skips itself.
+const cliFile = fileURLToPath(new URL("../cli/ruche.mjs", import.meta.url));
+const cliExports = readFileSync(cliFile, "utf8").includes("ruche-export/1");
+
+test("the console's file is the document `ruche export` writes from the same service", { skip: cliExports ? false : "cli/ruche.mjs in this checkout has no export command yet" }, async () => {
+  const server = createServer((req, res) => {
+    const u = new URL(req.url, "http://fake");
+    // The stub's pages are keyed by path, then queue, then cursor.
+    const [q, c] = [u.searchParams.get("queue"), u.searchParams.get("cursor")];
+    const path = `${u.pathname}${q ? `?queue=${q}` : ""}${c ? `${q ? "&" : "?"}cursor=${c}` : ""}`;
+    const body = path === "/v1/health" ? HEALTH_030 : exportRoutes(path) ?? { ok: false, error: { code: "not_a_route", message: "No such route" } };
+    res.writeHead(body.ok ? 200 : body.error.code === "bad_request" ? 400 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const dir = mkdtempSync(join(tmpdir(), "ruche-console-"));
+  const childEnv = { PATH: process.env.PATH, HOME: dir, RUCHE_URL: `http://127.0.0.1:${server.address().port}`, RUCHE_OWNER_KEY: `rk_${"M".repeat(32)}` };
+  const cli = (args) => new Promise((resolve) => {
+    const child = execFile(process.execPath, [cliFile, ...args], { env: childEnv }, (_err, stdout, stderr) => resolve({ stdout, stderr }));
+    child.stdin.end();
+  });
+  try {
+    await open({ health: HEALTH_030, more: exportRoutes });
+    for (const [slug, args] of [[null, []], ["q1", ["--queue", "q1"]]]) {
+      const out = join(dir, `${slug ?? "all"}.json`);
+      // The fixture's hashes are not real ones: the CLI says so about the chain and still writes.
+      const ran = await cli(["export", ...args, "--out", out]);
+      assert.ok(existsSync(out), `ruche export wrote no document: ${ran.stderr}`);
+      const theirs = JSON.parse(readFileSync(out, "utf8"));
+      const ours = JSON.parse(JSON.stringify(await data.collectExport({ slug })));
+      assert.deepEqual(Object.keys(ours), Object.keys(theirs), "the same fields in the same order");
+      assert.deepEqual(Object.keys(ours.parts), Object.keys(theirs.parts), "the same parts in the same order");
+      assert.match(theirs.client, /^ruche-cli\//);
+      assert.match(ours.client, /^ruche-console\//);
+      // Everything but the name of the client that wrote it.
+      assert.deepEqual({ ...ours, client: null }, { ...theirs, client: null });
+    }
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an export that cannot finish saves nothing and says why", async () => {
@@ -473,7 +568,7 @@ test("an export the edge slows down waits and carries on from the same page", as
     button($("settingsSlot"), "Export this queue").click();
     await settle();
     assert.deepEqual(waits, [data.pace.waits[0]]);
-    assert.deepEqual((await lastFile()).parts.items.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
+    assert.deepEqual((await lastFile()).parts.items.q1.map((i) => i.ref), ["q1#1", "q1#2", "q1#3"]);
     assert.equal(asked() - before, 2, "the refused page was asked for again");
   } finally {
     data.pace.sleep = sleep;

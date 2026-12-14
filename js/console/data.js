@@ -1,6 +1,8 @@
 // Your data: take it out as one open file, and delete it for good.
 // Export pages the service's ruche-export/1 parts and puts ONE file together in this browser, in
-// the layout `ruche export` writes: { format, version, generatedAt, owner, queues, parts }.
+// the layout `ruche export` writes (cli/ruche.mjs, "The export document" in its help):
+// { format, version, generatedAt, owner, scope, client, queues, parts }, where a part that belongs
+// to a queue is kept per slug ({ "<slug>": [rows] }) and an account-wide part is one list.
 // Deleting is armed twice (the confirmation typed, then a second press) and answers with a receipt
 // of hashes, numbers and dates. None of it shows unless the deployment's health check lists the
 // feature, so the console never offers what the service it talks to cannot do.
@@ -10,8 +12,9 @@ import { statusLine } from './ui.js';
 import { state, offered, serves } from './state.js';
 
 export const FORMAT = 'ruche-export/1';
-// The parts the service pages per queue (?queue=<slug>); every other part is account wide.
+// The parts the service pages per queue (?queue=<slug>), and the ones that are account wide.
 export const QUEUE_PARTS = ['items', 'findings', 'assertions', 'events', 'claims', 'rounds', 'ledger'];
+export const ACCOUNT_PARTS = ['queues', 'keys', 'standing', 'reliability', 'facts'];
 export const ACCOUNT_PHRASE = 'erase my account';
 // Pages of 200 rows: a part that has not finished after this many is not going to.
 const MAX_PAGES = 5000;
@@ -76,38 +79,71 @@ async function readPart(part, queue, onProgress) {
   }
 }
 
-// Rows of several queues share one list in the file, so each row says which queue it came from
-// when the service did not already say so.
-const fromQueue = (rows, slug) => rows.map((row) => (row && typeof row === 'object' && !Array.isArray(row) && !Object.hasOwn(row, 'queue') ? { ...row, queue: slug } : row));
+/** The console's own version, from <meta name="ruche-version">; '' when the page has none. */
+const consoleVersion = () => document.querySelector('meta[name="ruche-version"]')?.content?.trim() || '';
+
+// A part newer than this page belongs to a queue when the service will not answer it without one
+// (400 bad_request), and to the account otherwise: the same question the CLI asks.
+async function needsQueue(part, onProgress) {
+  try {
+    await readPage({ part, queue: null, cursor: null }, onProgress);
+    return false;
+  } catch (e) {
+    if (e?.code !== 'bad_request') throw e;
+    return true;
+  }
+}
 
 /**
- * Everything the service exports, or one queue of it, as the object the file holds. slug: only that
- * queue (its row of the "queues" part and its own parts; nothing account wide).
+ * Everything the service exports, or one queue of it, as the object the file holds: the document
+ * `ruche export` writes. Rows go in as the service sent them. A part that belongs to a queue is
+ * { "<slug>": [rows] }; an account-wide part is one list. slug: that queue alone (scope "queue":
+ * its row of the "queues" part and its own parts, none of the account's).
  */
 export async function collectExport({ slug = null, onProgress } = {}) {
   const manifest = await ownerData.exportManifest();
   if (manifest?.format !== FORMAT) {
     throw new RuchError('bad_export', `This page reads ${FORMAT} and the service sent ${manifest?.format ? String(manifest.format) : 'no format'}; nothing was saved.`);
   }
-  const listed = Array.isArray(manifest.queues) ? manifest.queues : [];
-  const queues = slug ? listed.filter((q) => q?.slug === slug) : listed;
+  // A list with no queues or no parts would save a file that looks whole and holds nothing.
+  if (!Array.isArray(manifest.queues) || !Array.isArray(manifest.parts)) {
+    throw new RuchError('bad_export', 'The export came back without its list of queues or of parts; nothing was saved.');
+  }
+  if (manifest.queues.some((q) => typeof q?.slug !== 'string' || !q.slug)) {
+    throw new RuchError('bad_export', 'The export lists a queue with no address; nothing was saved.');
+  }
+  const queues = slug ? manifest.queues.filter((q) => q.slug === slug) : manifest.queues;
   if (slug && !queues.length) throw new RuchError('not_found', `The export does not list the queue ${slug}; nothing was saved.`);
-  const parts = {};
-  for (const part of Array.isArray(manifest.parts) ? manifest.parts : []) {
-    if (QUEUE_PARTS.includes(part)) {
-      parts[part] = [];
-      for (const q of queues) parts[part].push(...fromQueue(await readPart(part, q.slug, onProgress), q.slug));
+  const parts = [];
+  for (const part of manifest.parts.map(String)) {
+    const perQueue = QUEUE_PARTS.includes(part) || (!ACCOUNT_PARTS.includes(part) && await needsQueue(part, onProgress));
+    if (perQueue) {
+      const bySlug = [];
+      for (const q of queues) bySlug.push([q.slug, await readPart(part, q.slug, onProgress)]);
+      parts.push([part, Object.fromEntries(bySlug)]);
     } else if (!slug) {
-      parts[part] = await readPart(part, null, onProgress);
+      parts.push([part, await readPart(part, null, onProgress)]);
     } else if (part === 'queues') {
-      parts[part] = (await readPart(part, null, onProgress)).filter((row) => row?.slug === slug);
+      parts.push([part, (await readPart(part, null, onProgress)).filter((row) => row?.slug === slug)]);
     }
   }
+  const version = consoleVersion();
   // The key order is the file's layout: keep it.
-  return { format: manifest.format, version: manifest.version, generatedAt: manifest.generatedAt, owner: manifest.owner, queues, parts };
+  return {
+    format: manifest.format,
+    version: manifest.version ?? null,
+    generatedAt: manifest.generatedAt ?? null,
+    owner: manifest.owner ?? null,
+    scope: slug ? 'queue' : 'account',
+    client: version ? `ruche-console/${version}` : 'ruche-console',
+    queues,
+    parts: Object.fromEntries(parts),
+  };
 }
 
-const rowCount = (file) => Object.values(file.parts).reduce((n, rows) => n + rows.length, 0);
+// Rows in the file: an account-wide part is a list, a part kept per queue a list for each slug.
+const rowCount = (file) => Object.values(file.parts)
+  .reduce((n, part) => n + (Array.isArray(part) ? part.length : Object.values(part).reduce((m, rows) => m + rows.length, 0)), 0);
 
 function sizeText(bytes) {
   if (bytes < 1024) return `${bytes} bytes`;
