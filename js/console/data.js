@@ -551,6 +551,10 @@ export function accountErasedPage(receipt, { hadKey = false } = {}) {
       ? 'Your queues no longer answer anywhere and their rows are being removed in the background. The master key that was in this tab no longer works and has been forgotten.'
       : 'Your queues no longer answer anywhere and their rows are being removed in the background. Your Neorgon sign-in is untouched; Ruche holds nothing under it now.' }),
     receiptCard(receipt),
-    el('p', { class: 'small muted', text: 'Keep this receipt if you want proof of the deletion: with the account gone, this page cannot show it to you again.' }),
+    // Only the key-mode half is known here: the key that could ask for the receipt again is gone.
+    // What a signed-in owner can still list afterwards is the service's to say, so nothing is claimed.
+    el('p', { class: 'small muted', text: hadKey
+      ? 'Keep this receipt if you want proof of the deletion: the key that could ask for it is gone, so this page cannot show it to you again.'
+      : 'Keep this receipt if you want proof of the deletion.' }),
     el('div', { class: 'toolbar' }, save, again));
 }
