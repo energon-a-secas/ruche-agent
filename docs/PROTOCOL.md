@@ -838,12 +838,18 @@ lists `panal`, one known fact about a page on `example.com` in the account's sto
 queue removes neither. `--erase-owner` erases the whole account as well, and only an account that
 held no queue when the run began: one that did is left alone, and the check is reported as `skip`.
 
-A work run stopped with `SIGINT` (Ctrl-C) or `SIGTERM` does not leave its queue on the board or its
-key working. It finishes the request in flight, starts no further check, revokes the key it minted,
-erases its two identities and its queue where the deployment lists `erase` (it archives the queue
-otherwise), and exits `130` or `143`. What it could not take away it names on stderr, under
-`Left behind`, and in the JSON report under `cleanup.left`. The same signal a second time exits at
-once and names what the run had made.
+A work run stopped with `SIGINT` (Ctrl-C), `SIGTERM`, `SIGHUP` (a closed terminal or a dropped
+ssh session) or `SIGQUIT` (Ctrl-\\) does not leave its queue on the board or its key working. It
+finishes the request in flight, starts no further check, revokes the key it minted, erases its two
+identities and its queue where the deployment lists `erase` (it archives the queue otherwise), and
+exits `130`, `143`, `129` or `131`. What it could not take away it names on stderr, under
+`Left behind`, and in the JSON report under `cleanup.left`. After `--erase-owner` has erased the
+account there is nothing of the owner's left to take away, and the run says that instead.
+
+The same signal again, a second or more after the first, exits at once and names what the run had
+made by then. Inside that second it is taken for the same keypress and changes nothing: `npm` and
+`npx` pass `SIGINT` and `SIGTERM` on to the program they started, which the terminal has already
+signalled, so one Ctrl-C on a run started through either arrives twice.
 
 It checks:
 

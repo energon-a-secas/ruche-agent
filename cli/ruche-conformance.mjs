@@ -743,8 +743,11 @@ function makeHttp(base, { timeoutMs, halt = () => {}, pause = sleep }) {
  *                    "SIGINT"), is what the report says stopped it. A work run stopped this way
  *                    takes away what it made, and the report says what it could not take away
  *   onCleanup        called once, when that cleanup begins, with what the run had made
+ *   onMade           called each time a work run is about to ask for a queue or a key, or has
+ *                    registered an identity, with everything it has made so far: the same list
+ *                    onCleanup gets, kept current for a caller that may have to stop before then
  */
-export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, signal, onCleanup, timeoutMs = 20000 } = {}) {
+export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, signal, onCleanup, onMade, timeoutMs = 20000 } = {}) {
   if (!isStr(url)) throw new Refused("No URL: pass the API base, such as https://api.ruche.neorgon.org");
   let target;
   try {
@@ -903,7 +906,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     const left = [];
     const made = S.made;
     if (!made) return { cleaned, left };
-    if (onCleanup) onCleanup([...(made.queue ? [`the queue ${made.queue}`] : []), ...(made.key ? [`the key "${made.key}"`] : []), ...made.identities.map((who) => `the identity ${who.display}`)]);
+    if (onCleanup) onCleanup(madeList());
     const send = async (method, path, o) => {
       try {
         return await http(method, path, o);
@@ -915,8 +918,13 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     const fine = (r) => !r.unanswered && r.status === 200 && r.json?.ok === true;
     const isCode = (r, status, code) => !r.unanswered && r.status === status && r.json?.error?.code === code;
 
+    // The run's own --erase-owner went through: the account is gone, and its queue and its key
+    // with it. The master key is gone too, so asking the owner routes would only answer 401, and
+    // that would read as things left behind.
+    const gone = S.ownerErased === true;
+    if (gone) cleaned.push("the account was erased before the stop, and the queue and the key with it");
     // The key first: of what the run made, it alone can act for the owner.
-    if (made.key) {
+    if (made.key && !gone) {
       const list = await send("GET", "/v1/owner/keys", { key: ownerKey });
       if (!fine(list) || !Array.isArray(list.json.keys)) left.push(`the key "${made.key}" may still work: the account's keys could not be read (${told(list)})`);
       else {
@@ -938,7 +946,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     }
     // The queue: erased where the deployment erases, archived otherwise or when erasing failed.
     // 404 means it was never made, or is gone already.
-    if (made.queue) {
+    if (made.queue && !gone) {
       const erase = listed.has("erase") ? await send("POST", `/v1/owner/queues/${made.queue}/erase`, { key: ownerKey, body: { confirm: made.queue } }) : null;
       if (erase && fine(erase)) cleaned.push(`erased the queue ${made.queue}`);
       else if (!erase || !isCode(erase, 404, "not_found")) {
@@ -948,6 +956,14 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       }
     }
     return { cleaned, left };
+  }
+  // What the run has made so far, in words: for onMade and onCleanup.
+  function madeList() {
+    const made = S.made;
+    return [...(made.queue ? [`the queue ${made.queue}`] : []), ...(made.key ? [`the key "${made.key}"`] : []), ...made.identities.map((who) => `the identity ${who.display}`)];
+  }
+  function toldMade() {
+    if (onMade) onMade(madeList());
   }
 
   // ── The read level: GET and OPTIONS only, no key ───────────────────────────
@@ -1150,6 +1166,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
     const tag = rand(4);
     S.tag = tag;
     S.made = { queue: null, key: null, identities: [] }; // what this run asked the deployment to make
+    toldMade();
     const post = (path, key, body = {}) => http("POST", path, { key, body });
     const patch = (path, key, body) => http("PATCH", path, { key, body });
     const get = (path, key) => http("GET", path, { key });
@@ -1173,6 +1190,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         const tripSecret = randomBytes(32).toString("base64url");
         const j = ok(await post("/v1/agents/register", undefined, { tripSecret, name }), "POST /v1/agents/register");
         if (isStr(j.key)) S.made.identities.push({ key: j.key, tripSecret, display: isStr(j.display) ? j.display : name });
+        toldMade();
         expect(/^rk_[A-Za-z0-9]{20,80}$/.test(j.key ?? ""), "the answer carries a key");
         expect(/^[a-z2-7]{10}$/.test(j.trip ?? ""), "the answer carries a trip of ten base32 characters");
         expect(j.display === `${name}!${j.trip}`, `display should be ${name}!${j.trip}, got ${JSON.stringify(j.display)}`);
@@ -1195,6 +1213,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       need(S.owner, "a master key that works");
       const slug = `conf-${tag}-${rand(3)}`;
       S.made.queue = slug;
+      toldMade();
       const j = ok(
         await post("/v1/owner/queues", ownerKey, {
           slug,
@@ -1209,6 +1228,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       expect(j.queue?.slug === slug && j.queue?.visibility === "public", "the answer carries the new queue");
       S.slug = slug;
       S.made.key = `conformance ${tag}`;
+      toldMade();
       const k = ok(await post("/v1/owner/keys", ownerKey, { label: S.made.key, role: "owner", queue: slug, canPost: true }), "POST /v1/owner/keys");
       expect(/^rk_[A-Za-z0-9]{20,80}$/.test(k.key ?? "") && isStr(k.prefix), "the answer carries the minted key and its prefix");
       const me = ok(await get("/v1/me", k.key), "GET /v1/me with the minted key");
@@ -1927,6 +1947,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
           if (!Array.isArray(before)) skip("not erased: GET /v1/owner/me did not list the account's queues before the run, so it cannot be told from one in use");
           if (before.length > 0) skip(`not erased: the account held ${before.length === 1 ? "a queue" : `${before.length} queues`} before this run, and --erase-owner only erases an account it found empty`);
           const j = ok(await post("/v1/owner/erase", ownerKey, { confirm: "erase my account" }), "POST /v1/owner/erase");
+          S.ownerErased = true;
           expect(isObj(j.receipt) && j.receipt.kind === "owner" && isStr(j.receipt.id), "the answer carries a receipt of kind owner");
           refused(await get("/v1/owner/me", ownerKey), 401, "unauthorized", "the master key after its account was erased");
         },
@@ -2023,6 +2044,9 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
 
 // ── Command line ──────────────────────────────────────────────────────────────
 
+// The same signal again inside this long is the same keypress, delivered twice.
+const SAME_KEYPRESS_MS = 1000;
+
 const HELP = `ruche-conformance: check a Ruche deployment against ${PROTOCOL.name}
 
   ruche-conformance --url <api base> [--level read|work] [--mcp <url>] [--json]
@@ -2047,9 +2071,11 @@ Feature checks (${FEATURE_IDS.join(", ")}) run when /v1/health lists the feature
 reported as skipped otherwise. Exit code: 0 when no check failed, 1 when one did, 2 when the
 run was refused or could not start.
 
-A work run stopped with Ctrl-C (SIGINT) or SIGTERM finishes the request in flight, revokes the
-key it minted, erases or archives its queue, says on stderr what it could not take away, and
-exits 130 or 143. The same signal a second time exits at once.
+A work run stopped with Ctrl-C (SIGINT), SIGTERM, a closed terminal (SIGHUP) or Ctrl-\\ (SIGQUIT)
+finishes the request in flight, revokes the key it minted, erases or archives its queue, says on
+stderr what it could not take away, and exits 130, 143, 129 or 131. The same signal again, a
+second or more later, exits at once and names what the run had made. Sooner than that it is the
+same keypress: npm and npx pass a terminal's signal on to a program the terminal already signalled.
 `;
 
 function parseArgs(argv) {
@@ -2109,25 +2135,37 @@ async function main(argv) {
   const level = args.level ?? "read";
   const text = !args.json;
   // A work run made things: told to stop, it takes them away first. Any other run just ends.
-  const SIGNALS = { SIGINT: 130, SIGTERM: 143 };
+  // Ctrl-C, a kill, a closed terminal or a dropped ssh session, Ctrl-\: each one's default would
+  // end the process at once, with the run's key still working and its queue still on the board.
+  const SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGQUIT: 131 };
   const stop = new AbortController();
-  let cleaning = null;
+  let made = null; // what the run has made so far, in words
   let running = true;
+  let first = null; // the signal that asked for the stop, and when
   const cleanup = (c) => {
     if (c.cleaned.length) process.stderr.write(`Cleaned up: ${c.cleaned.join("; ")}.\n`);
     if (c.left.length) process.stderr.write(`Left behind: ${c.left.join("; ")}.\n`);
     if (!c.cleaned.length && !c.left.length) process.stderr.write("Nothing was left to clean up.\n");
   };
   if (level === "work") {
+    // The terminal this run wrote to may be the thing that went away (SIGHUP). A write that fails
+    // then must not end the process before the cleanup has run.
+    process.stdout.on("error", () => {});
+    process.stderr.on("error", () => {});
     for (const [name, code] of Object.entries(SIGNALS)) {
       process.on(name, () => {
         if (!running) return; // the report is being printed: the process ends by itself
-        if (stop.signal.aborted) {
-          const made = cleaning?.length ? `This run made ${cleaning.join(", ")}` : "This run may have made a queue whose address starts with conf- and a key whose label starts with conformance";
-          process.stderr.write(`${name} again: exiting before the cleanup finished. ${made}: look for them in the owner's account.\n`);
+        if (first) {
+          // One keypress can arrive twice: npm and npx pass SIGINT and SIGTERM on to the program
+          // they started, which the terminal has already signalled. The same signal inside a
+          // second is that, and changes nothing; only a later one means "exit at once".
+          if (name === first.name && performance.now() - first.at < SAME_KEYPRESS_MS) return;
+          const things = made?.length ? `This run made ${made.join(", ")}: look for them in the owner's account.` : "This run had not yet made a queue or a key.";
+          process.stderr.write(`${name} again: exiting before the cleanup finished. ${things}\n`);
           process.exit(code);
         }
-        process.stderr.write(`${name}: stopping after the request in flight, then taking away what this run made. Send it again to exit at once.\n`);
+        first = { name, at: performance.now() };
+        process.stderr.write(`${name}: stopping after the request in flight, then taking away what this run made. Send it again, a second or more from now, to exit at once.\n`);
         stop.abort(name);
       });
     }
@@ -2144,10 +2182,12 @@ async function main(argv) {
       eraseOwner: args["erase-owner"] === true,
       onCheck: text ? (c) => process.stdout.write(`${formatCheck(c)}\n`) : undefined,
       signal: stop.signal,
-      onCleanup: (made) => (cleaning = made),
+      onMade: (list) => (made = list),
     });
     running = false;
     if (report.cleanup) cleanup(report.cleanup);
+    // The signal landed during the last request: there was nothing left to stop.
+    if (first && !report.interrupted) process.stderr.write(`${first.name} came as the run finished: every check had run and nothing was cut short.\n`);
     if (text) {
       const t = report.target;
       if (report.interrupted) process.stdout.write(`\ninterrupted by ${report.interrupted} after ${report.checks.length} checks: the rest were not run`);
