@@ -828,7 +828,12 @@ The master key of an owner on that sandbox is read from `RUCHE_OWNER_KEY`, never
 line. `ruche register --owner`, with `RUCHE_URL` set to the sandbox, makes such an owner.
 
 A run registers two anonymous identities, makes one queue of its own, works it, and archives it at
-the end. Where the deployment lists `erase`, it erases the queue instead. It checks:
+the end. Where the deployment lists `erase`, it erases the queue instead. It touches no other queue
+of the account. It does leave a revoked key in the account's key list and, where the deployment
+lists `panal`, one known fact about a page on `example.com` in the account's store: archiving the
+queue removes neither. `--erase-owner` erases the whole account as well, and only an account that
+held no queue when the run began: one that did is left alone, and the check is reported as `skip`.
+It checks:
 
 - a retry by `requestId` replays a claim and a submit,
 - slots: a full item answers `409 conflict`, and an empty claim answers `claim: null` with

@@ -724,6 +724,7 @@ function makeHttp(base, { timeoutMs }) {
  *   features         feature ids to exercise even though /v1/health does not list them
  *   allowProduction  let the work level run against the production host
  *   eraseOwner       at the end of a work run on a deployment that lists erase, erase the account
+ *                    behind ownerKey, and only when it held no queue before the run began
  *   onCheck          called with each check as it finishes
  */
 export async function run({ url, level = "read", ownerKey, mcp, features: forced = [], allowProduction = false, eraseOwner = false, onCheck, timeoutMs = 20000 } = {}) {
@@ -1764,6 +1765,11 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
         "erase.owner",
         "erasing the account answers a receipt, and the master key stops working",
         async () => {
+          // Erasing an account takes every queue it holds, and a run erases nothing it did not make:
+          // only an account that was empty when the run began is a throwaway.
+          const before = S.owner?.queues;
+          if (!Array.isArray(before)) skip("not erased: GET /v1/owner/me did not list the account's queues before the run, so it cannot be told from one in use");
+          if (before.length > 0) skip(`not erased: the account held ${before.length === 1 ? "a queue" : `${before.length} queues`} before this run, and --erase-owner only erases an account it found empty`);
           const j = ok(await post("/v1/owner/erase", ownerKey, { confirm: "erase my account" }), "POST /v1/owner/erase");
           expect(isObj(j.receipt) && j.receipt.kind === "owner" && isStr(j.receipt.id), "the answer carries a receipt of kind owner");
           refused(await get("/v1/owner/me", ownerKey), 401, "unauthorized", "the master key after its account was erased");
@@ -1877,7 +1883,9 @@ const HELP = `ruche-conformance: check a Ruche deployment against ${PROTOCOL.nam
   --json                print the report as JSON instead of one line per check
   --features a,b        exercise these features although /v1/health does not list them
   --allow-production    let --level work run against the production host
-  --erase-owner         after a work run on a deployment that lists erase, erase the account too
+  --erase-owner         after a work run on a deployment that lists erase, also erase the whole
+                        account behind RUCHE_OWNER_KEY. Only an account that held no queue when
+                        the run began: one that did is left alone and the check is skipped
 
 Feature checks (${FEATURE_IDS.join(", ")}) run when /v1/health lists the feature and are
 reported as skipped otherwise. Exit code: 0 when no check failed, 1 when one did, 2 when the

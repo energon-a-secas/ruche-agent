@@ -458,6 +458,7 @@ test("the runner has no dependencies and takes no key on the command line", () =
   assert.equal(help.status, 0);
   assert.match(help.stdout, /--level read/);
   assert.match(help.stdout, /RUCHE_OWNER_KEY, never from the command line/);
+  assert.match(help.stdout, /--erase-owner +after a work run .* also erase the whole\n +account behind RUCHE_OWNER_KEY\. Only an account that held no queue/);
   const printed = spawnSync(process.execPath, [runner, "protocol"], { env, encoding: "utf8" });
   assert.equal(printed.status, 0);
   assert.deepEqual(JSON.parse(printed.stdout), JSON.parse(JSON.stringify(PROTOCOL)));
