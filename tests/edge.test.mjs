@@ -351,6 +351,9 @@ test("tools/list over HTTP is the stdio list, minus the planner tool and what th
   assert.deepEqual(today.map((t) => t.name), expected.filter((t) => !t._meta).map((t) => t.name));
   assert.ok(!today.some((t) => /verify|known/.test(t.name)));
   assert.equal(today.find((t) => t.name === "ruche_next").inputSchema.properties.maxUsd, undefined);
+  // Nothing that is listed names a tool or an argument the service does not serve.
+  assert.equal(today.find((t) => t.name === "ruche_submit").inputSchema.properties.assertions.items.properties.known, undefined);
+  assert.doesNotMatch(JSON.stringify(today), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"/);
   for (const t of today) assert.doesNotMatch(t.name, /publish|fetch|url|visib|register|identity|erase|add_item/i);
 });
 
@@ -447,6 +450,55 @@ test("without a key ruche_open works, and no other tool reaches the service", as
     assert.match(envelope(body).error.message, /Authorization: Bearer rk_.*only ruche_open works.*no OAuth/, name);
   }
   assert.deepEqual(upstreamCalls(), [], "a keyless ruche_next never calls upstream, nor does any other keyed tool");
+});
+
+test("on /mcp the service gets only the headers the edge wrote: no forged vouching, no cookie, nothing of the client's", async () => {
+  const forged = { "x-ruche-edge": "forged", "x-ruche-ip": "10.0.0.1", cookie: "session=1", "x-forwarded-for": "10.0.0.2", "user-agent": "someone/1", "x-other": "dropped" };
+  await callTool("ruche_me", {}, { key: BEARER, headers: forged });
+  await callTool("ruche_open", {}, { headers: forged });
+  // The health read, made on behalf of a request that carried a key, says nothing about the caller.
+  const healthReads = calls.filter((c) => c.url === `${UPSTREAM}/v1/health`);
+  assert.equal(healthReads.length, 1);
+  assert.deepEqual(healthReads[0].headers, { accept: "application/json", "user-agent": `ruche-mcp/${VERSION}` });
+  const [me, open] = upstreamCalls();
+  const written = { "content-type": "application/json", "user-agent": `ruche-mcp/${VERSION}`, "x-ruche-edge": "edge-secret", "x-ruche-ip": "203.0.113.7" };
+  assert.deepEqual(me.headers, { ...written, authorization: BEARER });
+  assert.deepEqual(open.headers, written);
+
+  // With no secret configured nothing vouches, and what the client claimed is still dropped.
+  calls = [];
+  delete env.EDGE_SECRET;
+  await callTool("ruche_me", {}, { key: BEARER, headers: forged });
+  await callTool("ruche_open", {}, { headers: forged });
+  assert.deepEqual(upstreamCalls().map((c) => c.headers), [
+    { authorization: BEARER, "content-type": "application/json", "user-agent": `ruche-mcp/${VERSION}` },
+    { "content-type": "application/json", "user-agent": `ruche-mcp/${VERSION}` },
+  ]);
+});
+
+test("the key never comes back: not in a body, not in a header, whatever the answer", async () => {
+  const outs = [];
+  const collect = async (res) => outs.push(`${res.status} ${JSON.stringify([...res.headers])} ${await res.text()}`);
+  await collect(await callTool("ruche_me", {}, { key: BEARER }));
+  await collect(await callTool("ruche_me", {}, { key: BEARER, headers: { "mcp-name": "other" } }));
+  await collect(await callTool("ruche_nope", {}, { key: BEARER }));
+  await collect(await callTool("ruche_show", { itemId: ".." }, { key: BEARER }));
+  await collect(await post(rpc("tools/list"), { key: BEARER, headers: { "mcp-protocol-version": "1999-01-01" } }));
+  await collect(await post(rpc("tools/list"), { key: BEARER, raw: "{not json" }));
+  await collect(await post(rpc("resources/list"), { key: BEARER }));
+  await collect(await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }, { key: BEARER }));
+  respond = () => Response.json({ ok: false, error: { code: "unauthorized", message: "Missing or unknown key" } }, { status: 401 });
+  await collect(await callTool("ruche_me", {}, { key: BEARER }));
+  respond = () => {
+    throw new Error("connect ECONNREFUSED");
+  };
+  await collect(await callTool("ruche_me", {}, { key: BEARER }));
+  env.MCP_LIMITER = limiter(false);
+  await collect(await callTool("ruche_me", {}, { key: BEARER }));
+  await collect(await get("/", { headers: { authorization: BEARER } }));
+  await collect(await get("/nope", { headers: { authorization: BEARER } }));
+  assert.deepEqual(outs.map((o) => Number(o.slice(0, 3))), [200, 400, 200, 200, 400, 400, 404, 200, 200, 200, 429, 200, 404]);
+  for (const out of outs) assert.ok(!out.includes(KEY) && !out.toLowerCase().includes("bearer rk_"), out.slice(0, 160));
 });
 
 test("the service's own refusals come back as tool errors, never as 401 or a login challenge", async () => {
