@@ -191,6 +191,19 @@ test('status: Check again keeps the keyboard on the button while a check runs, a
   assert.match(html.status, /<div class="st-verdict" id="verdict" role="status" aria-live="polite" data-tone="idle">/);
 });
 
+test('pages: every link into the repository on GitHub names a file that is in this checkout', () => {
+  // The site is deployed from main after the pull request is merged, so a file in this checkout
+  // is a file on main by the time a visitor follows the link. One that is not here would answer
+  // 404 for good. llms.txt and security.txt have the same check in tests/discovery.test.mjs.
+  const REPO_FILE = /https:\/\/(?:github\.com\/energon-a-secas\/ruche-agent\/(?:blob|tree)\/main\/|raw\.githubusercontent\.com\/energon-a-secas\/ruche-agent\/main\/)([^\s"'`)<>#]+)/g;
+  const sources = [...PAGES.map((p) => `${p}/index.html`), ...['shell', 'changelog', 'status', 'protocol', 'machine'].map((m) => `js/site/pages/${m}.js`), 'scripts/build-changelog.mjs', '404.html'];
+  const linked = new Map();
+  for (const file of sources) for (const m of read(file).matchAll(REPO_FILE)) linked.set(m[1], file);
+  for (const [path, file] of linked) assert.ok(has(path), `${file} links ${path} on main, and no such file is in the repository`);
+  // The ones a reader is sent to: the specification, the reference, the install guide, this file's source.
+  for (const path of ['docs/PROTOCOL.md', 'docs/API.md', 'docs/INSTALL.md', 'CHANGELOG.md']) assert.ok(linked.has(path), `a page links ${path}`);
+});
+
 test('pages: what is written hidden stays hidden without script, and an anchor lands once under the header', () => {
   const css = read('css/pages.css');
   // The buttons that only script can make useful are written with `hidden`. .btn and .chip set
