@@ -2299,6 +2299,9 @@ async function chainCommand() {
 const EXPORT_FORMAT = "ruche-export/1";
 const QUEUE_PARTS = new Set(["items", "findings", "assertions", "events", "claims", "rounds", "ledger"]);
 const ACCOUNT_PARTS = new Set(["queues", "keys", "standing", "reliability", "facts"]);
+// The signals that end a command someone stopped. Each one's default ends the process at once,
+// without the "exit" event the half-written copy is removed on.
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
 
 // Where the document goes: stdout, or a file written beside itself and renamed once whole, so a
 // run that stops halfway never leaves something that looks like an export. Mode 600: it holds the
@@ -2324,18 +2327,17 @@ function exportSink(file) {
   }
   const drop = () => rmSync(tmp, { force: true });
   process.on("exit", drop);
-  // Ctrl-C mid-export: leave through exit, so the half-written copy goes too.
+  // Stopped mid-export (Ctrl-C, a kill, a closed terminal or a dropped ssh session, Ctrl-\): leave
+  // through exit, so the half-written copy goes too. A signal's own default would skip "exit".
   const stop = () => process.exit(130);
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  for (const signal of STOP_SIGNALS) process.once(signal, stop);
   return {
     write: (s) => writeSync(fd, s),
     done: () => {
       closeSync(fd);
       renameSync(tmp, file);
       process.off("exit", drop);
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
+      for (const signal of STOP_SIGNALS) process.off(signal, stop);
     },
   };
 }

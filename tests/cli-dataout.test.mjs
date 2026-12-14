@@ -847,3 +847,24 @@ test("queue chain stops at the first break, and gives up on a feed whose head ke
   // The queue's head was at seq 7: the walk went 100,000 events past it, 200 a page, and stopped.
   assert.ok(fake.requests.length > 500 && fake.requests.length < 510, `${fake.requests.length} requests`);
 });
+
+test("an export stopped by a signal leaves no half-written copy beside --out", { skip: process.platform === "win32" }, async () => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) {
+    reset();
+    const dir = mkdtempSync(join(tmp, "stopped-"));
+    const file = join(dir, "half.json");
+    fake.holdPart = "events";
+    const asked = new Promise((resolve) => { fake.onHold = resolve; });
+    const child = execFile(process.execPath, [cli, "export", "--out", file], { env: { PATH: process.env.PATH, HOME: emptyHome, RUCHE_URL: base, RUCHE_OWNER_KEY: MASTER } }, () => {});
+    child.stdin.end();
+    const ended = new Promise((resolve) => child.on("exit", (code, killedBy) => resolve({ code, killedBy })));
+    // The events part is waited for: queues, items and findings are already in the copy.
+    await asked;
+    assert.deepEqual(readdirSync(dir), [`half.json.tmp-${child.pid}`], signal);
+    child.kill(signal);
+    const end = await ended;
+    assert.deepEqual(readdirSync(dir), [], `${signal}: ended ${JSON.stringify(end)}`);
+    // It left through its own exit, not by the signal's default.
+    assert.deepEqual(end, { code: 130, killedBy: null }, signal);
+  }
+});
