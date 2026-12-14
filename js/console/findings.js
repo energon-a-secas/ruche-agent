@@ -5,6 +5,7 @@ import { OUTCOME_LABEL } from '../utils.js';
 import { findingCard } from '../board.js';
 import { field, parseRefs, run, statusLine } from './ui.js';
 import { openFact } from './known.js';
+import { ignoreRepeats, twoStep } from './twostep.js';
 
 export function findingsSection(findings, { onChange }) {
   const pending = findings.filter((f) => f.review === 'pending').length;
@@ -100,11 +101,14 @@ function leakWarning(f, warnings, status, onChange) {
     el('ul', {}, warnings.map((w) => el('li', { text: w }))),
     el('p', { class: 'small', text: 'Read it again before it goes public. Publishing shows it to anyone who opens the board.' }),
     el('div', { class: 'toolbar' }, again, cancel));
-  // Publishing over the warning is a decision of its own: a key held down that repeats, or the
-  // second click of a double click, is not one.
-  again.addEventListener('keydown', (event) => { if (event.repeat) event.preventDefault(); });
+  // Publishing over the warning is a decision of its own, the second of two: Publish armed it by
+  // bringing the warning up. A key held down that repeats, the later clicks of a double click and
+  // any press that comes before the warning could be read are not that decision (twostep.js).
+  const gate = twoStep(box);
+  gate.arm();
+  ignoreRepeats(again);
   again.addEventListener('click', async (event) => {
-    if (event.detail > 1) return;
+    if (!gate.confirms(event)) return;
     const out = await run(again, status, () => mutation('owner:reviewFinding', {
       findingId: f.id, fields: { review: 'accepted', visibility: 'public', confirm: true },
     }), { done: 'Published' });

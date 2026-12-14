@@ -10,6 +10,7 @@ import { health, keyMode, notServed, ownerData, RuchError } from '../backend.js'
 import { $, el, say, timeEl, absTime } from '../utils.js';
 import { statusLine } from './ui.js';
 import { state, offered, serves } from './state.js';
+import { ignoreRepeats, twoStep } from './twostep.js';
 
 export const FORMAT = 'ruche-export/1';
 // The parts the service pages per queue (?queue=<slug>), and the ones that are account wide.
@@ -242,18 +243,19 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
   const fire = el('button', { type: 'button', class: 'btn btn--sm btn--danger-quiet', text: action, disabled: true });
   const cancel = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Cancel', hidden: true });
   const typed = () => input.value.trim() === phrase;
+  const gate = twoStep(fire);
   // True from the second press until the service has answered: nothing may disarm, or say that
   // nothing was deleted, while the request that deletes is on its way.
   let sent = false;
   const disarm = () => {
-    delete fire.dataset.armed;
+    gate.disarm();
     fire.className = 'btn btn--sm btn--danger-quiet';
     fire.textContent = action;
     cancel.hidden = true;
   };
   input.addEventListener('input', () => {
     if (sent) return;
-    if (fire.dataset.armed) {
+    if (gate.armed) {
       disarm();
       say(status, 'Disarmed. Nothing was deleted.');
     }
@@ -268,21 +270,20 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     input.focus();
   };
   cancel.addEventListener('click', stop);
-  // Two presses means two decisions: a held Enter key repeats, and the second click of a double
-  // click arrives on its own. Neither counts as the second press.
-  fire.addEventListener('keydown', (event) => { if (event.repeat) event.preventDefault(); });
+  // Two presses means two decisions. A held key that repeats, the later clicks of a double click
+  // and any press that comes straight after the arming one are not the second (twostep.js).
+  ignoreRepeats(fire);
   fire.addEventListener('click', async (event) => {
     if (!typed()) return;
-    if (fire.dataset.armed && event.detail > 1) return;
-    if (!fire.dataset.armed) {
-      fire.dataset.armed = '1';
+    if (!gate.armed) {
+      gate.arm();
       fire.className = 'btn btn--sm btn--danger';
       fire.textContent = confirm;
       cancel.hidden = false;
       say(status, warning, 'warn');
       return;
     }
-    if (sent) return;
+    if (!gate.confirms(event) || sent) return;
     sent = true;
     const controls = [input, fire, cancel];
     controls.forEach((c) => { c.disabled = true; });
@@ -315,7 +316,7 @@ function armedDelete({ id, title, what, phrase, typeLabel, action, confirm, warn
     el('div', { class: 'toolbar' }, fire, cancel),
     status);
   zone.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && fire.dataset.armed) stop();
+    if (event.key === 'Escape' && gate.armed) stop();
   });
   return zone;
 }

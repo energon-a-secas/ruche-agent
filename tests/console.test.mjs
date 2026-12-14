@@ -69,10 +69,19 @@ globalThis.FormData = class FormData {
   }
 };
 // A select's value is its selected option's, and setting it selects that option.
+// What the markup says and what the owner has since chosen are two things in a browser: an
+// option's `selected` attribute is its defaultSelected, a checkbox's `checked` attribute its
+// defaultChecked, and choosing changes neither attribute.
+const chosen = (node, attribute, property, fallback) => {
+  let now = null;
+  Object.defineProperty(node, property, { configurable: true, get() { return now ?? this.hasAttribute(attribute); }, set(v) { now = Boolean(v); } });
+  Object.defineProperty(node, fallback, { configurable: true, get() { return this.hasAttribute(attribute); } });
+};
 const createElement = document.createElement.bind(document);
 document.createElement = (tag) => {
   const node = createElement(tag);
-  if (String(tag).toLowerCase() === "select") {
+  const name = String(tag).toLowerCase();
+  if (name === "select") {
     Object.defineProperty(node, "value", {
       get() {
         const options = this.querySelectorAll("option");
@@ -81,6 +90,8 @@ document.createElement = (tag) => {
       set(v) { for (const o of this.querySelectorAll("option")) o.selected = o.getAttribute("value") === String(v); },
     });
   }
+  if (name === "option") chosen(node, "selected", "selected", "defaultSelected");
+  if (name === "input") chosen(node, "checked", "checked", "defaultChecked");
   return node;
 };
 // What the whole console touches outside the document: the address bar (Forget key reloads the
@@ -118,6 +129,13 @@ const known = await import("../js/console/known.js");
 const data = await import("../js/console/data.js");
 const activity = await import("../js/console/activity.js");
 const ownerkey = await import("../js/ownerkey.js");
+const twostep = await import("../js/console/twostep.js");
+
+// The clock the two-step controls read is the test's own: time passes when a test says so, and a
+// second press counts as a second decision only once `pass` has let enough of it go by.
+const clock = { at: 100000 };
+twostep.quiet.now = () => clock.at;
+const pass = (ms) => { clock.at += ms; };
 
 const $ = (id) => document.getElementById(id);
 const buttons = (root) => root.querySelectorAll("button").map((b) => b.textContent);
@@ -704,7 +722,8 @@ test("Delete for good needs the slug typed and two presses, sends the confirm bo
   assert.equal(erases().length, 0);
   assert.equal(fire.textContent, "Confirm: delete q1 for good");
 
-  // Typed, armed, pressed again: one POST with the slug as the confirmation.
+  // Typed, armed, pressed again a moment later: one POST with the slug as the confirmation.
+  pass(600);
   fire.click();
   await settle();
   assert.deepEqual(erases().map((c) => [c.method, c.body]), [["POST", { confirm: "q1" }]]);
@@ -731,6 +750,7 @@ test("a refused deletion changes nothing on the page but the message, and is dis
   type(zone.querySelector("input"), "q1");
   const fire = button(zone, "Delete for good");
   fire.click();
+  pass(600);
   fire.click();
   await settle();
   assert.deepEqual(erased, []);
@@ -755,6 +775,7 @@ test("a refusal the service wrote without a full stop still reads as two sentenc
     type(zone.querySelector("input"), "q1");
     const fire = button(zone, "Delete for good");
     fire.click();
+    pass(600);
     fire.click();
     await settle();
     const line = zone.querySelector(".status-line").textContent;
@@ -769,6 +790,7 @@ test("a deletion says nothing was deleted only when the service refused it", asy
     type(zone.querySelector("input"), "q1");
     const fire = button(zone, "Delete for good");
     fire.click();
+    pass(600);
     fire.click();
     await settle();
     return { zone, fire };
@@ -821,6 +843,7 @@ test("while a deletion is on its way nothing disarms it or says that nothing was
     // The call log is shared by every test in this file, so count from here.
     const before = callsTo("/v1/owner/queues/q1/erase").length;
     fire.click();
+    pass(600);
     fire.click();
     await settle();
     assert.match(zone.textContent, /Deleting\./);
@@ -882,6 +905,7 @@ test("Delete my owner account needs the phrase typed and two presses, and closes
   await settle();
   assert.equal(callsTo("/v1/owner/erase").length, 0);
   assert.equal(fire.textContent, "Confirm: delete my owner account for good");
+  pass(600);
   fire.click();
   await settle();
   assert.deepEqual(callsTo("/v1/owner/erase").map((c) => [c.path, c.method, c.body]), [["/v1/owner/erase", "POST", { confirm: "erase my account" }]]);
@@ -896,6 +920,108 @@ test("Delete my owner account needs the phrase typed and two presses, and closes
   assert.equal(link.getAttribute("download"), `ruche-erasure-${DAY}.json`);
   // The file is the service's own answer, { receipt }, with no format name of the console's making.
   assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { receipt: ownerReceipt });
+});
+
+// ── Two-step controls: the 600 ms after arming ────────────────────────────────
+// A control that arms on the first press and acts on the second ignores every press, of any kind,
+// that comes less than 600 ms after it was armed. Nobody has read "Confirm" in 40 ms.
+
+// One press of each kind on a button that is switched on, as a browser delivers it.
+const PRESS = {
+  "a click": (b) => mouseClick(b),
+  Enter: (b) => { b.focus(); pressEnter(); },
+  Space: (b) => { b.focus(); pressSpace(); },
+};
+// What may follow the arming press without being a second decision.
+const SLIPS = {
+  ...PRESS,
+  "the second click of a double click": (b) => mouseClick(b, 2),
+  "the third click of a triple click": (b) => mouseClick(b, 3),
+  "a held Enter repeating": (b) => { b.focus(); pressEnter({ repeat: true }); },
+  "a held Space repeating": (b) => { b.focus(); pressSpace({ repeat: true }); },
+};
+/**
+ * Drive one two-step control. `fresh()` readies it unarmed and answers { arm(kind), button(),
+ * armed(), sent() }: how to make the arming press, the button that takes the second press,
+ * whether it is armed, and how many times the service was asked to act.
+ */
+async function quietAfterArming(name, fresh) {
+  assert.equal(twostep.quiet.ms, 600);
+  for (const first of Object.keys(PRESS)) {
+    const c = await fresh();
+    const before = c.sent();
+    await c.arm(first);
+    assert.equal(c.armed(), true, `${name}: ${first} arms it`);
+    assert.equal(c.sent(), before, `${name}: arming asks for nothing`);
+    let since = 0;
+    for (const gap of [0, 40, 599]) {
+      pass(gap - since);
+      since = gap;
+      for (const [slip, make] of Object.entries(SLIPS)) {
+        make(c.button());
+        await settle();
+        assert.equal(c.sent(), before, `${name}: armed by ${first}, then ${slip} ${gap} ms later asks for nothing`);
+        assert.equal(c.armed(), true, `${name}: ${slip} ${gap} ms after arming leaves it armed`);
+      }
+    }
+    // The same owner, by the mouse alone or the keyboard alone, 600 ms after arming: once.
+    pass(600 - since);
+    PRESS[first](c.button());
+    await settle();
+    assert.equal(c.sent(), before + 1, `${name}: armed by ${first}, then ${first} again 600 ms later acts once`);
+  }
+}
+
+test("Delete for good and Delete my owner account ignore every press in the 600 ms after they are armed", async () => {
+  data.initData({ queueErased: async () => {}, accountErased: () => {} });
+  const erased = { ok: true, receipt: RECEIPT };
+  const more = (path, init) => {
+    if (init.method === "POST" && (path === "/v1/owner/queues/q1/erase" || path === "/v1/owner/erase")) return erased;
+    return path === "/v1/owner/erasures" ? { ok: true, erasures: [] } : undefined;
+  };
+  try {
+    await quietAfterArming("Delete for good", async () => {
+      await open({ health: HEALTH_030, more });
+      const zone = $("settingsSlot").querySelector(".danger-zone");
+      type(zone.querySelector("input"), "q1");
+      const fire = button(zone, "Delete for good");
+      return { arm: (kind) => PRESS[kind](fire), button: () => fire, armed: () => fire.dataset.armed === "1" && fire.textContent === "Confirm: delete q1 for good", sent: () => callsTo("/v1/owner/queues/q1/erase").length };
+    });
+    await quietAfterArming("Delete my owner account", async () => {
+      await open({ health: HEALTH_030, more });
+      await showYourData();
+      const zone = $("dataSlot").querySelector(".danger-zone");
+      type(zone.querySelector("input"), "erase my account");
+      const fire = button(zone, "Delete my owner account");
+      return { arm: (kind) => PRESS[kind](fire), button: () => fire, armed: () => fire.dataset.armed === "1" && fire.textContent === "Confirm: delete my owner account for good", sent: () => callsTo("/v1/owner/erase").length };
+    });
+  } finally {
+    data.initData({ queueErased: async () => {}, accountErased: () => {} });
+    state.erased = null;
+  }
+});
+
+test("the gate reads a press's own time when the page was busy, and only a time from the page's clock", () => {
+  const gate = twostep.twoStep(document.createElement("button"));
+  assert.equal(gate.armed, false);
+  assert.equal(gate.confirms({ detail: 1 }), false, "nothing confirms what is not armed");
+  gate.arm();
+  const armedAt = clock.at;
+  // The page was busy for 700 ms, and the click made 40 ms after arming is only heard now.
+  pass(700);
+  assert.equal(gate.confirms({ detail: 1, timeStamp: armedAt + 40 }), false);
+  assert.equal(gate.confirms({ detail: 0, timeStamp: armedAt + 599 }), false);
+  assert.equal(gate.confirms({ detail: 1, timeStamp: armedAt + 600 }), true);
+  // A press queued before the control was armed is not a second decision either.
+  assert.equal(gate.confirms({ detail: 1, timeStamp: armedAt - 5 }), false);
+  // A time that cannot be this page's clock (none, zero, ahead of now, far behind it) reads as now.
+  for (const timeStamp of [undefined, 0, -1, armedAt + 5000, 1797000000000, armedAt - 60000, "soon"]) {
+    assert.equal(gate.confirms({ detail: 1, timeStamp }), true, `timeStamp ${timeStamp}`);
+  }
+  // A click count above one is never a second decision, however late.
+  assert.equal(gate.confirms({ detail: 2 }), false);
+  gate.disarm();
+  assert.equal(gate.confirms({ detail: 1 }), false);
 });
 
 test("the account deletion says what stays, and claims nothing that is untrue while rows are still being removed", async () => {
@@ -1312,6 +1438,31 @@ function pressEnter({ repeat = false } = {}) {
   click.detail = 0;
   at.dispatchEvent(click);
 }
+// Space on a button: nothing on keydown, and a click of it when the key comes up. While the key is
+// held it only repeats its keydown.
+function pressSpace({ repeat = false } = {}) {
+  const at = document.activeElement;
+  const down = new Event("keydown", { bubbles: true });
+  down.key = " ";
+  down.repeat = repeat;
+  at.dispatchEvent(down);
+  if (repeat) return;
+  const up = new Event("keyup", { bubbles: true });
+  up.key = " ";
+  at.dispatchEvent(up);
+  if (down.defaultPrevented || up.defaultPrevented || at.localName !== "button" || at.disabled) return;
+  const click = new Event("click", { bubbles: true });
+  click.detail = 0;
+  at.dispatchEvent(click);
+}
+// A mouse click, with its click count: 1 for a single click, 2 and 3 for the later clicks of a
+// double and a triple click.
+function mouseClick(node, count = 1) {
+  if (node.disabled) return;
+  const click = new Event("click", { bubbles: true });
+  click.detail = count;
+  node.dispatchEvent(click);
+}
 async function holdEnter(repeats = 3) {
   pressEnter();
   await settle();
@@ -1365,9 +1516,10 @@ test("a held Enter or a double click on Publish never carries through the leak w
   assert.equal(panel.querySelector(".notice--warn"), null);
   assert.match(panel.textContent, /Kept private\./);
 
-  // Two decisions publish: Publish, then one press of Publish anyway.
+  // Two decisions publish: Publish, then one press of Publish anyway once the warning has been up a moment.
   button(panel, "Publish").click();
   await settle();
+  pass(600);
   button(panel, "Publish anyway").focus();
   pressEnter();
   await settle();
@@ -1436,8 +1588,9 @@ test("a held Enter or a double click on Revoke arms it and revokes nothing; a se
     keys.arming.ms = wait;
   }
 
-  // Two presses, two decisions: one request, and the row reads Revoked.
+  // Two presses a moment apart, two decisions: one request, and the row reads Revoked.
   revoke("laptop").click();
+  pass(600);
   revoke("laptop").click();
   await settle();
   assert.deepEqual(revokes().slice(before).map((c) => [c.method, c.path]), [["POST", "/v1/owner/keys/key1/revoke"]]);
@@ -1445,6 +1598,82 @@ test("a held Enter or a double click on Revoke arms it and revokes nothing; a se
   assert.match($("keysSlot").textContent, /Revoked/);
   $("queueList").querySelector("[data-slug]").click();
   await settle();
+});
+
+test("Revoke ignores every press in the 600 ms after it is armed, and says when the key is the one this tab runs on", async () => {
+  await loadConsole();
+  resetService();
+  // The row of the master key this tab runs on: its prefix is the start of the key in the tab. An
+  // owner can hold a second master key (a recovery that kept the others): that one is not this tab's.
+  const own = svc.keys.find((k) => k.master);
+  own.prefix = sessionStorage.getItem("ruche:master").slice(0, 9);
+  svc.keys.push({ ...own, id: "key8", label: "the other master", prefix: "rk_zzzzzz" });
+  for (const n of [1, 2, 3]) svc.keys.push({ ...svc.keys[0], id: `spare${n}`, label: `spare ${n}`, prefix: `rk_spare${n}` });
+  sideButton("Keys").click();
+  await settle();
+  const revokes = () => env.calls.filter((c) => /^\/v1\/owner\/keys\/\w+\/revoke$/.test(c.path));
+  const revoke = (label) => $("keysSlot").querySelectorAll("button").find((b) => new RegExp(`evoke ${label}$`).test(b.getAttribute("aria-label") || ""));
+  const line = () => $("keysSlot").querySelectorAll(".status-line").at(-1);
+  const disarm = (b) => b.dispatchEvent(new Event("blur"));
+
+  // An agent key: armed by the mouse, by Enter and by Space in turn, one key each.
+  let n = 0;
+  await quietAfterArming("Revoke", async () => {
+    n += 1;
+    const b = () => revoke(`spare ${n}`);
+    return { arm: (kind) => PRESS[kind](b()), button: b, armed: () => b()?.dataset.armed === "1" && b().textContent === "Confirm revoke", sent: () => revokes().length };
+  });
+  assert.deepEqual(revokes().slice(-3).map((c) => c.path), ["/v1/owner/keys/spare1/revoke", "/v1/owner/keys/spare2/revoke", "/v1/owner/keys/spare3/revoke"]);
+
+  // The master key this tab runs on: the armed line says what revoking it means here.
+  const before = revokes().length;
+  const mine = revoke("maintainer!abcdefghij");
+  mouseClick(mine);
+  assert.match(line().textContent, /^Press again within 10 seconds to revoke maintainer!abcdefghij\./);
+  assert.match(line().textContent, /This is the key this tab is using: the console here closes when it is revoked, and only your recovery secret gives you a new master key\.$/);
+  for (const gap of [0, 40, 559]) {
+    pass(gap);
+    for (const [slip, make] of Object.entries(SLIPS)) {
+      make(mine);
+      await settle();
+      assert.equal(revokes().length, before, `the tab's own key: ${slip} within 600 ms of arming revokes nothing`);
+    }
+  }
+  assert.equal(mine.textContent, "Confirm revoke");
+  assert.ok(sessionStorage.getItem("ruche:master"), "the key is still in the tab");
+  disarm(mine);
+  // Any other key says nothing of the kind: an agent key, and a master key that is not this tab's.
+  for (const label of ["laptop", "the other master"]) {
+    mouseClick(revoke(label));
+    assert.match(line().textContent, new RegExp(`^Press again within 10 seconds to revoke ${label}\\. Agents using it stop at once\\.$`));
+    disarm(revoke(label));
+  }
+  assert.equal(revokes().length, before);
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
+test("Publish anyway ignores every press in the 600 ms after the leak warning comes up", async () => {
+  await loadConsole();
+  let panel = null;
+  await quietAfterArming("Publish anyway", async () => {
+    if (panel?.open) panel.close();
+    resetService();
+    panel = await openItemPanel();
+    return {
+      arm: async (kind) => {
+        PRESS[kind](button(panel, "Publish"));
+        await settle();
+      },
+      button: () => button(panel, "Publish anyway"),
+      armed: () => Boolean(panel.querySelector(".notice--warn")),
+      sent: () => reviews().filter((body) => body.confirm === true).length,
+    };
+  });
+  assert.equal(svc.finding.visibility, "public");
+  panel.close();
+  resetService();
 });
 
 test("the second click of a double click on a team member's Remove does not remove the next member", async () => {
@@ -1879,6 +2108,7 @@ test("an owner account deleted with a key closes on the key's own page, whatever
     return res;
   };
   try {
+    pass(600);
     fire.click();
     page.intervals.find((i) => i.ms === 15000).fn();
     await settle();
