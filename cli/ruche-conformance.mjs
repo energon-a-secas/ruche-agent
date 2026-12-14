@@ -1904,8 +1904,13 @@ function parseArgs(argv) {
       continue;
     }
     const [name, inline] = a.slice(2).split(/=(.*)/s);
-    if (flags.has(name)) out[name] = true;
-    else if (valued.has(name)) {
+    if (flags.has(name)) {
+      // A switch may carry a value. --allow-production=false means off, not "it was mentioned".
+      const said = inline === undefined ? "true" : inline.toLowerCase();
+      if (["true", "1", "yes"].includes(said)) out[name] = true;
+      else if (["false", "0", "no"].includes(said)) out[name] = false;
+      else throw new Refused(`--${name} is a switch: give it alone, or as --${name}=true or --${name}=false, not "${inline}"`);
+    } else if (valued.has(name)) {
       const v = inline ?? argv[++i];
       if (v === undefined) throw new Refused(`--${name} needs a value`);
       out[name] = v;

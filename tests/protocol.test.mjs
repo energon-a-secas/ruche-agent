@@ -534,6 +534,63 @@ test("the runner refuses what it should, with exit code 2 and nothing sent", asy
   assert.equal(JSON.parse(down.stdout).checks[0].status, "fail");
 });
 
+test("a switch given a value is read: =false, =0 and =no turn it off, and anything else is refused", async () => {
+  // Every run here is started with fetch replaced, so a switch that is misread cannot reach the
+  // host it names: what it tried is written to a file instead.
+  const dir = mkdtempSync(join(tmpdir(), "ruche-switch-"));
+  const preload = join(dir, "no-network.cjs");
+  const log = join(dir, "attempts.log");
+  writeFileSync(preload, 'const fs = require("node:fs");\nglobalThis.fetch = async (url) => {\n  fs.appendFileSync(process.env.ATTEMPTS, String(url) + "\\n");\n  throw new Error("no request may leave");\n};\n');
+  const attempts = () => {
+    try {
+      return readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+  const cli = (args, extra = {}) => spawnSync(process.execPath, ["--require", preload, runner, ...args], { env: { ...env, ATTEMPTS: log, ...extra }, encoding: "utf8" });
+  const stand = `rk_${"a".repeat(32)}`;
+
+  // --allow-production turned off in so many words still refuses production, and sends nothing.
+  for (const off of ["false", "0", "no", "FALSE", "No"]) {
+    const r = cli(["--url", "https://api.ruche.neorgon.org", "--level", "work", `--allow-production=${off}`], { RUCHE_OWNER_KEY: stand });
+    assert.equal(r.status, 2, `--allow-production=${off}: ${r.stdout.slice(0, 200)}`);
+    assert.match(r.stderr, /api\.ruche\.neorgon\.org is production/, off);
+    assert.equal(r.stdout.includes("ok  ") || r.stdout.includes("FAIL"), false, `--allow-production=${off}: a check ran`);
+  }
+  // A value that is neither on nor off is refused by name, before anything else is looked at.
+  for (const [flag, value] of [["allow-production", "maybe"], ["allow-production", ""], ["erase-owner", "perhaps"], ["erase-owner", "2"], ["json", "yaml"], ["help", "me"]]) {
+    const r = cli(["--url", "https://api.ruche.neorgon.org", "--level", "work", `--${flag}=${value}`], { RUCHE_OWNER_KEY: stand });
+    assert.equal(r.status, 2, `--${flag}=${value}`);
+    assert.match(r.stderr, new RegExp(`--${flag}`), `--${flag}=${value}: the refusal names the switch`);
+    assert.doesNotMatch(r.stderr, /is production/, `--${flag}=${value}: refused for its value, before the host is looked at`);
+    assert.equal(r.stdout, "", `--${flag}=${value}`);
+  }
+  assert.deepEqual(attempts(), [], "none of these tried to send a request");
+
+  // --help and --json follow the same rule.
+  const noHelp = cli(["--help=false"]);
+  assert.equal(noHelp.status, 2);
+  assert.match(noHelp.stderr, /No URL/);
+  assert.doesNotMatch(noHelp.stdout, /--level read/);
+  for (const on of ["true", "1", "yes"]) {
+    const help = cli([`--help=${on}`]);
+    assert.equal(help.status, 0, on);
+    assert.match(help.stdout, /--level read/);
+  }
+  // Against an address nothing listens on (and fetch is replaced anyway): one failed check each.
+  const text = cli(["--url", "http://127.0.0.1:1", "--json=false"]);
+  assert.equal(text.status, 1);
+  assert.match(text.stdout, /^FAIL {2}health\.shape/m);
+  assert.throws(() => JSON.parse(text.stdout), "--json=false prints the text report");
+  for (const on of ["--json", "--json=true", "--json=1", "--json=yes"]) {
+    const json = cli(["--url", "http://127.0.0.1:1", on]);
+    assert.equal(json.status, 1, on);
+    assert.equal(JSON.parse(json.stdout).checks[0].status, "fail", on);
+  }
+  assert.ok(attempts().every((u) => u.startsWith("http://127.0.0.1:1/")), "only the local address was ever tried");
+});
+
 // A stand-in for a Ruche deployment: just enough of the public surface for the read level, in
 // either health shape, with switches that break one rule each. `mcp` adds a remote MCP endpoint
 // and the edge descriptor on the same origin.
