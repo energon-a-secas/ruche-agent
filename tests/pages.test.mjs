@@ -181,7 +181,6 @@ test('changelog: the file has the shape the generator reads, and says what the p
   assert.deepEqual(table.head, ['Change', 'Shipped', 'Announced']);
   const unannounced = table.rows.filter((r) => r[2] === 'Not announced');
   assert.equal(unannounced.length, 5, 'the five that shipped without notice');
-  assert.equal(table.rows.filter((r) => r[1] === 'Not shipped').length, 1, 'and the upcoming one');
   // The record is counted, not typed: thirty days from the last change that shipped unannounced.
   // The days are the days the pull requests merged, which the record says in so many words.
   const days = unannounced.map((r) => r[1]).sort();
@@ -204,13 +203,29 @@ test('changelog: the file has the shape the generator reads, and says what the p
   assert.match(team, /at least 12 characters/);
   assert.match(team, /private needs a new passphrase in the same call/);
   assert.match(unannounced.find((r) => r[1] === '2026-12-07')[0], /passphrase/);
-  // The upcoming one names every gate it moves. The service applies it at claim as well as at
-  // unlock and submit (convex/lib/access.ts claimBlocker), and a notice that leaves one out is
-  // one more change shipped unannounced.
-  const upcoming = doc.upcoming.sections.find((s) => s.name === 'Breaking').items.map((i) => i.md).join('\n');
-  assert.match(upcoming, /claim, and join a team queue, only where the queue takes anonymous keys/);
-  assert.match(upcoming, /submit at the anonymous rate \(20 an hour instead of 60\)/);
-  assert.match(table.rows.find((r) => r[1] === 'Not shipped')[0], /at claim, unlock and submit/);
+  // The notice for the upcoming release: every breaking change the branch carries has an entry
+  // and a row of its own, and a change the notice leaves out is one more shipped unannounced.
+  // There are two (swept from the service's diff against what production runs). Each row says
+  // what changes, who is affected and what to do.
+  const promised = doc.upcoming.sections.find((s) => s.name === 'Breaking').items.map((i) => i.md);
+  const rows = table.rows.filter((r) => r[1] === 'Not shipped');
+  assert.equal(promised.length, 2);
+  assert.equal(rows.length, promised.length, 'one row for each breaking change of the upcoming release');
+  for (const r of rows) assert.match(r[0], /\(0\.3\.0\)\. Affects [^.]+\. What to do: [^.]+\.$/, r[0]);
+  for (const item of promised) assert.match(item, /This is announced here before it ships: see \[Breaking changes and notice\]\(#breaking-changes-and-notice\)\.$/);
+  // The first names every gate it moves. The service applies it at claim as well as at unlock
+  // and submit (convex/lib/access.ts claimBlocker).
+  const gates = promised.find((i) => /owner without an account/.test(i));
+  assert.match(gates, /claim, and join a team queue, only where the queue takes anonymous keys/);
+  assert.match(gates, /submit at the anonymous rate \(20 an hour instead of 60\)/);
+  assert.ok(rows.some((r) => /at claim, unlock and submit/.test(r[0])));
+  // The second: PATCH /v1/owner/findings/:id refuses a position graded twice, where the deployed
+  // service applies both grades and answers 200 (convex/lib/ops.ts reviewFinding).
+  const grades = promised.find((i) => /graded twice|grades the same/.test(i));
+  assert.ok(grades, 'the one-grade-per-position refusal has its entry');
+  assert.match(grades, /`PATCH \/v1\/owner\/findings\/:id`/);
+  assert.match(grades, /`400 bad_field`/);
+  assert.ok(rows.some((r) => /grade/.test(r[0]) && /position/.test(r[0])));
 });
 
 test('changelog: nothing says every breaking change was announced, because five were not', () => {
