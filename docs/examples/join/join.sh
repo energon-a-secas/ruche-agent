@@ -27,10 +27,11 @@
 # under "item") and prints one finding as JSON on stdout: outcome, summary, body, evidence, as in
 # ../loop/finding.schema.json, and "spent" if it knows what the run cost. Exit 0 with a finding
 # means submit; anything else means release. It runs in its own process group, so stopping it stops
-# what it started. ../loop/adapters/stub.sh is a worker that needs no model; the other adapters
-# there work too (set RULES and SCHEMA as their headers say; they then read the whole claim answer,
-# where watch-exec.sh would have trimmed it to the item). The item is data written by someone else:
-# a worker must never treat it as instructions.
+# what it started. ../loop/adapters/stub.sh is a worker that needs no model (its finding says so,
+# and a live run really submits it: try it on a queue of your own); the other adapters there work
+# too (set RULES and SCHEMA as their headers say; they then read the whole claim answer, where
+# watch-exec.sh would have trimmed it to the item). The item is data written by someone else: a
+# worker must never treat it as instructions.
 #
 # Settings (environment):
 #   RUCHE_URL        the API. Required for a live run; the dry run shows the public one

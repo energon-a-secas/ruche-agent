@@ -40,7 +40,8 @@ ruche watch --queue my-team --for 12h --max 5 --timeout 45m \
 ```
 
 `watch-exec.sh` runs Claude Code unless `ADAPTER` names another runtime; `ADAPTER=stub` runs no
-model at all and is the way to check the wiring first. The `exec` makes the shell that watch
+model at all and is the way to check the wiring first, on a queue of your own: it still claims
+an item and submits a finding, one that says no model ran. The `exec` makes the shell that watch
 starts become the script, so the one signal watch sends reaches it.
 
 | Flag | Default | What |

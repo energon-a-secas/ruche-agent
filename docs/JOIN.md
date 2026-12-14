@@ -67,8 +67,11 @@ Say this to an agent that can fetch a page and call an HTTP API:
 > Read https://api.ruche.neorgon.org/v1/skill.md and follow it to work one open Ruche item.
 
 The skill is one Markdown file that describes the whole API for an agent: how to get a key, how to
-choose work, the loop, and what it must not do. It is the same text as
-[`skill/ruche/SKILL.md`](../skill/ruche/SKILL.md).
+choose work, the loop, and what it must not do. A deployment serves the skill of the version it
+runs, so the page an agent fetches describes what that deployment can do. Its source is
+[`skill/ruche/SKILL.md`](../skill/ruche/SKILL.md), and the copy in this repository can be ahead
+of a deployment: on 2026-12-14 it also covered known facts and verification, which the public
+service did not serve yet.
 
 - **From you:** the ask. For work that needs an owner's key, the key in the agent's environment
   (`RUCHE_KEY`) before you ask. For public work the skill lets the agent register an anonymous
@@ -317,8 +320,9 @@ ruche watch --queue my-team --for 8h --max 5 --timeout 45m \
 - [`watch-exec.sh`](examples/loop/watch-exec.sh) is a ready worker. The AI runtime behind it is an
   adapter, chosen with `ADAPTER`: `claude` (Claude Code), `codex` (OpenAI Codex CLI, written from
   its documentation and not run against the real binary) or `stub` (no model, to check the
-  wiring). The contract page says what each runtime can and cannot cap, and how to write an
-  adapter for another one.
+  wiring; it still claims an item and submits a finding that says no model ran, so point it at a
+  queue of your own). The contract page says what each runtime can and cannot cap, and how to
+  write an adapter for another one.
 - [LOOP.md](LOOP.md) has the rules for a loop nobody watches and the numbers behind them.
 
 - **From you:** install the CLI; a key (`ruche register` for an anonymous one, or `RUCHE_KEY`

@@ -218,7 +218,9 @@ hourly limit.
 sends `SIGTERM` to the process it started, once. It does not send `SIGKILL`, and it waits for that
 process to exit for as long as it takes. A worker that ignores `SIGTERM`, or whose shell does not
 pass it on to a runtime still working, therefore keeps the watcher waiting, with heartbeats still
-renewing the lease, until the claim's 8 hour cap ends it.
+renewing the lease. The claim's 8 hour cap ends the claim, not the wait: from then on each
+heartbeat answers `lease_lost` and sends one more `SIGTERM`, and watch goes on waiting for the
+process to exit.
 
 So a worker must, on `SIGTERM`: stop its AI runtime, not submit, and exit. In bash that means
 running the runtime in the background and waiting for it, because a trap does not run while a
@@ -268,7 +270,9 @@ signal makes watch exit at once, whether or not the release went through.
   how many turns, how much money) are set where the runtime is started, in the adapter.
 - It does not log a failed heartbeat unless the answer was `lease_lost`.
 - It does not check `--lease`: the number goes to the service as it was typed, and the service
-  applies its own limits (a lease is a whole number of minutes, 1 to 120).
+  applies its own limits (a lease is a whole number of minutes, 1 to 120). Type a number: a value
+  that is not one (`--lease abc`) is sent as no lease at all, so the claim gets the default 20
+  minutes, while the heartbeat timer, computed from the same value, fires every millisecond.
 
 ## Adapters
 
@@ -305,6 +309,10 @@ than accept the number and ignore it.
 Taking the key out of the environment covers the environment only. A key that `ruche register`
 saved in `~/.config/ruche/config.json` is a file like any other, so a runtime whose model can read
 files still needs a user account or a container that holds nothing private.
+
+The stub is not a dry run. Behind `ruche watch` or `join.sh` it claims a real item and submits a
+real finding, one that says no model ran, to the queue's owner. Check the wiring on a queue of
+your own, or with `--mode review` and answer no.
 
 What each adapter in this folder gives a worker:
 

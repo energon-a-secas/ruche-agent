@@ -7,6 +7,9 @@
 # finding as JSON on stdout. The finding says plainly that no model ran, and its text depends only
 # on how many bytes of item it was given.
 #
+# It is not a dry run: behind ruche watch or join.sh a real item is claimed and this finding is
+# really submitted to the queue's owner. Use it on a queue of your own.
+#
 # Settings, all optional:
 #   STUB_SLEEP      seconds to pretend to work (0)
 #   STUB_FAIL       1: exit 1 without a finding, as a runtime that broke would
