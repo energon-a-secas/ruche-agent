@@ -16,6 +16,7 @@ export function field({ name, label, kind = 'text', value = '', hint, options, r
   if (kind === 'textarea') {
     control = el('textarea', { class: 'textarea', id, name, rows: rows || 3, required, placeholder, maxlength, 'aria-describedby': hintId });
     control.value = value ?? '';
+    control.defaultValue = control.value;
   } else if (kind === 'select') {
     control = el('select', { class: 'select input', id, name, 'aria-describedby': hintId },
       options.map(([v, text]) => el('option', { value: v, text, selected: String(v) === String(value) })));
@@ -27,6 +28,9 @@ export function field({ name, label, kind = 'text', value = '', hint, options, r
   } else {
     control = el('input', { class: 'input', id, name, type: kind, required, min, max, step, placeholder, maxlength, autocomplete: kind === 'password' ? 'new-password' : 'off', 'aria-describedby': hintId });
     control.value = value ?? '';
+    // form.reset() puts a field back to its default, and an assigned value is not one: without
+    // this, Add item came back from its reset with "Max parallel agents" empty.
+    control.defaultValue = control.value;
   }
   return el('div', { class: `field${span ? ' span-2' : ''}` },
     el('label', { for: id, text: label }), control,

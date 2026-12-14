@@ -1120,6 +1120,7 @@ function consoleRoutes(path, init = {}) {
   }
   if (path === "/v1/owner/queues/q1/claims") return { ok: true, quorum: { enabled: false, waiting: 0 } };
   if (path === "/v1/owner/queues/queue1/items" && method === "POST") {
+    if (!(Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 10)) return { ok: false, error: { code: "invalid", message: "maxParallel must be between 1 and 10" } };
     const number = svc.items.length + 3;
     const item = { ...ITEM, id: `item${number}`, ref: `q1#${number}`, title: body.title, status: "open", activeClaims: 0, maxParallel: body.maxParallel };
     svc.items.push(item);
@@ -1386,6 +1387,32 @@ test("the second click of a double click on a team member's Remove does not remo
   resetService();
   $("queueList").querySelector("[data-slug]").click();
   await settle();
+});
+
+test("Add item works a second time: the form goes back to what it was drawn with", async () => {
+  await loadConsole();
+  resetService();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  const form = $("addItemSlot").querySelector("form");
+  const status = form.querySelector(".status-line");
+  // The stand-in keeps a value as it was assigned; a browser's input holds it as text.
+  assert.equal(String(form.elements.maxParallel.value), "1");
+  const before = callsTo("/v1/owner/queues/queue1/items").length;
+  for (const title of ["First item", "Second item"]) {
+    form.elements.title.value = title;
+    form.elements.brief.value = `What ${title} is about`;
+    form.dispatchEvent(new Event("submit"));
+    await settle();
+    assert.match(status.textContent, /^Added q1#\d+\.$/, `${title} is added`);
+    // What the owner typed is cleared, and what the form came with is back.
+    assert.equal(form.elements.title.value, "");
+    assert.equal(form.elements.brief.value, "");
+    assert.equal(String(form.elements.maxParallel.value), "1");
+  }
+  assert.deepEqual(callsTo("/v1/owner/queues/queue1/items").slice(before).map((c) => [c.body.title, c.body.maxParallel]), [["First item", 1], ["Second item", 1]]);
+  assert.match($("itemsSlot").textContent, /First item/);
+  assert.match($("itemsSlot").textContent, /Second item/);
 });
 
 // ── The page itself ───────────────────────────────────────────────────────────
