@@ -112,10 +112,13 @@ export function recoverPanel({ onOpen }) {
       secret.value = '';
       // A deployment that does not know recover: true makes a new owner instead of refusing. Say so.
       if (!out.returning) say(status, 'That secret did not match an existing owner, so it made a new one.', 'error');
-      else {
-        say(status, Number.isFinite(out.retired) && out.retired > 0
+      else if (!Number.isFinite(out.retired)) {
+        // The service's own count is the only proof that anything was retired: without it, claim nothing.
+        say(status, 'Recovered: use the new master key below. The service did not say that it retired the earlier ones, so treat them as still working.');
+      } else {
+        say(status, out.retired > 0
           ? `Recovered. The ${out.retired === 1 ? 'earlier master key' : `${out.retired} earlier master keys`} of this owner no longer work${out.retired === 1 ? 's' : ''}: use the new one below.`
-          : 'Recovered. Any earlier master key of this owner no longer works: use the new one below.');
+          : 'Recovered. This owner had no earlier master key still working: use the new one below.');
       }
       slot.replaceChildren(reveal(out, null, onOpen));
     } catch (e) {
