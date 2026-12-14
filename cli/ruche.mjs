@@ -2238,6 +2238,7 @@ function chainCheck(anchor) {
       c.verified = want;
       c.head = h;
     },
+    broken: () => c.brokenAt !== null,
     done() {
       if (anchor && c.brokenAt === null) {
         if (anchor.seq === 0 && anchor.hash !== GENESIS) fail(0, `the queue's head is at seq 0, yet it is not "${GENESIS}"`);
@@ -2257,6 +2258,9 @@ function chainText(r) {
 }
 
 const SLUG_RE = /^[a-z0-9-]{1,48}$/;
+// How far past the head it read first a chain walk follows a feed that keeps growing. A queue logs
+// a few events while its chain is read; this many means the feed has no end to reach.
+const CHAIN_OVERRUN = 100_000;
 
 // ruche queue chain: the owner's own events, walked from the first. Needs nothing newer than the
 // events feed, so it works against any deployment.
@@ -2265,13 +2269,21 @@ async function chainCommand() {
   if (!slug || !SLUG_RE.test(slug)) die("ruche queue chain <slug> [--json]");
   // The head first: the events read after it always reach it, since the log only grows.
   const q = (await own("GET", `/v1/owner/queues/${slug}`)).queue;
-  const walk = chainCheck(anchorOf(q?.events, q?.eventHead));
+  const anchor = anchorOf(q?.events, q?.eventHead);
+  const walk = chainCheck(anchor);
+  const most = (anchor?.seq ?? 0) + CHAIN_OVERRUN;
   let after = 0;
+  let read = 0;
   for (;;) {
     const page = await own("GET", `/v1/owner/queues/${slug}/events?after=${after}&limit=200`);
     if (!Array.isArray(page.events)) die(`The server's events feed for ${slug} has no events list; the chain was not checked`, 2);
     for (const e of page.events) walk.feed(e);
-    if (!page.events.length || !(page.after > after) || page.after >= page.head) break;
+    read += page.events.length;
+    // The first break is the answer: nothing read after it changes it.
+    if (walk.broken() || !page.events.length || !(page.after > after) || page.after >= page.head) break;
+    if (read > most) {
+      die(`The events feed for ${slug} does not end: ${read} events were read, ${anchor ? `the queue's head was at seq ${anchor.seq} when the walk began` : "the queue named no head"}, and the feed says there are more (head ${short(page.head, 20)} now). The chain was not checked to an end: the events read link up, and the walk stops here.`, 2);
+    }
     after = page.after;
   }
   const r = walk.done();

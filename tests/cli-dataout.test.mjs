@@ -826,3 +826,24 @@ test("status --json prints JSON when nothing answers as Ruche, with the same exi
   assert.equal(plain.stdout, "");
   assert.match(plain.stderr, /did not answer as Ruche/);
 });
+
+test("queue chain stops at the first break, and gives up on a feed whose head keeps moving away", async () => {
+  // One row that is no event, a cursor that moves by one and a head a thousand ahead, every time.
+  reset();
+  fake.endless = "garbage";
+  const broken = await asOwner(["queue", "chain", "alpha"], {}, emptyHome, { timeout: 20_000 });
+  assert.equal(broken.code, 7, `${broken.stdout}${broken.stderr}`);
+  assert.match(broken.stdout, /^alpha: chain BROKEN at seq 1: expected seq 1 here, found seq x/);
+  assert.deepEqual(fake.requests.map((q) => `${q.path}${q.search}`), ["/v1/owner/queues/alpha", "/v1/owner/queues/alpha/events?after=0&limit=200"]);
+
+  // A chain that checks out for as long as it is read, whose head is never reached.
+  reset();
+  fake.endless = "valid";
+  const endless = await asOwner(["queue", "chain", "alpha"], {}, emptyHome, { timeout: 60_000 });
+  assert.equal(endless.code, 2, `${endless.stdout}${endless.stderr}`.slice(0, 400));
+  assert.equal(endless.stdout, "");
+  assert.match(endless.stderr, /^The events feed for alpha does not end: /);
+  assert.ok(endless.stderr.includes("The chain was not checked"), endless.stderr);
+  // The queue's head was at seq 7: the walk went 100,000 events past it, 200 a page, and stopped.
+  assert.ok(fake.requests.length > 500 && fake.requests.length < 510, `${fake.requests.length} requests`);
+});
