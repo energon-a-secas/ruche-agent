@@ -45,12 +45,25 @@ export async function openItem(id, opener, { findingId = null } = {}) {
   card?.focus({ preventScroll: true });
 }
 
-/** Fetch the open item again and redraw, keeping an open edit form untouched. */
+// What the timer's reload must not draw over: an open edit form, a field that has the keyboard,
+// and words typed into a field and not yet sent. Every field in the panel is made by field() in
+// ui.js, which records what it was drawn with as its default.
+function inUse() {
+  const p = panel();
+  if (p.querySelector('[data-editing]')) return true;
+  const at = document.activeElement;
+  let inside = false;
+  for (let n = at; n && !inside; n = n.parentNode) inside = n === p;
+  if (inside && ['input', 'textarea', 'select'].includes(at.localName)) return true;
+  return [...p.querySelectorAll('input, textarea')].some((f) => f.type !== 'checkbox' && String(f.value) !== String(f.defaultValue));
+}
+
+/** Fetch the open item again and redraw. A quiet reload leaves a panel that is in use as it is. */
 export async function reloadItem({ quiet = false } = {}) {
   if (!state.itemId) return;
   try {
     state.item = await query('owner:item', { itemId: state.itemId });
-    if (quiet && panel().querySelector('[data-editing]')) return;
+    if (quiet && inUse()) return;
     renderItem();
   } catch (e) {
     if (!quiet) $('itemPanelBody').replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
@@ -99,6 +112,9 @@ function renderItem() {
 
 function statusButtons(i, status) {
   const set = (to) => async (event) => {
+    // The second click of a double click: by then the buttons were drawn again with other widths,
+    // and it can land on the neighbour of the one that was pressed.
+    if (event.detail > 1) return;
     await run(event.currentTarget, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { status: to } }), { done: `Marked ${to}` });
     await afterChange();
   };

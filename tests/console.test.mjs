@@ -1718,6 +1718,52 @@ test("pressing a status chip, or a turn of the timer, leaves the keyboard on tha
   assert.equal(chip("review").getAttribute("aria-pressed"), "false");
 });
 
+test("a turn of the timer leaves a half-written finding, and the field with the keyboard, as they are", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  const fieldOf = (name) => panel.querySelectorAll("textarea, select").find((n) => n.getAttribute("name") === name);
+  // Words typed and not yet sent: the timer's reload must not draw the panel over them.
+  const summary = fieldOf("summary");
+  summary.focus();
+  summary.value = "Half a sentence the owner is still typ";
+  await poll();
+  assert.equal(summary.isConnected, true, "the field the owner is typing in is still the one on the page");
+  assert.equal(fieldOf("summary").value, "Half a sentence the owner is still typ");
+  assert.equal(document.activeElement, summary);
+  // The keyboard elsewhere, the words still unsent: the same.
+  $("itemPanelTitle").focus();
+  document.activeElement = document.body;
+  await poll();
+  assert.equal(summary.isConnected, true);
+  assert.equal(fieldOf("summary").value, "Half a sentence the owner is still typ");
+  // Nothing typed, the keyboard on a list in the panel: that list is not taken from under it.
+  summary.value = "";
+  const outcome = fieldOf("outcome");
+  outcome.focus();
+  await poll();
+  assert.equal(outcome.isConnected, true);
+  assert.equal(document.activeElement, outcome);
+  // Nothing typed and the keyboard out of the fields: the timer draws the panel again, as before.
+  document.activeElement = document.body;
+  await poll();
+  assert.equal(summary.isConnected, false, "an idle panel still follows the service");
+  panel.close();
+});
+
+test("the second click of a double click on a status button sets nothing", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  const done = panel.querySelectorAll("button").find((b) => b.textContent === "Mark done");
+  const before = env.calls.length;
+  // The buttons are drawn again after a press and their widths change, so the second click of a
+  // double click can land on the neighbour of the one that was pressed.
+  await secondClick(done);
+  assert.equal(env.calls.length, before, "a click that is the second of a pair asks the service for nothing");
+  panel.close();
+});
+
 test("closing the fact panel puts the keyboard back on what opened it, even after that was drawn again", async () => {
   await loadConsole();
   resetService();
