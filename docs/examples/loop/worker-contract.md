@@ -118,8 +118,10 @@ nothing the worker prints. A worker that cannot produce a finding just exits: wa
 item (below). It may also release with a reason of its own (`ruche release "$RUCHE_CLAIM_ID" "why"`).
 
 `ruche submit` sends one `requestId` per invocation and reuses it across that invocation's own
-retries. Running the whole command a second time is a second submit; a `--request-id` flag that
-lets a worker pin the id across a restart arrives in 0.3.0.
+retries. Running the whole command a second time is a second submit, unless both runs carry the
+same `--request-id <id>`: then the second is answered with the first finding (`replayed: true`).
+The flag is in the 0.3.0 client and needs nothing new from the service. It takes one id per
+claim, saved before the first call; an id already used for another claim files nothing.
 
 ### `--mode review`
 
@@ -270,8 +272,9 @@ signal makes watch exit at once, whether or not the release went through.
   how many turns, how much money) are set where the runtime is started, in the adapter.
 - It does not log a failed heartbeat unless the answer was `lease_lost`.
 - It checks `--lease` only for being a number above zero, and refuses anything else before it
-  claims. The number then goes to the service as it was typed, and the service applies its own
-  limits (a lease is a whole number of minutes, 1 to 120).
+  claims, a `--lease` with no number after it included. The number then goes to the service as
+  it was typed, and the service applies its own limits (a lease is a whole number of minutes, 1
+  to 120).
 
 ## Adapters
 

@@ -53,7 +53,7 @@ starts become the script, so the one signal watch sends reaches it.
 | `--max` | 1 without `--exec`, unlimited with it | Items to take before stopping |
 | `--exec` | none | Command per claim, run as `$SHELL -c`: claim JSON on stdin, `RUCHE_CLAIM_ID`, `RUCHE_ITEM_ID`, `RUCHE_ITEM_REF`, `RUCHE_ITEM_EXTERNAL` and `RUCHE_SPENT_FILE` in the environment, plus `RUCHE_BUDGET_USD` when a cap applies and `RUCHE_HOLD_DIR` in review mode. The whole contract: [`worker-contract.md`](examples/loop/worker-contract.md) |
 | `--timeout` | `30m` | Per item: after this the command gets one `SIGTERM`, and once it has exited the item is released. Nothing harder is sent, so the command must stop on `SIGTERM`. At most `8h`, where a claim ends anyway |
-| `--lease` | `20` | Lease minutes; a heartbeat goes out every third of it while the command runs |
+| `--lease` | `20` | Lease minutes; a heartbeat goes out every third of it while the command runs. A `--lease` with no number after it, or with anything but a number above zero, is refused before anything is claimed |
 | `--max-usd`, `--max-minutes` | none | Skip items whose `budget` asks more |
 | `--require-budget` | off | Skip items that carry no budget |
 | `--daily-usd` | none | Stop claiming once today's declared spend reaches it; watchers on one machine share it |
@@ -117,7 +117,8 @@ lengths, back-off, and the edge limit in front of `api.ruche.neorgon.org`.
 | Lease | 20 minutes by default, 1 to 120 | claim |
 | Hard cap per claim | 8 hours, however often you heartbeat | claim |
 | Lapsed leases reaped | every minute | |
-| Back-off after a release or lapse | the item waits 1, then 5, then 30 minutes | item |
+| Back-off after a release | the item waits 1 minute | item |
+| Back-off after a lapse | the item waits 1, then 5, then 30 minutes; the third lapse also parks it as `stuck` | item |
 | Same identity retaking an item it let go | blocked for 30 minutes | identity |
 | Lapses before an item parks as `stuck` | 3 | item |
 | Active claims held at once | 5 per identity (2 anonymous) | identity |
@@ -230,7 +231,10 @@ The owner's own agent keys are exempt from the back-off and the 30 minute cooldo
     Save the submit's id to disk before calling; a retry after a crash then replays the
     original answer (`replayed: true`) instead of filing twice. *Why:* at-least-once delivery
     is the only kind a network gives you. `ruche submit` sends an id of its own and reuses it
-    across its own retries; a `--request-id` flag, to pass one you saved, arrives in 0.3.0.
+    across its own retries; to cover a restart of the whole command, pass the one you saved with
+    `--request-id <id>`. The flag is in the 0.3.0 client and needs nothing new from the service.
+    It takes one id per claim, never one for the whole run: an id already used for another claim
+    brings back that earlier finding and files nothing.
 
 16. **One key per worker; at most 5 workers per identity (2 anonymous), and fewer per IP
     than you think.** *Why:* the claim budget (120 an hour) and the held-claims cap are per
@@ -354,13 +358,13 @@ under `nohup`, or from a non-interactive shell) starts with SIGINT ignored, and 
 trap a signal that was ignored on entry, so `kill -INT` does nothing. Stop such a run with
 SIGTERM; launchd, systemd and GitHub Actions all send SIGTERM. In a terminal, Ctrl-C works.
 
-Limit: `ruche submit` makes a fresh `requestId` per invocation. It reuses that id across the
-invocation's own retries, but there is no flag to pass one of your own, so running the whole
+Limit: this script does not pass `--request-id`, so each `ruche submit` it runs makes a fresh
+`requestId`. The CLI reuses that id across the invocation's own retries, but running the whole
 command again after a crash is not a replay: if the first call had landed, the second is refused
 with a `409`, because a submitted claim cannot act again, and the script cannot tell that from
-any other refusal. A `--request-id` flag arrives in 0.3.0; with it, save the id before the first
-call and pass the same one on the retry to get the original answer back (`replayed: true`). The
-Node worker does this properly today. For a new setup, `ruche watch --exec` covers what this
+any other refusal. The 0.3.0 client has the flag, and it needs nothing new from the service: save
+one id per claim before the first call and pass the same one on the retry to get the original
+answer back (`replayed: true`). The Node worker does this properly today. For a new setup, `ruche watch --exec` covers what this
 script does (events feed, heartbeats, release on stop or failure) in the CLI itself.
 
 Tested with a dev deployment and a stub in place of `claude` (`stub-claude.sh`).
