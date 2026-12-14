@@ -222,6 +222,23 @@ test("everything package.json ships or runs is in the repository", () => {
   assert.deepEqual(missing, [], "package.json names paths that do not exist");
 });
 
+// A registry client starts an npm entry of server.json with `npx <identifier>`. With several
+// bins, npx runs the one named after the package and stops with "could not determine executable
+// to run" when there is none (docs.npmjs.com/cli/v11/commands/npx, read 2026-12-14). So the
+// identifier has to be a bin of this package, and that bin has to be the MCP server.
+test("the registry's npm entry starts the MCP server", () => {
+  const pkg = json("package.json");
+  const entries = (json("server.json")?.packages ?? []).filter((p) => p.registryType === "npm");
+  assert.ok(entries.length > 0, "server.json lists no npm package");
+  for (const p of entries) {
+    assert.equal(p.identifier, pkg.name, "server.json names an npm package other than this one");
+    const bin = pkg.bin?.[p.identifier];
+    assert.ok(bin, `package.json has no bin named ${p.identifier}, so npx ${p.identifier} finds nothing to run`);
+    assert.equal(bin, pkg.bin["ruche-mcp"], `the bin ${p.identifier} is not the MCP server`);
+    assert.equal(bin, "cli/ruche-mcp.mjs", `the bin ${p.identifier} is not cli/ruche-mcp.mjs`);
+  }
+});
+
 // ── The service, when its checkout is beside this one ─────────────────────────────────────────
 
 function serviceDir() {

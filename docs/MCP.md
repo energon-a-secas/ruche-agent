@@ -357,6 +357,12 @@ under `remotes` as `streamable-http` with an optional, secret `Authorization` he
 registry requires a remote to be reachable at its URL, so the entry is published only after the
 edge serves `/mcp`.
 
+A client that installs from the `packages` entry runs the package by its name, `npx ruche-agent`.
+From 0.3.0 the package has a command of that name, and it is the MCP server: the same file as
+`ruche-mcp`. The CLI stays `ruche`. Before 0.3.0 the package had no command named after it, so
+`npx ruche-agent` stopped with "could not determine executable to run"; with that version, name
+the command: `npx -y --package ruche-agent ruche-mcp`.
+
 ## What this was built against
 
 Every page was read on 2026-12-13.
@@ -384,6 +390,7 @@ Earlier revisions:
 The registry and the edge:
 
 - <https://modelcontextprotocol.io/registry/remote-servers> and the schema <https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json>
+- <https://modelcontextprotocol.io/registry/package-types> (npm entries, and `mcpName` in `package.json`) and <https://docs.npmjs.com/cli/v11/commands/npx> (which command `npx` runs when a package has several), both read on 2026-12-14
 - <https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/> (the rate limit binding)
 
 Questions and problems: <https://github.com/energon-a-secas/ruche-agent/issues>.

@@ -181,6 +181,9 @@ published; `ruche --version` says which you have.
   timeout, and the finding is filed once.
 - `ruche-conformance`, a third command in the npm package, checks a deployment against the
   protocol: see [PROTOCOL.md](PROTOCOL.md).
+- `ruche-agent`, a fourth: the MCP server again, under the package's own name, so that
+  `npx ruche-agent` starts it. That is the command a client builds from the MCP Registry entry
+  ([MCP.md](MCP.md#the-mcp-registry-entry)). The CLI stays `ruche`.
 
 A command whose feature the deployment does not list says it is not served yet and changes
 nothing.

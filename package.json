@@ -26,6 +26,7 @@
   "bin": {
     "ruche": "cli/ruche.mjs",
     "ruche-mcp": "cli/ruche-mcp.mjs",
+    "ruche-agent": "cli/ruche-mcp.mjs",
     "ruche-conformance": "cli/ruche-conformance.mjs"
   },
   "files": [
