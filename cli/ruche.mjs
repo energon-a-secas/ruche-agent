@@ -621,7 +621,14 @@ const ownerKey = () => process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey;
 // Print a refusal the way every command does and exit: 2, or 3 for a conflict. A feature route
 // the deployment lacks gets the sentence that explains it instead of the raw 404.
 async function refused(r, hint) {
-  if (r.feature) die(await notServed(r.feature), 2);
+  if (r.feature) {
+    const s = await serverInfo();
+    // A deployment that lists the feature has its routes: what matched none of them is an id or a
+    // slug in the path, and "not served" would be false. Only a deployment that does not list it
+    // (or says nothing about itself) gets the sentence.
+    if (!(s.reachable && s.features.includes(r.feature))) die(notServedText(r.feature, s), 2);
+    hint ??= `This deployment lists ${r.feature} among its features, so the route exists: check the id or the slug in the command.`;
+  }
   console.error(`${r.error.code}: ${r.error.message}${r.status === 429 && r.retryAfter > 0 ? ` (retry after ${r.retryAfter}s)` : ""}`);
   if (hint) console.error(hint);
   process.exit(r.status === 409 ? 3 : 2);
@@ -675,10 +682,9 @@ async function serverInfo(url = config().url) {
 
 const versionOf = (s) => (s.reachable && s.version ? `version ${s.version}` : "version unknown");
 
-async function notServed(feature) {
-  const s = await serverInfo();
-  return `This deployment (${versionOf(s)}) does not serve ${feature} yet.\n${feature}: ${FEATURES[feature]}. This client is ${VERSION}; \`ruche version --server\` lists what the deployment serves.`;
-}
+const notServedText = (feature, s) =>
+  `This deployment (${versionOf(s)}) does not serve ${feature} yet.\n${feature}: ${FEATURES[feature]}. This client is ${VERSION}; \`ruche version --server\` lists what the deployment serves.`;
+const notServed = async (feature) => notServedText(feature, await serverInfo());
 
 // Plain checks, each printed as it runs, so the first failure is the thing to fix.
 async function doctor() {
@@ -2252,6 +2258,14 @@ const ACCOUNT_PARTS = new Set(["queues", "keys", "standing", "reliability", "fac
 // owner's private text.
 function exportSink(file) {
   if (!file) return { write: (s) => process.stdout.write(s), done: () => {} };
+  // Said now, not after every page was fetched: the last step renames onto this path.
+  let isDir = false;
+  try {
+    isDir = statSync(file).isDirectory();
+  } catch {
+    /* not there yet, or not readable: opening the file below says which */
+  }
+  if (isDir) die(`cannot write ${file}: it is a directory. Give --out a file name.`);
   const tmp = `${file}.tmp-${process.pid}`;
   let fd;
   try {
@@ -2327,6 +2341,7 @@ async function exportCommand() {
   const m = await own("GET", "/v1/owner/export");
   if (m.format !== EXPORT_FORMAT) die(`The server exports ${short(JSON.stringify(m.format ?? null), 60)}; this client (${VERSION}) reads ${EXPORT_FORMAT}. Nothing was written.`, 2);
   if (!Array.isArray(m.queues) || !Array.isArray(m.parts)) die("The server's export manifest has no queues or no parts; nothing was written", 2);
+  if (m.queues.some((q) => typeof q?.slug !== "string" || !q.slug)) die("The server's export manifest lists a queue with no slug; nothing was written", 2);
   const queues = only === undefined ? m.queues : m.queues.filter((q) => q?.slug === only);
   if (only !== undefined && !queues.length) die(`No queue ${only} in this owner's export`, 2);
 
@@ -2429,7 +2444,11 @@ async function typedConfirmation(expected, warning) {
   if (answer === null || answer.trim() !== expected) die("That does not match. Nothing was erased.");
 }
 
-function printReceipt(x, title) {
+// `later` says how to learn that a pending erasure finished. Only a queue's can be asked about
+// again: `ruche erase status` reads with the master key, and an owner's or an identity's erasure
+// takes the asking key with it.
+const KEEP_RECEIPT = "Keep this receipt: the key that could ask for it again is erased too";
+function printReceipt(x, title, later = "`ruche erase status` shows when it is done") {
   if (!x || typeof x !== "object") return console.log(`${title}\n  (the server sent no receipt)`);
   console.log(title);
   console.log(`  receipt    ${short(x.id, 80)}`);
@@ -2437,7 +2456,7 @@ function printReceipt(x, title) {
   console.log(`  subject    ${short(x.subject, 80)}  (a hash: the receipt names nothing)`);
   if (Number.isInteger(x.eventSeq)) console.log(`  events     ${x.eventSeq}, the last hashing to ${short(x.eventHead, 80)}`);
   console.log(`  requested  ${stamp(x.requestedAt)}`);
-  console.log(`  done       ${x.doneAt ? stamp(x.doneAt) : "not yet: rows are deleted in batches. `ruche erase status` shows when it is done"}`);
+  console.log(`  done       ${x.doneAt ? stamp(x.doneAt) : `not yet: rows are deleted in batches. ${later}`}`);
   if (x.counts && typeof x.counts === "object") console.log(`  deleted    ${countsText(x.counts)}`);
 }
 
@@ -2449,7 +2468,7 @@ async function eraseCommand() {
   if (what === "status") {
     const r = await own("GET", "/v1/owner/erasures");
     if (flags.json) return out(r);
-    const rows = Array.isArray(r.erasures) ? r.erasures : [];
+    const rows = (Array.isArray(r.erasures) ? r.erasures : []).filter((x) => x && typeof x === "object");
     console.log(rows.length ? `${rows.length} erasure${rows.length === 1 ? "" : "s"}, newest first` : "No erasures.");
     for (const x of rows) {
       console.log(`  ${short(x.id, 80).padEnd(34)} ${short(x.kind, 10).padEnd(9)} requested ${stamp(x.requestedAt)}  ${x.doneAt ? `done ${stamp(x.doneAt)}` : "in progress"}${x.counts && typeof x.counts === "object" ? `  ${countsText(x.counts)}` : ""}`);
@@ -2473,7 +2492,7 @@ async function eraseCommand() {
     const r = await call("POST", "/v1/owner/erase", { confirm: ERASE_PHRASE.owner }, { owner: true, soft: true, exact: true });
     if (!r.ok) await refused(r);
     if (flags.json) return out(r);
-    printReceipt(r.receipt, "Erasing this owner's account: every queue, then the keys and records.");
+    printReceipt(r.receipt, "Erasing this owner's account: every queue, then the keys and records.", KEEP_RECEIPT);
     console.log(`The master key that asked no longer works${process.env.RUCHE_OWNER_KEY ? "" : `; it is still saved as ownerKey in ${CONFIG_FILE}, where it is now only a dead string`}.`);
     return;
   }
@@ -2488,7 +2507,7 @@ async function eraseCommand() {
     const r = await call("POST", "/v1/me/erase", { confirm: ERASE_PHRASE.me, tripSecret }, { soft: true, exact: true });
     if (!r.ok) await refused(r);
     if (flags.json) return out(r);
-    printReceipt(r.receipt, "Erasing this identity.");
+    printReceipt(r.receipt, "Erasing this identity.", KEEP_RECEIPT);
     console.log("Every key of this identity is deleted, so the key this command used no longer works.");
     return;
   }

@@ -264,6 +264,13 @@ test("export writes one ruche-export/1 document, page by page, whose chains chec
   assert.ok(fake.requests.every((q) => q.auth === MASTER && !q.search.includes(MASTER)));
   for (const s of [text, r.stdout, r.stderr]) assert.ok(!s.includes(MASTER));
 
+  // A directory is no place for the document, and is said before any part is fetched.
+  fake.requests.length = 0;
+  const dir = await asOwner(["export", "--out", tmp]);
+  assert.equal(dir.code, 1);
+  assert.match(dir.stderr, /it is a directory/);
+  assert.deepEqual(fake.requests.map((q) => q.path), ["/v1/owner/export"]);
+
   // Without --out the document is stdout, and what is said about it goes to stderr.
   const piped = await asOwner(["export"]);
   assert.equal(piped.code, 0);
@@ -374,6 +381,9 @@ test("erase owner and erase status: the phrase, the receipt, the list", async ()
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /kind {7}owner/);
   assert.match(r.stdout, /The master key that asked no longer works\./);
+  // `ruche erase status` reads with the master key, which this erasure takes with it.
+  assert.match(r.stdout, /done {7}not yet: rows are deleted in batches\. Keep this receipt/);
+  assert.doesNotMatch(r.stdout, /ruche erase status/);
   assert.equal(fake.requests.at(-1).body, '{"confirm":"erase my account"}');
 
   const list = await asOwner(["erase", "status"]);
@@ -411,6 +421,9 @@ test("erase me reads the trip secret from the config file and sends it in the bo
   assert.match(r.stdout, /^Erasing this identity\./);
   assert.match(r.stdout, /kind {7}identity/);
   assert.match(r.stdout, /Every key of this identity is deleted/);
+  // An identity has no owner key, so it is never sent to `ruche erase status`.
+  assert.match(r.stdout, /done {7}not yet: rows are deleted in batches\. Keep this receipt/);
+  assert.doesNotMatch(r.stdout, /ruche erase status/);
   const sent = fake.requests.at(-1);
   assert.deepEqual([sent.method, sent.path, sent.auth, sent.search], ["POST", "/v1/me/erase", AGENT, ""]);
   assert.deepEqual(JSON.parse(sent.body), { confirm: "erase my identity", tripSecret: TRIP_SECRET });
@@ -459,6 +472,31 @@ test("against an old deployment every later command says what is not served, nev
   assert.match(doctor.stdout, /note {2}server features: none listed/);
   assert.match(doctor.stdout, /note {2}not served by this deployment yet: panal, verify, lending, export, erase, status, pulse/);
   assert.match(doctor.stdout, /All good\./);
+});
+
+test("a deployment that lists the feature keeps its plain error: a bad id is not a missing feature", async () => {
+  reset();
+  const cases = [
+    [asAgent, ["known", "show", "abc"], "panal"],
+    [asAgent, ["verify", "release", "x"], "verify"],
+    [asOwner, ["queue", "ledger", "nope"], "lending"],
+  ];
+  for (const [who, args, name] of cases) {
+    const r = await who(args);
+    assert.equal(r.code, 2, args.join(" "));
+    assert.match(r.stderr, /^not_a_route: No route /, args.join(" "));
+    assert.ok(r.stderr.includes(`This deployment lists ${name} among its features, so the route exists`), r.stderr);
+    assert.doesNotMatch(r.stderr, /does not serve/, args.join(" "));
+  }
+});
+
+test("erase status skips rows that are not receipts instead of failing on them", async () => {
+  reset();
+  fake.erasures.push(null, "not a receipt");
+  const list = await asOwner(["erase", "status"]);
+  assert.equal(list.code, 0, list.stderr);
+  assert.match(list.stdout, /^1 erasure, newest first/);
+  assert.match(list.stdout, /erasure_0\s+queue/);
 });
 
 test("caps an old deployment ignored are never taken for caps it applied: the item goes back", async () => {
