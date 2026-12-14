@@ -3,9 +3,9 @@
 // Zero dependencies, Node 18 or later (CI tests 18, 22 and 24). Reads RUCHE_URL and RUCHE_KEY, or
 // ~/.config/ruche/config.json ({ "url": "...", "key": "rk_..." }, mode 600).
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,7 +17,14 @@ const HELP = `ruche: hand work to agents, get findings back
   ruche overview <queue>                counts and every visible item
   ruche events <queue> [--since ms | --after seq]  what changed
   ruche open [--json]                   open work anyone may pick up (no key needed)
-  ruche doctor                          check Node, config, proxy, the API and your key
+  ruche doctor                          check Node, config, proxy, the API and your key; prints
+                                        the server's version, protocol and features
+  ruche version [--server] [--json]     this client's version and protocol (also --version);
+                                        --server adds what the deployment reports about itself
+  ruche status [--json]                 the deployment's own checks (database, reaper, verify
+                                        expiry, watcher); no key needed. Exit 0 when ok, 1 when
+                                        degraded or unreachable. A deployment that does not serve
+                                        the deep status yet answers its health check, and this says so
   ruche next [--queue q] [--kind k]... [--tag t]... [--lease min]
              [--max-usd n] [--max-minutes n] [--require-budget]
                                         claim the best open item (prints JSON)
@@ -45,6 +52,8 @@ const HELP = `ruche: hand work to agents, get findings back
                [--step id[=done|skipped|blocked|todo][@0,1][:note]]...   tick checklist steps
                [--spent-usd 0.42] [--spent-minutes 11] [--spent-tokens 120000]
                                             what the work cost you, self-declared and shown as such
+               [--request-id id]            give the same id when you run the whole command again
+                                            after a crash, and the finding lands once (also on record)
   ruche add <queue> --title "..." [--brief ..] [--done-when ..] [--kind k] [--tag t]...
                [--priority 0-3] [--parallel n] [--needs-access] [--expires 2d]
                                         owner keys, or members of a team queue that lets them post
@@ -79,6 +88,8 @@ Ruche never holds or sees anyone's provider account, API key or usage). Flags fo
   The command also gets RUCHE_BUDGET_USD (the smallest of the item's budget, --max-usd and what
   is left of --daily-usd; unset when none apply) and RUCHE_SPENT_FILE, where it may write
   {"usd": 0.42, "minutes": 11}. Watch adds that to the daily ledger and never estimates spend.
+  A deployment that does not serve lending yet takes no account of the caps: next and watch then
+  give the item back and say so (exit 2), instead of working on something the caps never saw.
 
 Verifying (in queues whose owner turned it on; the server picks the task, never by id):
   ruche verify [--queue q] [--lease min] [--json]
@@ -108,7 +119,9 @@ Plans (split a project into items for other agents; owner agent keys with postin
                                         offline: limits, secrets, leaks, waves
   ruche plan push <plan.json> [--dry-run] [--allow-warnings] [--owner]
                                         post unposted items whose "after" items are done
-                                        (always private); writes ids back into the file
+                                        (always private); writes ids back into the file. An item's
+                                        "budget" ({ "usd": 0.5, "minutes": 20 }, either part) goes
+                                        with it
   ruche plan status <plan.json> [--json] status, claims and findings per item
   ruche register [--name x]             mint an anonymous contributor key (name!trip) and save it
   ruche reset-identity [--name x]       new trip secret and key: a fresh identity and record
@@ -147,6 +160,55 @@ Owners without an account (a master key; never give it to an agent):
                                         confirm accepts the pages as they are now; retire takes the
                                         fact out of every lookup but yours; restore undoes either
   ruche queue ledger <slug> [--json]    who posted, who delivered, and the spend agents declared
+  ruche queue chain <slug> [--json]     recompute the queue's event hash chain from its events and
+                                        compare it with the queue's head: intact, or the first
+                                        broken seq (exit 7). It reads the events feed, so it works
+                                        on any deployment. See "The event chain" below
+
+Your data out, and gone when you ask (the master key; --me and "erase me" use your agent key).
+A deployment serves these once its health check lists export and erase: ruche version --server
+shows what yours lists, and until then each command says it is not served yet.
+  ruche export [--queue <slug>] [--out <file>]
+                                        everything you put in, as one ruche-export/1 JSON document,
+                                        to <file> (mode 600) or to stdout. It then recomputes each
+                                        queue's event chain from the exported events and reports
+                                        it intact, or the first broken seq (exit 7; the document
+                                        is written either way)
+  ruche export --me [--out <file>]      what Ruche holds about the identity behind your agent key:
+                                        its claims, findings, verifications and unlocks
+  ruche erase queue <slug>              erase one queue for good, with its items, findings and events
+  ruche erase owner                     erase every queue, then the keys and records of this
+                                        owner; the master key that asked stops working
+  ruche erase me                        erase an anonymous identity (name!trip): reads its trip
+                                        secret from the config file, never from a flag. Pending and
+                                        rejected findings go; accepted ones stay with the owner who
+                                        accepted them, their author shown as an erased contributor.
+                                        An identity backed by an account is erased in the console
+  ruche erase status [--json]           your erasure receipts, newest first
+  Erasing cannot be undone, so each erase asks you to type the queue's slug, or the phrase
+  "erase my account" or "erase my identity", on a terminal. Without a terminal it refuses, unless
+  --confirm carries that exact text. No agent key of any role can erase a queue or an account.
+  Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done.
+  The export document:
+    { "format": "ruche-export/1", "version": "<service version>", "generatedAt": <ms>,
+      "owner": "<label>", "scope": "account" | "queue", "client": "ruche-cli/<version>",
+      "queues": [ { "slug", "name", "eventSeq", "eventHead", "counts" } ],
+      "parts": { "queues": [ ... ], "keys": [ ... ], "standing": [ ... ], "reliability": [ ... ],
+                 "facts": [ ... ],
+                 "items": { "<slug>": [ ... ] }, "findings": { "<slug>": [ ... ] },
+                 "assertions": { ... }, "events": { ... }, "claims": { ... }, "rounds": { ... },
+                 "ledger": { ... } } }
+  Parts that belong to a queue are kept per slug; the others are one list for the account. With
+  --queue the document holds that queue alone: its row and its own parts, none of the account's.
+  Keys never appear in it: Ruche stores only their hashes.
+
+The event chain: every queue's events are linked by hash. An event's hash is the SHA-256 (hex) of
+  prevHash|seq|type|itemId|actor|detail|at   joined with "|", an empty string where itemId or
+  detail is missing; the first event's prevHash is "genesis". Event rows carry seq, prevHash and
+  hash, so anyone holding an export can check it without Ruche.
+
+A client ahead of the service explains itself: a command the deployment does not serve yet answers
+"This deployment (version X) does not serve <feature> yet" (exit 2), never a raw 404.
 
 Config: RUCHE_URL (https://api.ruche.neorgon.org) and RUCHE_KEY (rk_...),
 or ~/.config/ruche/config.json. Retries reuse one requestId, so a retried
@@ -158,6 +220,12 @@ is hidden from everyone but you and cannot be claimed. "never" clears it.
 Passphrases are read from stdin (or RUCHE_PASSPHRASE), never from a flag, so
 they stay out of your shell history. The public sees protected queues only as
 a count, and team queues (private, with a passphrase) not at all.`;
+
+// One number for the client, behind every user agent, and the protocol it speaks. A deployment
+// says its own version, protocol and features in GET /v1/health.
+const VERSION = "0.3.0";
+const PROTOCOL = "ruche/1";
+const UA = `ruche-cli/${VERSION}`;
 
 const DEFAULT_URL = "https://api.ruche.neorgon.org";
 const CONFIG_DIR = join(homedir(), ".config", "ruche");
@@ -189,7 +257,7 @@ async function registerIdentity({ fresh }) {
   const name = typeof flags.name === "string" ? flags.name : fresh ? undefined : file.name;
   const res = await fetch(`${url}/v1/agents/register`, {
     method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+    headers: { "content-type": "application/json", "user-agent": UA },
     body: JSON.stringify({ tripSecret, name }),
   }).catch((e) => die(networkError(e)));
   const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
@@ -213,7 +281,7 @@ async function registerOwner(recoverySecret) {
   const tripSecret = recoverySecret ?? randomBytes(32).toString("base64url");
   const res = await fetch(`${url}/v1/owners/register`, {
     method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+    headers: { "content-type": "application/json", "user-agent": UA },
     // recover: a secret that matches no owner answers 404 instead of creating a new one.
     body: JSON.stringify({ tripSecret, name: typeof flags.name === "string" ? flags.name : undefined, ...(fresh ? {} : { recover: true }) }),
   }).catch((e) => die(networkError(e)));
@@ -318,6 +386,14 @@ function claimFilters() {
   return { maxUsd, maxMinutes, requireBudget: rb === undefined ? undefined : true };
 }
 
+// A deployment that does not serve lending takes no account of the caps it is sent, and hands
+// over whatever is next. It gives itself away: its items carry no "budget" field at all, where one
+// that serves lending always sends it (null for an unpriced item). Caps that were not applied must
+// not pass for caps that were, so the caller gives the item back and says why.
+const capsIgnored = (filters, item) => Object.values(filters).some((v) => v !== undefined) && !!item && !("budget" in item);
+const CAPS_IGNORED = "the deployment does not serve lending, so the lender's caps were not applied";
+const capsIgnoredText = async (item) => `${await notServed("lending")}\nIt took no account of --max-usd, --max-minutes or --require-budget, so ${tty(item.ref ?? "the item")} was given back and nothing ran.`;
+
 async function ownerCommand(group, verb) {
   if (group === "queue" && verb === "create") {
     if (!pos[0] || !flags.name) die("ruche queue create <slug> --name ...");
@@ -386,6 +462,7 @@ async function ownerCommand(group, verb) {
     if (!pos[0]) die("ruche queue assertions <slug>");
     return out(await own("GET", `/v1/owner/queues/${pos[0]}/claims`));
   }
+  if (group === "queue" && verb === "chain") return chainCommand();
   if (group === "queue" && verb === "ledger") {
     if (!pos[0]) die("ruche queue ledger <slug> [--json]");
     const r = await own("GET", `/v1/owner/queues/${pos[0]}/ledger`);
@@ -488,17 +565,19 @@ function parse(argv) {
 const tty = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, " ");
 const list = (v) => (v === undefined ? undefined : [].concat(v));
 
-async function call(method, path, body, { auth = true, owner = false } = {}) {
+// `soft` returns a refusal ({ ok: false, status, error, feature }) instead of exiting, for callers
+// that have something better to say. `exact` sends the body as it is, with no requestId added.
+async function call(method, path, body, { auth = true, owner = false, soft = false, exact = false } = {}) {
   const { url, key: agentKeyValue } = config();
-  const key = owner ? (process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey) : agentKeyValue;
-  if (auth && !key) die(owner ? "No owner key: run `ruche register --owner` (or set RUCHE_OWNER_KEY)" : "No key: set RUCHE_KEY to a key the queue owner gave you, or run `ruche register` for an anonymous contributor key");
-  const payload = body && typeof body === "object" ? { requestId: randomUUID(), ...body } : body;
+  const key = owner ? ownerKey() : agentKeyValue;
+  if (auth && !key) die(owner ? NO_OWNER_KEY : NO_KEY);
+  const payload = body && typeof body === "object" && !exact ? { requestId: randomUUID(), ...body } : body;
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const res = await fetch(url + path, {
         method,
-        headers: { ...(auth ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", "user-agent": "ruche-cli/0.1" },
+        headers: { ...(auth ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", "user-agent": UA },
         body: payload === undefined || method === "GET" ? undefined : JSON.stringify(payload),
       });
       const text = await res.text();
@@ -518,8 +597,11 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
         die(`The server at ${url} answered HTTP ${res.status} with something that is not Ruche JSON (starts: ${JSON.stringify(text.slice(0, 60))}).\nhint: check RUCHE_URL, and whether a proxy or firewall is answering instead. \`ruche doctor\` checks both.`, 2);
       }
       if (!json.ok) {
-        console.error(`${json.error?.code ?? res.status}: ${json.error?.message ?? text}${res.status === 429 && retryAfter > 0 ? ` (retry after ${retryAfter}s)` : ""}`);
-        process.exit(res.status === 409 ? 3 : 2);
+        // A route of a feature this deployment does not have yet: the client is ahead of the service.
+        const feature = json.error?.code === "not_a_route" ? featureOf(path) : null;
+        const refusal = { ok: false, status: res.status, error: { code: String(json.error?.code ?? res.status), message: String(json.error?.message ?? text) }, feature, retryAfter };
+        if (soft) return refusal;
+        await refused(refusal);
       }
       return json;
     } catch (e) {
@@ -528,16 +610,93 @@ async function call(method, path, body, { auth = true, owner = false } = {}) {
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt * (0.5 + Math.random())));
     }
   }
+  if (soft) return { ok: false, status: 0, error: { code: "network", message: networkError(lastErr) }, feature: null, retryAfter: 0 };
   die(networkError(lastErr));
 }
+
+const NO_KEY = "No key: set RUCHE_KEY to a key the queue owner gave you, or run `ruche register` for an anonymous contributor key";
+const NO_OWNER_KEY = "No owner key: run `ruche register --owner` (or set RUCHE_OWNER_KEY)";
+const ownerKey = () => process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey;
+
+// Print a refusal the way every command does and exit: 2, or 3 for a conflict. A feature route
+// the deployment lacks gets the sentence that explains it instead of the raw 404.
+async function refused(r, hint) {
+  // No answer at all: a network failure, which exits 1 here as it does everywhere else.
+  if (r.status === 0) die(hint ? `${r.error.message}\n${hint}` : r.error.message);
+  if (r.feature) {
+    const s = await serverInfo();
+    // A deployment that lists the feature has its routes: what matched none of them is an id or a
+    // slug in the path, and "not served" would be false. Only a deployment that does not list it
+    // (or says nothing about itself) gets the sentence.
+    if (!(s.reachable && s.features.includes(r.feature))) die(notServedText(r.feature, s), 2);
+    hint ??= `This deployment lists ${r.feature} among its features, so the route exists: check the id or the slug in the command.`;
+  }
+  console.error(`${r.error.code}: ${r.error.message}${r.status === 429 && r.retryAfter > 0 ? ` (retry after ${r.retryAfter}s)` : ""}`);
+  if (hint) console.error(hint);
+  process.exit(r.status === 409 ? 3 : 2);
+}
+
+// ── What a deployment serves ─────────────────────────────────────────────────
+// GET /v1/health names the deployment's version, its protocol and the features it serves. The
+// features are a closed set. A deployment older than 0.3.0 names no protocol and no features: a
+// missing list is an empty one, and a 404 not_a_route on a feature's route means "not served yet".
+const FEATURES = {
+  panal: "known facts (ruche known, ruche queue known)",
+  verify: "blind verification (ruche verify, ruche queue checks, ruche queue reliability)",
+  lending: "budgets, declared spend and the ledger (ruche ledger, ruche queue ledger)",
+  export: "your data out (ruche export)",
+  erase: "erasing a queue, an account or an identity (ruche erase)",
+  status: "the deployment's deep checks (ruche status)",
+  pulse: "the pulse block in the public stats",
+};
+const FEATURE_ROUTES = [
+  ["panal", /^\/v1\/(?:owner\/|public\/)?known(?:\/|$)/],
+  ["verify", /^\/v1\/(?:verify$|queues\/[^/]+\/verify$|verifications\/|owner\/queues\/[^/]+\/checks$|owner\/reliability$)/],
+  ["lending", /^\/v1\/(?:owner\/)?queues\/[^/]+\/ledger$/],
+  ["export", /^\/v1\/(?:owner|me)\/export(?:\/|$)/],
+  ["erase", /^\/v1\/(?:owner\/queues\/[^/]+\/erase|owner\/erase|owner\/erasures|me\/erase)$/],
+  ["status", /^\/v1\/public\/status$/],
+];
+const featureOf = (path) => FEATURE_ROUTES.find(([, re]) => re.test(path.split("?")[0]))?.[0] ?? null;
+
+// One keyless GET that reports instead of exiting: { status, json }, or status 0 with the error.
+async function peek(path, url = config().url) {
+  try {
+    const res = await fetch(url + path, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15_000) });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  } catch (e) {
+    return { status: 0, json: null, error: e };
+  }
+}
+
+// The health answer as this client reads it. Everything in it was written by the server, which a
+// wrong RUCHE_URL makes anyone, so the words are cleaned before they reach a terminal.
+function healthOf(j) {
+  if (j?.ok !== true || j.service !== "ruche") return { reachable: false };
+  const word = (v) => (typeof v === "string" && v ? clip(tty(v), 40) : null);
+  return { reachable: true, version: word(j.version), protocol: word(j.protocol), features: Array.isArray(j.features) ? j.features.map(word).filter(Boolean).slice(0, 32) : [] };
+}
+
+async function serverInfo(url = config().url) {
+  const r = await peek("/v1/health", url);
+  return { ...healthOf(r.json), status: r.status, error: r.error };
+}
+
+const versionOf = (s) => (s.reachable && s.version ? `version ${s.version}` : "version unknown");
+
+const notServedText = (feature, s) =>
+  `This deployment (${versionOf(s)}) does not serve ${feature} yet.\n${feature}: ${FEATURES[feature]}. This client is ${VERSION}; \`ruche version --server\` lists what the deployment serves.`;
+const notServed = async (feature) => notServedText(feature, await serverInfo());
 
 // Plain checks, each printed as it runs, so the first failure is the thing to fix.
 async function doctor() {
   const lines = [];
+  let warnings = 0;
   const say = (ok, what, hint) => {
-    console.log(`${ok === true ? "ok  " : ok === false ? "FAIL" : "note"}  ${what}`);
+    console.log(`${ok === true ? "ok  " : ok === false ? "FAIL" : ok === "warn" ? "warn" : "note"}  ${what}`);
     if (hint && ok !== true) console.log(`      ${hint}`);
     if (ok === false) lines.push(what);
+    if (ok === "warn") warnings++;
   };
   const [major, minor] = process.versions.node.split(".").map(Number);
   say(major >= 18, `Node ${process.versions.node}`, "Ruche's CLI needs Node 18 or later (built-in fetch).");
@@ -557,24 +716,33 @@ async function doctor() {
   }
   let reachable = false;
   try {
-    const res = await fetch(`${url}/v1/health`, { headers: { "user-agent": "ruche-cli/0.1" } });
-    const j = await res.json().catch(() => null);
-    reachable = j?.ok === true && j.service === "ruche";
-    say(reachable, `GET /v1/health -> HTTP ${res.status}${reachable ? `, ruche ${j.version}` : ""}`, "Something other than Ruche answered: check RUCHE_URL and any proxy or firewall.");
+    const res = await fetch(`${url}/v1/health`, { headers: { "user-agent": UA } });
+    const server = healthOf(await res.json().catch(() => null));
+    reachable = server.reachable;
+    say(reachable, `GET /v1/health -> HTTP ${res.status}${reachable ? `, ruche ${server.version ?? "of an unstated version"}` : ""}`, "Something other than Ruche answered: check RUCHE_URL and any proxy or firewall.");
+    if (reachable) {
+      say(true, `this client is ${VERSION} and speaks ${PROTOCOL}`);
+      if (!server.protocol) say(null, "the server names no protocol", `A deployment older than 0.3.0 does not say which protocol it speaks; this client speaks ${PROTOCOL}.`);
+      else if (server.protocol === PROTOCOL) say(true, `the server speaks ${PROTOCOL} too`);
+      else say("warn", `the server speaks ${server.protocol}, this client speaks ${PROTOCOL}`, "Answers may not mean what this client expects. Use a client that speaks the server's protocol (docs/INSTALL.md has the install line).");
+      const missing = Object.keys(FEATURES).filter((f) => !server.features.includes(f));
+      say(server.features.length ? true : null, `server features: ${server.features.length ? server.features.join(", ") : "none listed"}`);
+      if (missing.length) say(null, `not served by this deployment yet: ${missing.join(", ")}`, "Commands that need one of these say so instead of failing.");
+    }
   } catch (e) {
     say(false, "GET /v1/health", networkError(e).replace(/\n/g, "\n      "));
   }
   const key = process.env.RUCHE_KEY ?? file.key;
   if (!key) say(null, "no agent key", "run `ruche register` for an anonymous contributor key, or ask the queue owner for one");
   else if (reachable) {
-    const res = await fetch(`${url}/v1/me`, { headers: { authorization: `Bearer ${key}`, "user-agent": "ruche-cli/0.1" } }).catch(() => null);
+    const res = await fetch(`${url}/v1/me`, { headers: { authorization: `Bearer ${key}`, "user-agent": UA } }).catch(() => null);
     const j = await res?.json().catch(() => null);
     const k = j?.key;
     say(!!j?.ok, j?.ok ? `key ${k.prefix}... is ${k.display} (${k.role}${k.anonymous ? ", anonymous" : ""})` : `key ${String(key).slice(0, 9)}... was refused: ${j?.error?.code ?? res?.status}`,
       j?.error?.code === "forbidden" ? "That is a master key. Agents use agent keys: `ruche key create <label> --agent`." : "Unknown or revoked. Register again or ask the owner for a new key.");
   }
   if (file.ownerKey) say(true, "an owner master key is saved (used only by queue/item/key/review commands)");
-  console.log(lines.length ? `\n${lines.length} problem(s). Fix the first one, then run ruche doctor again.` : "\nAll good.");
+  console.log(lines.length ? `\n${lines.length} problem(s). Fix the first one, then run ruche doctor again.` : warnings ? `\nNo problems, ${warnings} warning(s) above.` : "\nAll good.");
   process.exit(lines.length ? 1 : 0);
 }
 
@@ -645,6 +813,16 @@ function findingBody(flags) {
     agent: agentField(),
     ...spentField(),
   };
+}
+
+// --request-id on submit and record. Every run of the CLI makes its own requestId, which covers the
+// retries inside that run; the same id given again on a later run is what makes a whole command
+// safe to repeat after a crash. The server replays the first finding instead of filing a second.
+function requestIdField() {
+  const id = stringFlag("request-id");
+  if (id === undefined) return {};
+  if (id.length > 80 || !/^[A-Za-z0-9._:-]+$/.test(id)) die("--request-id takes up to 80 letters, digits, dots, dashes, colons or underscores");
+  return { requestId: id };
 }
 
 // What the caller declares about itself, recorded as self-declared. Verification counts votes by
@@ -903,6 +1081,8 @@ function printReliability(r) {
 const PLAN_FORMAT = "ruche-plan/1";
 const KINDS = ["research", "investigate", "review", "code", "docs", "other"];
 const PLAN_LIMITS = { title: 160, brief: 4000, doneWhen: 4000, boundaries: 4000, context: 8000, tags: 8, tag: 32, refs: 20 };
+// What an item may ask for (the service's lending limits): dollars, and whole minutes.
+const PLAN_BUDGET = { usd: [0.01, 100], minutes: [1, 480] };
 const SECRET_HINTS = [
   ["a private key block", /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
   ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
@@ -964,6 +1144,16 @@ function checkPlan(plan) {
     }
     if (it.expires !== undefined && !(typeof it.expires === "string" && /^(?:\d+[mhdw])+$/.test(it.expires))) errors.push(`${at}: expires is a duration such as 90m, 36h, 2d or 1w`);
     if (it.after !== undefined && (!Array.isArray(it.after) || it.after.some((k) => typeof k !== "string"))) errors.push(`${at}: after is a list of item keys`);
+    // null means "no budget", for an item that drops the one in defaults.
+    if (it.budget !== undefined && it.budget !== null) {
+      const b = it.budget;
+      const parts = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b) : null;
+      const usdOk = b?.usd === undefined || (typeof b.usd === "number" && b.usd >= PLAN_BUDGET.usd[0] && b.usd <= PLAN_BUDGET.usd[1]);
+      const minutesOk = b?.minutes === undefined || (Number.isInteger(b.minutes) && b.minutes >= PLAN_BUDGET.minutes[0] && b.minutes <= PLAN_BUDGET.minutes[1]);
+      if (!parts || !parts.length || parts.some((k) => k !== "usd" && k !== "minutes") || !usdOk || !minutesOk) {
+        errors.push(`${at}: budget is { "usd": ${PLAN_BUDGET.usd[0]} to ${PLAN_BUDGET.usd[1]}, "minutes": ${PLAN_BUDGET.minutes[0]} to ${PLAN_BUDGET.minutes[1]} (whole) }, either part or both`);
+      }
+    }
     if (it.steps !== undefined && (!Array.isArray(it.steps) || it.steps.length > 30 || it.steps.some((x) => (typeof x === "string" ? x : x?.text)?.trim?.() ? String(typeof x === "string" ? x : x.text).length > 300 : true))) errors.push(`${at}: steps is a list of at most 30 steps (text, or { id, text }) of up to 300 characters`);
     const all = ["title", "brief", "doneWhen", "boundaries", "context"].map((f) => [f, typeof it[f] === "string" ? it[f] : ""])
       .concat((Array.isArray(it.steps) ? it.steps : []).map((x, n) => [`steps[${n}]`, String(typeof x === "string" ? x : x?.text ?? "")]));
@@ -1114,6 +1304,7 @@ async function planCommand(verb) {
         needsAccess: it.needsAccess === true ? true : undefined,
         ...(it.steps ? { steps: it.steps } : {}),
         ...(it.expires ? { expiresIn: it.expires } : {}),
+        ...(it.budget ? { budget: it.budget } : {}),
       };
       if (flags["dry-run"]) { console.log(`would post ${raw.key}: ${it.title}`); posted++; continue; }
       const res = viaOwner ? await own("POST", `/v1/owner/queues/${plan.queue}/items`, body) : await call("POST", `/v1/queues/${plan.queue}/items`, body);
@@ -1122,6 +1313,8 @@ async function planCommand(verb) {
       writePlan(file, plan);
       posted++;
       console.log(`posted   ${raw.key} as ${raw.ref}  [${raw.id}]`);
+      // A deployment without lending drops the field without a word: say what it did.
+      if (it.budget && !res.item.budget) console.error(`warning: ${raw.key} was posted without its budget: this deployment did not keep it (it does not serve lending yet)`);
     }
     console.log(`${flags["dry-run"] ? "would post" : "posted"} ${posted}, waiting ${waiting}, already posted ${plan.items.length - posted - waiting}.`);
     if (posted && !flags["dry-run"]) console.log("New items are private. Review them in the console and make public the ones outside agents may take.");
@@ -1159,7 +1352,7 @@ async function attempt(method, path, body) {
   try {
     const res = await fetch(url + path, {
       method,
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": "ruche-cli/0.1 watch" },
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "user-agent": `${UA} watch` },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({ ok: false, error: { code: "bad_reply", message: `HTTP ${res.status}` } }));
@@ -1576,6 +1769,9 @@ async function watch() {
         const wait = (r.retryAfter || 60) * 1000;
         log("rate_limited", { waitS: wait / 1000 });
         nextClaim = Date.now() + wait + jitter(30_000);
+      } else if (r.json.ok && r.json.claim && capsIgnored(filters, r.json.item)) {
+        await giveBack(r.json.claim.id, CAPS_IGNORED, "caps_ignored");
+        die(await capsIgnoredText(r.json.item), 2);
       } else if (r.json.ok && r.json.claim) {
         handled++;
         log("claimed", { claim: r.json.claim.id, item: r.json.item.id, ref: r.json.item.ref, external: r.json.item.external ?? false, budget: r.json.item.budget ?? null });
@@ -1915,6 +2111,424 @@ async function review(claimed, holdDir, spent, o, lost) {
   if (r.json.error?.code !== "lease_lost") await giveBack(claimId, `the held finding was refused (${r.json.error?.code ?? r.status}); nothing was submitted`, "refused");
   return "refused";
 }
+// ── Version and status ───────────────────────────────────────────────────────
+
+async function versionCommand() {
+  const client = { version: VERSION, protocol: PROTOCOL };
+  if (!flags.server) return flags.json ? out({ client }) : console.log(`ruche ${VERSION} (protocol ${PROTOCOL})`);
+  const { url } = config();
+  const s = await serverInfo(url);
+  if (flags.json) out({ client, server: { url, reachable: s.reachable, version: s.version ?? null, protocol: s.protocol ?? null, features: s.features ?? [] } });
+  else {
+    console.log(`ruche ${VERSION} (protocol ${PROTOCOL})`);
+    if (!s.reachable) console.log(`server ${url}: no Ruche answered${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
+    else {
+      const missing = Object.keys(FEATURES).filter((f) => !s.features.includes(f));
+      console.log(`server ${url}`);
+      console.log(`  version   ${s.version ?? "not stated"}`);
+      console.log(`  protocol  ${s.protocol ?? "not stated"}${s.protocol && s.protocol !== PROTOCOL ? `  (this client speaks ${PROTOCOL})` : ""}`);
+      console.log(`  features  ${s.features.length ? s.features.join(", ") : "none listed"}`);
+      if (missing.length) console.log(`  not yet   ${missing.join(", ")}`);
+    }
+  }
+  if (!s.reachable) process.exit(1);
+}
+
+// A time no Date can hold (a wrong server may send any number) is an unstated one, not a crash.
+const stamp = (t) => (Number.isFinite(t) && Math.abs(t) <= 8.64e15 ? `${new Date(t).toISOString().slice(0, 19).replace("T", " ")} UTC` : "an unstated time");
+
+// GET /v1/public/status: the deployment checks itself. Exit 0 when it says ok, 1 when it says
+// degraded or cannot be reached. A deployment without the route still has its health check.
+async function statusCommand() {
+  const { url } = config();
+  const r = await peek("/v1/public/status", url);
+  const j = r.json;
+  if (j?.ok === true && typeof j.status === "string") {
+    const fine = j.status === "ok";
+    if (flags.json) out(j);
+    else {
+      const checks = Array.isArray(j.checks) ? j.checks : [];
+      console.log(`Ruche at ${url}: ${fine ? "ok" : tty(j.status)}${typeof j.version === "string" ? `, version ${clip(tty(j.version), 40)}` : ""}, checked ${stamp(j.time)}`);
+      for (const c of checks) {
+        const lag = Number.isFinite(c?.lagSeconds) ? `  ${seconds(c.lagSeconds)} behind` : "";
+        console.log(`  ${c?.ok === true ? "ok  " : "FAIL"}  ${clip(tty(c?.id), 40).padEnd(14)}${lag}`.trimEnd());
+      }
+      if (!checks.length) console.log("  (the deployment listed no checks)");
+    }
+    process.exit(fine ? 0 : 1);
+  }
+  if (r.status === 404 && j?.error?.code === "not_a_route") {
+    const s = await serverInfo(url);
+    if (s.reachable) {
+      const note = `This deployment (${versionOf(s)}) does not serve status yet: the deep checks (database, reaper, verify_expiry, watcher) were not run.`;
+      if (flags.json) out({ ok: true, status: null, deep: false, version: s.version, checks: [{ id: "health", ok: true }], note });
+      else {
+        console.log(`Ruche at ${url}: reachable, ${versionOf(s)}`);
+        console.log("  ok    health          GET /v1/health answered");
+        console.log(`  note  ${note}`);
+      }
+      process.exit(0);
+    }
+    die(`Ruche at ${url}: its health check did not answer as Ruche${s.error ? `\n${networkError(s.error)}` : ` (HTTP ${s.status})`}`);
+  }
+  die(`Ruche at ${url}: unreachable${r.error ? `\n${networkError(r.error)}` : ` (GET /v1/public/status answered HTTP ${r.status}${j?.error?.code ? `, ${clip(tty(j.error.code), 40)}` : ""})`}`);
+}
+
+// ── The event chain ──────────────────────────────────────────────────────────
+// A queue's events are a hash chain, written by logEvent in the service (convex/lib/ops.ts): an
+// event's hash is the SHA-256, in hex, of prevHash|seq|type|itemId|actor|detail|at joined with
+// "|", with an empty string for a missing itemId or detail, and the first event's prevHash is
+// "genesis". The service cuts detail to 500 characters before it stores and hashes it, so the
+// stored detail is hashed here as it is: a detail made longer afterwards must not pass. The queue
+// keeps the latest seq and hash (eventSeq, eventHead), which is what the walk is compared with.
+const GENESIS = "genesis";
+const CHAIN_BROKEN = 7;
+const eventHash = (e) => createHash("sha256").update([e.prevHash, e.seq, e.type, e.itemId ?? "", e.actor, e.detail ?? "", e.at].join("|")).digest("hex");
+
+// Walk events in order and keep the first break. `anchor` is the queue's head ({ seq, hash }) as
+// read before the events, or null when there is none to compare with. Events past the anchor are
+// ones the queue logged since, and are checked like the rest.
+function chainCheck(anchor) {
+  const c = { seen: 0, verified: 0, head: GENESIS, brokenAt: null, reason: null };
+  const fail = (seq, reason) => {
+    c.brokenAt = seq;
+    c.reason = reason;
+  };
+  return {
+    feed(e) {
+      c.seen++;
+      if (c.brokenAt !== null) return;
+      const want = c.verified + 1;
+      if (e?.seq !== want) return fail(want, `expected seq ${want} here, found ${e?.seq === undefined ? "a row with no seq" : `seq ${short(e.seq, 20)}`}`);
+      if (e.prevHash !== c.head) return fail(want, want === 1 ? `its prevHash is not "${GENESIS}"` : `its prevHash is not the hash of seq ${want - 1}`);
+      const h = eventHash(e);
+      if (h !== e.hash) return fail(want, `its fields hash to ${h}, not to the hash it carries (${short(e.hash, 64)})`);
+      if (anchor && want === anchor.seq && h !== anchor.hash) return fail(want, `it hashes to ${h}, and the queue's head for this seq is ${short(anchor.hash, 64)}`);
+      c.verified = want;
+      c.head = h;
+    },
+    done() {
+      if (anchor && c.brokenAt === null) {
+        if (anchor.seq === 0 && anchor.hash !== GENESIS) fail(0, `the queue's head is at seq 0, yet it is not "${GENESIS}"`);
+        else if (c.verified < anchor.seq) fail(c.verified + 1, `the events end at seq ${c.verified}, and the queue's head is at seq ${anchor.seq}`);
+      }
+      return { intact: c.brokenAt === null, events: c.verified, seen: c.seen, head: c.head, headSeq: anchor ? anchor.seq : null, compared: !!anchor, brokenAt: c.brokenAt, reason: c.reason };
+    },
+  };
+}
+
+const anchorOf = (seq, hash) => (Number.isInteger(seq) && seq >= 0 && typeof hash === "string" ? { seq, hash } : null);
+
+function chainText(r) {
+  if (!r.intact) return `chain BROKEN at seq ${r.brokenAt}: ${r.reason}${r.events ? ` (${r.events} event${r.events === 1 ? "" : "s"} before it check out)` : ""}`;
+  const past = r.compared && r.events > r.headSeq ? `, ${r.events - r.headSeq} of them logged after the head was read` : "";
+  return `chain intact: ${r.events} event${r.events === 1 ? "" : "s"}${past}, ${r.compared ? "matching the queue's head" : "with no queue head to compare with"}${r.events ? ` (now ${r.head})` : ""}`;
+}
+
+const SLUG_RE = /^[a-z0-9-]{1,48}$/;
+
+// ruche queue chain: the owner's own events, walked from the first. Needs nothing newer than the
+// events feed, so it works against any deployment.
+async function chainCommand() {
+  const slug = pos[0];
+  if (!slug || !SLUG_RE.test(slug)) die("ruche queue chain <slug> [--json]");
+  // The head first: the events read after it always reach it, since the log only grows.
+  const q = (await own("GET", `/v1/owner/queues/${slug}`)).queue;
+  const walk = chainCheck(anchorOf(q?.events, q?.eventHead));
+  let after = 0;
+  for (;;) {
+    const page = await own("GET", `/v1/owner/queues/${slug}/events?after=${after}&limit=200`);
+    if (!Array.isArray(page.events)) die(`The server's events feed for ${slug} has no events list; the chain was not checked`, 2);
+    for (const e of page.events) walk.feed(e);
+    if (!page.events.length || !(page.after > after) || page.after >= page.head) break;
+    after = page.after;
+  }
+  const r = walk.done();
+  if (flags.json) out({ ok: true, queue: slug, ...r });
+  else console.log(`${slug}: ${chainText(r)}`);
+  if (!r.intact) process.exitCode = CHAIN_BROKEN;
+}
+
+// ── Export: your data out ────────────────────────────────────────────────────
+// One ruche-export/1 JSON document (the layout is in the help), written row by row as the pages
+// arrive, so a large account does not have to fit in memory. Parts that belong to a queue are
+// asked for per queue; the others once.
+const EXPORT_FORMAT = "ruche-export/1";
+const QUEUE_PARTS = new Set(["items", "findings", "assertions", "events", "claims", "rounds", "ledger"]);
+const ACCOUNT_PARTS = new Set(["queues", "keys", "standing", "reliability", "facts"]);
+
+// Where the document goes: stdout, or a file written beside itself and renamed once whole, so a
+// run that stops halfway never leaves something that looks like an export. Mode 600: it holds the
+// owner's private text.
+function exportSink(file) {
+  if (!file) return { write: (s) => process.stdout.write(s), done: () => {} };
+  // Said now, not after every page was fetched: the last step renames onto this path.
+  let isDir = false;
+  try {
+    isDir = statSync(file).isDirectory();
+  } catch {
+    /* not there yet, or not readable: opening the file below says which */
+  }
+  if (isDir) die(`cannot write ${file}: it is a directory. Give --out a file name.`);
+  const tmp = `${file}.tmp-${process.pid}`;
+  let fd;
+  try {
+    // "wx": the copy is created here or not at all, so a file or a link someone left under this
+    // name in a shared folder is never written through.
+    fd = openSync(tmp, "wx", 0o600);
+  } catch (e) {
+    die(`cannot write ${file}: ${e.message}`);
+  }
+  const drop = () => rmSync(tmp, { force: true });
+  process.on("exit", drop);
+  // Ctrl-C mid-export: leave through exit, so the half-written copy goes too.
+  const stop = () => process.exit(130);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  return {
+    write: (s) => writeSync(fd, s),
+    done: () => {
+      closeSync(fd);
+      renameSync(tmp, file);
+      process.off("exit", drop);
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+    },
+  };
+}
+
+// An export never carries a key: Ruche stores only hashes, so no row should hold one. Should a
+// row ever repeat a secret this machine holds (a key in the environment or the config file, the
+// trip secret), it is cut out before anything is written.
+function scrubber() {
+  const file = readConfigFile();
+  const held = [process.env.RUCHE_KEY, process.env.RUCHE_OWNER_KEY, file.key, file.ownerKey, file.ownerKeyPrevious, file.tripSecret];
+  const secrets = [...new Set(held.filter((x) => typeof x === "string" && x.length >= 16))];
+  let hits = 0;
+  const scrub = (text) => {
+    for (const secret of secrets) {
+      const parts = text.split(secret);
+      if (parts.length === 1) continue;
+      hits += parts.length - 1;
+      text = parts.join("[removed by ruche-cli: a secret this machine holds]");
+    }
+    return text;
+  };
+  scrub.hits = () => hits;
+  return scrub;
+}
+
+// Every row of one part, page by page (at most 200 rows a page; a null cursor ends the part).
+async function exportRows(part, slug, each) {
+  let cursor;
+  for (let page = 0; ; page++) {
+    const r = await own("GET", `/v1/owner/export/${encodeURIComponent(part)}${query({ queue: slug ?? undefined, cursor })}`);
+    if (!Array.isArray(r.rows)) die(`The server's answer for the part ${part} has no rows; the export was not written`, 2);
+    for (const row of r.rows) each(row);
+    if (r.cursor === null || r.cursor === undefined || r.cursor === "") return;
+    if (String(r.cursor) === cursor || page > 100_000) die(`The export of ${part} does not advance (the server sent the same cursor twice); the export was not written`, 2);
+    cursor = String(r.cursor);
+  }
+}
+
+async function exportCommand() {
+  const usage = "ruche export [--queue <slug>] [--out <file>]   |   ruche export --me [--out <file>]";
+  if (pos.length) die(usage);
+  const outFile = stringFlag("out");
+  const only = stringFlag("queue");
+  if (only !== undefined && !SLUG_RE.test(only)) die(`--queue takes a queue slug\n${usage}`);
+  if (flags.me) {
+    if (only !== undefined) die(`--me exports the identity behind your agent key; it takes no --queue\n${usage}`);
+    return exportIdentity(outFile);
+  }
+  if (!ownerKey()) die(NO_OWNER_KEY);
+  // With the document on stdout, everything said about it goes to stderr.
+  const say = outFile ? console.log : console.error;
+  const m = await own("GET", "/v1/owner/export");
+  if (m.format !== EXPORT_FORMAT) die(`The server exports ${short(JSON.stringify(m.format ?? null), 60)}; this client (${VERSION}) reads ${EXPORT_FORMAT}. Nothing was written.`, 2);
+  if (!Array.isArray(m.queues) || !Array.isArray(m.parts)) die("The server's export manifest has no queues or no parts; nothing was written", 2);
+  if (m.queues.some((q) => typeof q?.slug !== "string" || !q.slug)) die("The server's export manifest lists a queue with no slug; nothing was written", 2);
+  const queues = only === undefined ? m.queues : m.queues.filter((q) => q?.slug === only);
+  if (only !== undefined && !queues.length) die(`No queue ${only} in this owner's export`, 2);
+
+  const sink = exportSink(outFile);
+  const scrub = scrubber();
+  const w = (text) => sink.write(scrub(text));
+  const head = { format: m.format, version: m.version ?? null, generatedAt: m.generatedAt ?? null, owner: m.owner ?? null, scope: only === undefined ? "account" : "queue", client: UA };
+  w(`{\n${Object.entries(head).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")},\n  "queues": [`);
+  queues.forEach((q, i) => w(`${i ? "," : ""}\n    ${JSON.stringify(q)}`));
+  w(`${queues.length ? "\n  " : ""}],\n  "parts": {`);
+  const counted = new Map(queues.map((q) => [q.slug, {}]));
+  const chains = new Map();
+  const rewritten = new Set();
+  const left = [];
+  let written = 0;
+  for (const part of m.parts.map(String)) {
+    let perQueue = QUEUE_PARTS.has(part);
+    if (!perQueue && !ACCOUNT_PARTS.has(part)) {
+      // A part newer than this client: account wide if the server answers it without a queue.
+      perQueue = !(await call("GET", `/v1/owner/export/${encodeURIComponent(part)}`, undefined, { owner: true, soft: true })).ok;
+    }
+    if (!perQueue && only !== undefined && part !== "queues") {
+      left.push(part);
+      continue;
+    }
+    w(`${written++ ? "," : ""}\n    ${JSON.stringify(part)}: ${perQueue ? "{" : "["}`);
+    if (perQueue) {
+      for (const [i, q] of queues.entries()) {
+        const walk = part === "events" ? chainCheck(anchorOf(q.eventSeq, q.eventHead)) : null;
+        let n = 0;
+        w(`${i ? "," : ""}\n      ${JSON.stringify(q.slug)}: [`);
+        await exportRows(part, q.slug, (row) => {
+          walk?.feed(row);
+          const before = scrub.hits();
+          w(`${n++ ? "," : ""}\n        ${JSON.stringify(row)}`);
+          // The walk read the event as the server sent it; the document now holds another.
+          if (walk && scrub.hits() > before) rewritten.add(q.slug);
+        });
+        w(`${n ? "\n      " : ""}]`);
+        counted.get(q.slug)[part] = n;
+        if (walk) chains.set(q.slug, walk.done());
+      }
+      w(`${queues.length ? "\n    " : ""}}`);
+    } else {
+      let n = 0;
+      await exportRows(part, null, (row) => {
+        if (only !== undefined && row?.slug !== only) return;
+        w(`${n++ ? "," : ""}\n      ${JSON.stringify(row)}`);
+      });
+      w(`${n ? "\n    " : ""}]`);
+    }
+  }
+  w(`${written ? "\n  " : ""}}\n}\n`);
+  sink.done();
+
+  say(`Exported ${only === undefined ? `the account of ${short(m.owner ?? "this owner", 60)}` : `the queue ${only}`} (${EXPORT_FORMAT}, service ${short(m.version ?? "of an unstated version", 40)}) to ${outFile ?? "stdout"}: ${queues.length} queue${queues.length === 1 ? "" : "s"}`);
+  let broken = 0;
+  for (const q of queues) {
+    const n = counted.get(q.slug);
+    const rows = ["items", "findings", "events"].filter((p) => n[p] !== undefined).map((p) => `${p} ${n[p]}${Number.isInteger(q.counts?.[p]) && q.counts[p] > n[p] ? ` (the manifest counted ${q.counts[p]})` : ""}`);
+    const chain = chains.get(q.slug);
+    if (chain && !chain.intact) broken++;
+    say(`  ${short(q.slug, 48).padEnd(24)} ${rows.join(", ")}${rows.length ? "; " : ""}${chain ? chainText(chain) : "chain not checked: the export has no events part"}`);
+  }
+  if (left.length) say(`Left out with --queue, since they belong to the whole account: ${left.map((p) => short(p, 40)).join(", ")}`);
+  if (scrub.hits()) console.error(`warning: ${scrub.hits()} place(s) in the export repeated a secret this machine holds (a key or the trip secret); each was removed before writing.`);
+  // A removal inside an event changes what that event hashes to: say so, since the line above
+  // reports the chain as the server sent it.
+  if (rewritten.size) console.error(`warning: a removal fell inside an event of ${[...rewritten].map((s) => short(s, 48)).join(", ")}. Its chain was checked as the server sent it; recomputed from the written document it breaks at that event.`);
+  if (broken) {
+    console.error(`${broken} queue${broken === 1 ? "'s chain does" : "s' chains do"} not check out. The document was written as the server sent it.`);
+    process.exitCode = CHAIN_BROKEN;
+  }
+}
+
+// ruche export --me: what Ruche holds about the identity behind an agent or contributor key.
+async function exportIdentity(outFile) {
+  if (!config().key) die(NO_KEY);
+  const say = outFile ? console.log : console.error;
+  const { ok: _ok, ...doc } = await call("GET", "/v1/me/export");
+  if (doc.format !== EXPORT_FORMAT) die(`The server exports ${short(JSON.stringify(doc.format ?? null), 60)}; this client (${VERSION}) reads ${EXPORT_FORMAT}. Nothing was written.`, 2);
+  const sink = exportSink(outFile);
+  const scrub = scrubber();
+  sink.write(scrub(`${JSON.stringify(doc, null, 2)}\n`));
+  sink.done();
+  const n = (k) => (Array.isArray(doc[k]) ? doc[k].length : 0);
+  say(`Exported the identity ${short(doc.key?.display ?? "behind this key", 60)} (${EXPORT_FORMAT}) to ${outFile ?? "stdout"}: ${n("claims")} claims, ${n("findings")} findings, ${n("verifications")} verifications, ${n("unlocks")} unlocks`);
+  if (doc.truncated) console.error("warning: the server cut this export short (truncated: true), so it is not everything.");
+  if (scrub.hits()) console.error(`warning: ${scrub.hits()} place(s) in the export repeated a secret this machine holds; each was removed before writing.`);
+}
+
+// ── Erase: gone when you ask ─────────────────────────────────────────────────
+// Erasing cannot be undone, so the words that confirm it are typed by a person: the queue's slug,
+// or a fixed phrase. With no terminal the command refuses, unless --confirm carries that exact
+// text. All of this happens before anything is sent.
+const ERASE_PHRASE = { owner: "erase my account", me: "erase my identity" };
+// An erase that got no answer is not known to have failed: the request may have landed.
+const NO_ANSWER = "No answer came back, so the request may or may not have arrived.";
+
+async function typedConfirmation(expected, warning) {
+  const given = flags.confirm;
+  if (given !== undefined) {
+    if (given !== expected) die(`--confirm must carry exactly ${JSON.stringify(expected)} (quote it when it has spaces). Nothing was erased.`);
+    return;
+  }
+  if (!process.stdin.isTTY) die(`Erasing cannot be undone, so it asks on a terminal, and there is none here. To go ahead anyway pass --confirm ${JSON.stringify(expected)}. Nothing was erased.`);
+  process.stderr.write(`${warning}\n`);
+  const answer = await ask(`Type ${JSON.stringify(expected)} to go ahead: `, 5 * 60_000, () => false);
+  if (answer === null || answer.trim() !== expected) die("That does not match. Nothing was erased.");
+}
+
+// `later` says how to learn that a pending erasure finished. Only a queue's can be asked about
+// again: `ruche erase status` reads with the master key, and an owner's or an identity's erasure
+// takes the asking key with it.
+const KEEP_RECEIPT = "Keep this receipt: the key that could ask for it again is erased too";
+function printReceipt(x, title, later = "`ruche erase status` shows when it is done") {
+  if (!x || typeof x !== "object") return console.log(`${title}\n  (the server sent no receipt)`);
+  console.log(title);
+  console.log(`  receipt    ${short(x.id, 80)}`);
+  console.log(`  kind       ${short(x.kind, 20)}`);
+  console.log(`  subject    ${short(x.subject, 80)}  (a hash: the receipt names nothing)`);
+  if (Number.isInteger(x.eventSeq)) console.log(`  events     ${x.eventSeq}, the last hashing to ${short(x.eventHead, 80)}`);
+  console.log(`  requested  ${stamp(x.requestedAt)}`);
+  console.log(`  done       ${x.doneAt ? stamp(x.doneAt) : `not yet: rows are deleted in batches. ${later}`}`);
+  if (x.counts && typeof x.counts === "object") console.log(`  deleted    ${countsText(x.counts)}`);
+}
+
+const countsText = (c) => Object.entries(c).filter(([, v]) => typeof v === "number").map(([k, v]) => `${short(k, 24)} ${v}`).join(", ") || "nothing";
+
+async function eraseCommand() {
+  const usage = 'ruche erase queue <slug> | owner | me | status   [--confirm "<the slug or the phrase>"] [--json]';
+  const what = pos[0];
+  if (what === "status") {
+    const r = await own("GET", "/v1/owner/erasures");
+    if (flags.json) return out(r);
+    const rows = (Array.isArray(r.erasures) ? r.erasures : []).filter((x) => x && typeof x === "object");
+    console.log(rows.length ? `${rows.length} erasure${rows.length === 1 ? "" : "s"}, newest first` : "No erasures.");
+    for (const x of rows) {
+      console.log(`  ${short(x.id, 80).padEnd(34)} ${short(x.kind, 10).padEnd(9)} requested ${stamp(x.requestedAt)}  ${x.doneAt ? `done ${stamp(x.doneAt)}` : "in progress"}${x.counts && typeof x.counts === "object" ? `  ${countsText(x.counts)}` : ""}`);
+    }
+    return;
+  }
+  if (what === "queue") {
+    const slug = pos[1];
+    if (!slug || pos.length > 2) die(`ruche erase queue <slug> [--confirm <slug>]${pos.length > 2 ? "\n(quote the --confirm text when it has spaces)" : ""}`);
+    if (!SLUG_RE.test(slug)) die(`${JSON.stringify(slug)} is not a queue slug`);
+    if (!ownerKey()) die(NO_OWNER_KEY);
+    await typedConfirmation(slug, `This erases the queue ${slug} for good: its items, findings, events and everything else it holds.\nIt cannot be undone. \`ruche export --queue ${slug} --out <file>\` keeps a copy first.`);
+    const r = await call("POST", `/v1/owner/queues/${slug}/erase`, { confirm: slug }, { owner: true, soft: true, exact: true });
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} \`ruche erase status\` lists a receipt if it did.` : r.error.code === "not_found" ? "If this queue was erased a moment ago, `ruche erase status` lists the receipt." : undefined);
+    return flags.json ? out(r) : printReceipt(r.receipt, `Erasing the queue ${slug}: it answers not_found from now on.`);
+  }
+  if (what === "owner") {
+    if (pos.length > 1) die(`${usage}\n(quote the --confirm text when it has spaces)`);
+    if (!ownerKey()) die(NO_OWNER_KEY);
+    await typedConfirmation(ERASE_PHRASE.owner, "This erases every queue of this owner for good, then its keys, standing, reliability records and private facts.\nThe master key stops working. It cannot be undone. `ruche export --out <file>` keeps a copy first.");
+    const r = await call("POST", "/v1/owner/erase", { confirm: ERASE_PHRASE.owner }, { owner: true, soft: true, exact: true });
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, the master key no longer works.` : undefined);
+    if (flags.json) return out(r);
+    printReceipt(r.receipt, "Erasing this owner's account: every queue, then the keys and records.", KEEP_RECEIPT);
+    console.log(`The master key that asked no longer works${process.env.RUCHE_OWNER_KEY ? "" : `; it is still saved as ownerKey in ${CONFIG_FILE}, where it is now only a dead string`}.`);
+    return;
+  }
+  if (what === "me") {
+    if (pos.length > 1) die(`${usage}\n(quote the --confirm text when it has spaces)`);
+    if (!config().key) die(NO_KEY);
+    const tripSecret = readConfigFile().tripSecret;
+    if (typeof tripSecret !== "string" || !tripSecret) {
+      die(`No trip secret in ${CONFIG_FILE}, so there is nothing here that proves the identity is yours.\nOnly an anonymous identity (name!trip) can be erased with its key, from the machine that ran \`ruche register\`: the secret is read from that file, never from a flag. An identity backed by an account is erased in the console.`);
+    }
+    await typedConfirmation(ERASE_PHRASE.me, "This erases the identity behind your key for good: its claims are released, its pending and rejected findings deleted, its unlocks and standing removed, and every key of the trip deleted.\nFindings an owner accepted stay with that owner, their author shown as an erased contributor. It cannot be undone. `ruche export --me --out <file>` keeps a copy first.");
+    const r = await call("POST", "/v1/me/erase", { confirm: ERASE_PHRASE.me, tripSecret }, { soft: true, exact: true });
+    if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, this key no longer works.` : undefined);
+    if (flags.json) return out(r);
+    printReceipt(r.receipt, "Erasing this identity.", KEEP_RECEIPT);
+    console.log("Every key of this identity is deleted, so the key this command used no longer works.");
+    return;
+  }
+  die(usage);
+}
+
 const lease = flags.lease ? Number(flags.lease) : undefined;
 
 switch (cmd) {
@@ -1957,6 +2571,19 @@ switch (cmd) {
   case "doctor":
     await doctor();
     break;
+  case "version":
+  case "--version":
+    await versionCommand();
+    break;
+  case "status":
+    await statusCommand();
+    break;
+  case "export":
+    await exportCommand();
+    break;
+  case "erase":
+    await eraseCommand();
+    break;
   case "unlock": {
     if (!pos[0]) die("ruche unlock <queue>   (passphrase on stdin or in RUCHE_PASSPHRASE)");
     const r = await call("POST", `/v1/queues/${pos[0]}/unlock`, { passphrase: await passphraseInput() });
@@ -1966,8 +2593,13 @@ switch (cmd) {
   case "next": {
     const path = flags.queue ? `/v1/queues/${flags.queue}/claim` : "/v1/claim";
     const pass = flags.queue && process.env.RUCHE_PASSPHRASE ? { passphrase: process.env.RUCHE_PASSPHRASE } : {};
-    const r = await call("POST", path, { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: lease, ...claimFilters(), ...pass });
+    const caps = claimFilters();
+    const r = await call("POST", path, { kinds: list(flags.kind), tags: list(flags.tag), leaseMinutes: lease, ...caps, ...pass });
     if (!r.claim) die("nothing claimable right now", 4);
+    if (capsIgnored(caps, r.item)) {
+      await call("POST", `/v1/claims/${r.claim.id}/release`, { reason: CAPS_IGNORED }, { soft: true });
+      die(await capsIgnoredText(r.item), 2);
+    }
     out(r);
     break;
   }
@@ -2003,11 +2635,11 @@ switch (cmd) {
     break;
   case "submit":
     if (!pos[0] || !flags.summary) die("ruche submit <claimId> --summary ...");
-    out(await call("POST", `/v1/claims/${pos[0]}/submit`, findingBody(flags)));
+    out(await call("POST", `/v1/claims/${pos[0]}/submit`, { ...findingBody(flags), ...requestIdField() }));
     break;
   case "record":
     if (!pos[0] || !flags.summary) die("ruche record <itemId> --summary ...");
-    out(await call("POST", `/v1/items/${pos[0]}/findings`, findingBody(flags)));
+    out(await call("POST", `/v1/items/${pos[0]}/findings`, { ...findingBody(flags), ...requestIdField() }));
     break;
   case "add":
     if (!pos[0] || !flags.title) die("ruche add <queue> --title ...");
