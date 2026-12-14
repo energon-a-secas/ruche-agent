@@ -507,11 +507,33 @@ async function erasuresSection() {
     slot, status);
 }
 
+// The notice a deletion lands on: what was deleted, and its receipt. The receipt is issued the
+// moment the deletion is asked, so it starts out not finished.
+function erasedNotice(erased) {
+  return [
+    el('strong', { text: `${erased.what} is deleted for good.` }),
+    el('p', { class: 'small', text: erased.receipt?.doneAt
+      ? 'It no longer answers anywhere and its rows are removed; this is the receipt.'
+      : 'It no longer answers anywhere. Its rows are being removed in the background; this is the receipt.' }),
+    receiptCard(erased.receipt),
+  ];
+}
+
+// The list has the same receipt, and has it newer: once the deletion is finished there, the notice
+// above the list must not go on saying "Not yet". Redrawn inside the notice, which keeps its place.
+function followReceipt(list) {
+  const mine = state.erased?.receipt?.id ? list.find((r) => r?.id === state.erased.receipt.id) : null;
+  if (!mine || JSON.stringify(mine) === JSON.stringify(state.erased.receipt)) return;
+  state.erased = { ...state.erased, receipt: mine };
+  $('erasedNotice')?.replaceChildren(...erasedNotice(state.erased));
+}
+
 async function loadErasures(slot, status) {
   try {
     const r = await ownerData.erasures();
     const list = Array.isArray(r?.erasures) ? r.erasures : [];
     pending = list.some((x) => !x.doneAt);
+    followReceipt(list);
     const drawn = JSON.stringify(list);
     if (drawn !== shown || !slot.childElementCount) slot.replaceChildren(erasuresTable(list));
     shown = drawn;
@@ -533,20 +555,20 @@ export async function showData() {
   nextNote();
   const out = serves('export');
   const gone = serves('erase');
+  // The list is read first: a small queue is finished before this page is drawn, and the notice
+  // then shows the receipt as the list has it.
+  const receipts = gone ? await erasuresSection() : null;
   const erased = state.erased;
   const parts = [
     identityLine(),
-    erased ? el('div', { class: 'notice stack stack--tight', id: 'erasedNotice', role: 'status', tabindex: '-1' },
-      el('strong', { text: `${erased.what} is deleted for good.` }),
-      el('p', { class: 'small', text: 'It no longer answers anywhere. Its rows are being removed in the background; this is the receipt.' }),
-      receiptCard(erased.receipt)) : null,
+    erased ? el('div', { class: 'notice stack stack--tight', id: 'erasedNotice', role: 'status', tabindex: '-1' }, erasedNotice(erased)) : null,
     out ? el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'exportAllTitle' },
       el('h3', { class: 'data-block__title', id: 'exportAllTitle', text: 'Take everything out' }),
       exportControl({
         action: 'Export everything',
         about: `One JSON file in the open ${FORMAT} format with everything you put in: every queue with its items and their private context, findings with your review notes, assertions, claims, checklist rounds, ledgers and event logs with their hash chains; then the list of your keys, standing, reliability and known facts. No key hashes, passphrase hashes or salts are in it.`,
       })) : null,
-    gone ? await erasuresSection() : null,
+    receipts,
     gone ? el('section', { class: 'data-block stack stack--tight', 'aria-label': 'Delete the owner account' }, eraseAccountControl()) : null,
   ].filter(Boolean);
   // The owner may have left the view while the receipts loaded.

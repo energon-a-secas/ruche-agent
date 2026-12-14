@@ -927,6 +927,40 @@ test("the account deletion says what stays, and claims nothing that is untrue wh
   assert.doesNotMatch(withKey, /holds nothing|keeps only|no copy/);
 });
 
+test("the receipt shown after a queue is deleted follows the list under it once the deletion finishes", async () => {
+  const issued = { ...RECEIPT, id: "er_7", doneAt: null, counts: null };
+  const finished = { ...issued, doneAt: 1797000300000, counts: { events: 3, items: 2, queues: 1 } };
+  let listed = [issued];
+  await open({ health: HEALTH_030, more: (path) => (path === "/v1/owner/erasures" ? { ok: true, erasures: listed } : undefined) });
+  state.erased = { what: "The queue q1", receipt: issued };
+  await showYourData();
+  const notice = () => $("erasedNotice");
+  const card = () => notice().querySelector(".receipt").textContent;
+  assert.match(notice().textContent, /Its rows are being removed in the background; this is the receipt\./);
+  assert.match(card(), /Not yet: the rows are being removed in the background\./);
+  assert.match(card(), /Counted when it finishes\./);
+  assert.match($("erasuresSlot").textContent, /Deleting/);
+  // The job finishes. The console's timer reloads the list, and the card above it says the same.
+  notice().focus();
+  listed = [finished];
+  await data.refreshData({ poll: true });
+  assert.doesNotMatch($("erasuresSlot").textContent, /Deleting/);
+  assert.doesNotMatch(notice().textContent, /Not yet|being removed|Counted when it finishes/);
+  assert.match(notice().textContent, /The queue q1 is deleted for good\./);
+  assert.match(notice().textContent, /It no longer answers anywhere and its rows are removed; this is the receipt\./);
+  assert.match(card(), /Removed3 events, 2 items, 1 queues/);
+  assert.match(card(), /er_7/);
+  // The notice is the same element, so focus and a screen reader's place stay on it.
+  assert.equal(document.activeElement, notice());
+
+  // A small queue is finished before the page has drawn: the card never says "Not yet" then.
+  state.erased = { what: "The queue q1", receipt: issued };
+  await showYourData();
+  assert.doesNotMatch(notice().textContent, /Not yet|being removed/);
+  assert.match(card(), /Removed3 events, 2 items, 1 queues/);
+  state.erased = null;
+});
+
 test("the Activity sheet shows the queue's events newest first, readable, with their place in the chain", async () => {
   const opens = [];
   activity.initActivity({ open: (id, opener) => opens.push([id, opener]) });
