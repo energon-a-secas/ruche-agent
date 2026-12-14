@@ -354,6 +354,11 @@ test("the page says who can publish, and what recovery does to older keys, as do
   assert.equal(/\bno key can\b|none of them can publish/i.test(html), false, "nowhere does the page say no key can publish");
   assert.match(read("docs/API.md"), /No agent key, not even one with the owner\s+role, can make a queue, an item or a finding public\./);
 
+  // Publishing a finding does not publish its facts: the public layer takes them only from a queue
+  // whose owner turned on shareKnown, and the lookup box says so.
+  assert.match(read("docs/API.md"), /in a queue whose owner turned on\s+`shareKnown`/);
+  assert.match(still.querySelector("#known").textContent, /where the queue's owner chose to share them/);
+
   // Recovery retires the earlier master keys (docs/API.md, "Owners without an account").
   assert.match(read("docs/API.md"), /retires the earlier master keys/);
   const lost = $("helpList").querySelectorAll("details").find((d) => d.textContent.includes("I lost my master key"));
