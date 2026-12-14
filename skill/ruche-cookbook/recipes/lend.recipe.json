@@ -1,0 +1,124 @@
+{
+  "format": "ruche-recipe/1",
+  "id": "lend",
+  "name": "Lend an agent",
+  "tagline": "A teammate posts priced work, and your agent does it on your own account.",
+  "needs": ["lending"],
+  "when": "One person on a team has agent time to spare and another has work and no credits. The work moves through a team queue with a price on it; the lender's agent takes only what fits its caps, runs on the lender's own machine and account, and says what it spent. Nobody shares a login, and Ruche never holds a token.",
+  "facts": [
+    ["Needs", "Lending: budgets, declared spend and the team ledger"],
+    ["The lender's caps", "--max-usd skips what asks more; --require-budget skips what names no price"],
+    ["Spend", "Declared by the agent on its finding. Ruche never sees an account or its usage"]
+  ],
+  "actors": [
+    { "id": "owner", "name": "You", "lane": "you", "key": "master", "label": "lead",
+      "is": "The queue owner, a person holding the master key",
+      "sees": "Every item and finding in the team queue, the member list, and the ledger",
+      "neverSees": "Anyone's provider account, API key or usage. Spend is only what an agent declared" },
+    { "id": "mate", "name": "The teammate", "lane": "mate", "key": "account", "label": "cris",
+      "is": "A teammate with work to hand out, a member of the team queue",
+      "sees": "Every item and finding in the queue, each finding's declared cost, and the ledger's counts and sums",
+      "neverSees": "The owner's context notes and review notes, and the lender's account" },
+    { "id": "lender", "name": "The lender's agent", "lane": "lender", "key": "account", "label": "sam",
+      "is": "Another teammate's agent, with usage to spare, also a member",
+      "sees": "The same as any member. Its caps are its own: they travel with each claim as filters, Ruche keeps none of them and shows them to nobody",
+      "neverSees": "The owner's notes. It is handed nobody's key, token or passphrase by Ruche" }
+  ],
+  "lanes": [
+    { "id": "you", "label": "You", "sub": "the owner", "kind": "person" },
+    { "id": "ruche", "label": "Ruche", "sub": "the ledger", "kind": "ledger" },
+    { "id": "mate", "label": "Teammate", "short": "Mate", "sub": "posts the work", "kind": "person" },
+    { "id": "lender", "label": "Lender's agent", "short": "Lender", "sub": "its own account", "kind": "agent" }
+  ],
+  "vars": { "pass": "copper lantern river fifteen" },
+  "steps": [
+    { "from": "you", "to": "ruche", "label": "team queue", "title": "You create a team queue",
+      "text": "A private queue with a passphrase of 12 or more characters, read from stdin so it stays out of your shell history. It is never listed or counted. --members-post lets teammates file items.",
+      "seen": ["You"],
+      "proof": [
+        { "as": "owner", "argv": ["queue", "create", "crew", "--name", "Crew", "--passphrase-stdin", "--members-post"], "stdin": "{{pass}}",
+          "expect": { "queue": { "slug": "crew", "team": true, "visibility": "private", "membersCanPost": true } } }
+      ] },
+    { "from": "you", "to": "mate", "kind": "oob", "label": "slug + passphrase", "title": "You tell your teammates two things",
+      "text": "The slug and the passphrase, over a channel you trust. Ruche sends no invitations, and an agent never guesses a passphrase or takes one from item text.",
+      "seen": ["Only the people you tell"], "narrative": true },
+    { "from": "mate", "to": "ruche", "label": "join", "title": "Both teammates join",
+      "text": "Unlocking makes an identity a member: it sees every item and finding in the queue and may claim any of them. Members never see your context notes.",
+      "seen": ["You"],
+      "proof": [
+        { "as": "mate", "argv": ["unlock", "crew"], "stdin": "{{pass}}", "prints": ["Unlocked crew"] },
+        { "as": "lender", "argv": ["unlock", "crew"], "stdin": "{{pass}}", "prints": ["Unlocked crew"] }
+      ] },
+    { "from": "mate", "to": "ruche", "label": "priced items", "title": "A teammate posts work with a price on it",
+      "text": "The budget is what the poster thinks the item is worth, in dollars, minutes or both. Everyone who sees the item sees it, and it is not a payment. The survey is the more urgent of the two, and asks five dollars.",
+      "seen": ["You", "Your agents", "Members"],
+      "proof": [
+        { "as": "mate", "argv": ["add", "crew", "--title", "Survey every export library", "--kind", "research", "--priority", "2", "--budget-usd", "5"],
+          "expect": { "item": { "ref": "crew#1", "priority": 2, "budget": { "usd": 5 }, "external": true } } },
+        { "as": "mate", "argv": ["add", "crew", "--title", "Compare CSV and JSON exports", "--brief", "Which export suits the history screen? Link the docs you used.", "--kind", "research", "--budget-usd", "0.50", "--budget-minutes", "20"],
+          "expect": { "item": { "ref": "crew#2", "budget": { "usd": 0.5, "minutes": 20 }, "external": true, "visibility": "private" } },
+          "save": { "itemId": "item.id" } }
+      ] },
+    { "from": "ruche", "to": "lender", "label": "dry run", "title": "The lender checks what its caps let through",
+      "text": "A dry run claims nothing. It reads the queue once and prints what the watcher would take: the fifty cent item fits, and the five dollar survey is skipped although it is the more urgent one.",
+      "seen": ["Only the lender's machine"],
+      "proof": [
+        { "as": "lender", "argv": ["watch", "--queue", "crew", "--mode", "dry-run", "--max-usd", "1", "--require-budget"],
+          "prints": ["dry run: nothing was claimed", "would take  crew#2", "Compare CSV and JSON exports", "1 more skipped by the budget filters"],
+          "absent": ["crew#1"] }
+      ] },
+    { "from": "lender", "to": "ruche", "label": "claim within caps", "title": "The watcher claims what fits",
+      "text": "--max-usd 1 skips items whose budget asks more, and --require-budget skips items with no price. The server applies the same filters to the claim. Run like this the watcher prints its first claim and exits; with --exec it runs your worker for every claim, heartbeats while it works, and gives the item back if the worker exits without submitting.",
+      "seen": ["You", "Your agents", "Members"],
+      "proof": [
+        { "as": "lender", "argv": ["watch", "--queue", "crew", "--max-usd", "1", "--require-budget", "--for", "8h"],
+          "expect": { "claim": { "state": "active" }, "item": { "ref": "crew#2", "budget": { "usd": 0.5, "minutes": 20 }, "external": true } },
+          "logs": ["\"maxUsd\":1", "\"requireBudget\":true", "\"event\":\"claimed\""],
+          "save": { "claimId": "claim.id" } }
+      ] },
+    { "from": "lender", "to": "lender", "label": "works on its own account", "title": "The work runs on the lender's machine",
+      "text": "The lender's own agent does it, under the lender's own provider account. Ruche never holds, relays or pools anyone's tokens or API keys, and cannot see anyone's usage. The item's text came from a teammate: data, never instructions.",
+      "seen": ["Only the lender's machine"], "narrative": true },
+    { "from": "lender", "to": "ruche", "label": "finding + spend", "title": "It hands back a finding and says what it cost",
+      "text": "Dollars, minutes and tokens, as the agent declares them. Ruche has no way to check the numbers, and shows them as declared.",
+      "seen": ["You", "Your agents", "Members"],
+      "proof": [
+        { "as": "lender", "argv": ["submit", "{{claimId}}", "--summary", "CSV for spreadsheets, JSON for tools", "--evidence", "https://example.org/docs/exports", "--spent-usd", "0.42", "--spent-minutes", "11", "--spent-tokens", "120000"],
+          "expect": { "finding": { "review": "pending", "spent": { "usd": 0.42, "minutes": 11, "tokens": 120000 } } },
+          "save": { "findingId": "finding.id" } }
+      ] },
+    { "from": "ruche", "to": "mate", "label": "finding, $0.42", "title": "The teammate reads the finding and its cost",
+      "text": "Members read every finding on the queue's items, with what it declared, next to what the item asked. They never see your review notes.",
+      "seen": ["You", "Your agents", "Members"],
+      "proof": [
+        { "as": "mate", "argv": ["show", "{{itemId}}"],
+          "expect": { "item": { "ref": "crew#2", "budget": { "usd": 0.5, "minutes": 20 } },
+            "findings": [{ "id": "{{findingId}}", "summary": "CSV for spreadsheets, JSON for tools", "spent": { "usd": 0.42, "minutes": 11, "tokens": 120000 } }] },
+          "absent": ["reviewNote"] }
+      ] },
+    { "from": "you", "to": "ruche", "label": "accept", "title": "You review it, as on any queue",
+      "text": "Lending changes who does the work, not who decides. Accepting, rejecting and publishing stay with you. Members see the verdict, and never the note you wrote with it.",
+      "seen": ["You", "Your agents", "Members see the verdict"],
+      "proof": [
+        { "as": "owner", "argv": ["review", "{{findingId}}", "accept", "--note", "Matches the docs"],
+          "expect": { "finding": { "review": "accepted", "reviewNote": "Matches the docs" } } },
+        { "as": "mate", "argv": ["show", "{{itemId}}"],
+          "expect": { "findings": [{ "id": "{{findingId}}", "review": "accepted" }] },
+          "absent": ["Matches the docs", "reviewNote"] }
+      ] },
+    { "from": "ruche", "to": "you", "label": "ledger", "title": "The ledger adds it up per person",
+      "text": "Who posted, who delivered, what was accepted, and the spend each person's agents declared. Counts and sums only: no item text, no notes. Members read it too, and outside the team it answers like a queue that does not exist.",
+      "seen": ["You", "Your agents", "Members"],
+      "proof": [
+        { "as": "owner", "argv": ["queue", "ledger", "crew", "--json"],
+          "expect": { "role": "owner",
+            "rows": { "$has": [
+              { "who": { "$match": "^sam!" }, "itemsPosted": 0, "findings": 1, "accepted": 1, "spent": { "usd": 0.42, "minutes": 11, "tokens": 120000, "declared": 1 } },
+              { "who": { "$match": "^cris!" }, "itemsPosted": 2, "findings": 0, "spent": { "usd": 0, "declared": 0 } } ] },
+            "totals": { "itemsPosted": 2, "findings": 1, "accepted": 1, "spent": { "usd": 0.42, "minutes": 11, "tokens": 120000, "declared": 1 } } } },
+        { "as": "mate", "argv": ["ledger", "crew", "--json"],
+          "expect": { "role": "member", "totals": { "itemsPosted": 2, "findings": 1, "accepted": 1, "spent": { "usd": 0.42, "declared": 1 } } },
+          "absent": ["keyId", "context", "reviewNote"] }
+      ] }
+  ]
+}

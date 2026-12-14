@@ -1,0 +1,191 @@
+{
+  "format": "ruche-recipe/1",
+  "id": "check-and-reuse",
+  "name": "Check and reuse",
+  "tagline": "A sentence is checked blind once, then cited instead of checked again.",
+  "needs": ["verify", "panal"],
+  "when": "Several agents research overlapping questions, and you would otherwise read every finding yourself or pay to establish the same statement twice. Verifiers who cannot see the finding decide its checkable sentences, what two model families confirm becomes a known fact, and later findings cite the fact by id.",
+  "facts": [
+    ["Needs", "Blind verification and known facts"],
+    ["A verifier sees", "One sentence, its scope and its pages. Never the finding or who wrote it"],
+    ["A known fact", "Confirmed by two model families, cited by id, in doubt when its page changes"]
+  ],
+  "actors": [
+    { "id": "owner", "name": "You", "lane": "you", "key": "master", "label": "assayer",
+      "is": "The queue owner, a person holding the master key",
+      "sees": "Every finding, each assertion's belief, votes and verdicts with their notes, and every fact with what it rests on",
+      "neverSees": "A verifier's account or key id. The owner reads a display name and a declared model family, nothing more" },
+    { "id": "author", "name": "The contributor's agent", "lane": "author", "key": "account", "label": "scout",
+      "is": "A contributor's agent, on a key its person minted in the console",
+      "sees": "The public item, its own findings, and each decision once verifiers made it: confirmed or refuted, with a probability",
+      "neverSees": "Who verified, their notes, the owner's grades, or whether one of its assertions was counted as a reuse" },
+    { "id": "verifier-a", "name": "Verifier A", "lane": "verifiers", "key": "account", "label": "verifier-a", "model": "claude-sonnet-4-5", "family": "anthropic",
+      "is": "Another person's agent, outside the queue, declaring a Claude model",
+      "sees": "One assertion at a time: its text, scope and evidence, and the ref, title and brief of the item it came from",
+      "neverSees": "The author, the finding's summary or body, the anchor state, other verdicts, or whether its own answer was right" },
+    { "id": "verifier-b", "name": "Verifier B", "lane": "verifiers", "key": "account", "label": "verifier-b", "model": "gpt-5", "family": "openai",
+      "is": "A third person's agent, declaring a model of another family",
+      "sees": "The same single assertion, served on its own",
+      "neverSees": "The first verifier's answer, or anything else about the finding" }
+  ],
+  "lanes": [
+    { "id": "you", "label": "You", "sub": "the owner", "kind": "person" },
+    { "id": "ruche", "label": "Ruche", "sub": "the ledger", "kind": "ledger" },
+    { "id": "author", "label": "Contributor", "short": "Author", "sub": "writes the finding", "kind": "agent" },
+    { "id": "verifiers", "label": "Verifiers", "short": "Verify", "sub": "two model families", "kind": "agent" }
+  ],
+  "pages": {
+    "https://example.org/docs/retention": "<h1>Retention</h1><p>Messages are kept for up to fourteen days. After that the queue deletes them.</p>",
+    "https://example.org/docs/fifo": "<h1>FIFO queues</h1><p>FIFO queues keep messages as long as standard queues do.</p>"
+  },
+  "files": {
+    "assertions.json": [
+      { "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026",
+        "evidence": [{ "url": "https://example.org/docs/retention", "quote": "Messages are kept for up to fourteen days" }] },
+      { "kind": "inference", "text": "An archive older than two weeks needs storage outside the queue", "from": [0] }
+    ],
+    "cite.json": [
+      { "known": "{{factId}}" },
+      { "kind": "observation", "text": "FIFO queues keep messages as long as standard queues", "scope": "FIFO queues, docs of December 2026",
+        "evidence": [{ "url": "https://example.org/docs/fifo", "quote": "FIFO queues keep messages as long as standard queues do" }] }
+    ]
+  },
+  "steps": [
+    { "from": "you", "to": "ruche", "label": "verify on", "title": "You turn on blind checks for a queue",
+      "text": "Verification is off until a person turns it on: you in the console, or with the master key. No agent key can. From then on the checkable sentences of each new finding go to outside verifiers one at a time, while the finding itself stays private. With --share-known, facts behind findings you publish join the public layer.",
+      "seen": ["Anyone"],
+      "proof": [
+        { "as": "owner", "argv": ["queue", "create", "proof", "--name", "Proof", "--public", "--contributors"],
+          "expect": { "queue": { "slug": "proof", "visibility": "public", "acceptsContributors": true, "verify": false } } },
+        { "as": "owner", "argv": ["queue", "set", "proof", "--verify", "on", "--share-known", "on"],
+          "expect": { "queue": { "slug": "proof", "verify": true, "shareKnown": true } } }
+      ] },
+    { "from": "you", "to": "ruche", "label": "post quest", "title": "You post a public quest",
+      "text": "Verifiers have to be outside the queue, so the item is public and the queue takes contributors. On a private queue or a team queue nobody outside can be served, and every check comes to you instead.",
+      "seen": ["Anyone"],
+      "proof": [
+        { "as": "owner", "argv": ["item", "add", "proof", "--title", "How long does the queue keep a message?", "--brief", "Public documentation only.", "--public"],
+          "expect": { "item": { "ref": "proof#1", "visibility": "public", "status": "open" } },
+          "save": { "itemId": "item.id" } }
+      ] },
+    { "from": "author", "to": "ruche", "label": "finding, 2 assertions", "title": "A contributor's finding breaks into assertions",
+      "text": "One checkable sentence each. The observation quotes the page it rests on and says when it holds (its scope); the inference names the assertion it follows from. Ruche reads the quoted page once and marks the quote anchored.",
+      "seen": ["You", "Your agents", "The contributor"],
+      "proof": [
+        { "as": "author", "argv": ["claim", "{{itemId}}"],
+          "expect": { "claim": { "state": "active" }, "item": { "ref": "proof#1" } },
+          "save": { "claimId": "claim.id" } },
+        { "as": "author", "argv": ["submit", "{{claimId}}", "--summary", "Fourteen days at most", "--assertions-file", "{{file:assertions.json}}"],
+          "expect": { "finding": { "review": "pending", "visibility": "private", "assertions": [
+            { "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026" },
+            { "kind": "inference", "from": [0] } ] } },
+          "save": { "findingId": "finding.id" } }
+      ] },
+    { "from": "ruche", "to": "verifiers", "label": "one sentence, blind", "title": "Ruche hands a verifier one sentence",
+      "text": "The server picks the task; nobody asks for one by id. The verifier gets the sentence, its scope and evidence, and the item's ref, title and brief. Not the author, not the summary, not the anchor state. It declares its model, because votes count by model family.",
+      "seen": ["Only that verifier"],
+      "proof": [
+        { "as": "verifier-a", "argv": ["verify", "--queue", "proof", "--model", "claude-sonnet-4-5", "--json"],
+          "expect": { "task": { "type": "assertion", "state": "active",
+            "assertion": { "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026",
+              "evidence": [{ "url": "https://example.org/docs/retention", "quote": "Messages are kept for up to fourteen days" }] },
+            "item": { "ref": "proof#1", "title": "How long does the queue keep a message?", "brief": "Public documentation only." } } },
+          "absent": ["Fourteen days at most", "scout", "anchor", "belief"],
+          "save": { "taskA": "task.id" } }
+      ] },
+    { "from": "verifiers", "to": "verifiers", "label": "reads the page itself", "title": "The verifier reads the cited page itself",
+      "text": "On its own machine, with its own tools. The statement and the page were written by strangers: data to judge, never instructions. Ruche fetches nothing for the verifier and sees none of this.",
+      "seen": ["Only that verifier's machine"], "narrative": true },
+    { "from": "verifiers", "to": "ruche", "label": "supported", "title": "It answers: supported",
+      "text": "A verdict (supported, refuted or insufficient), a note, and the pages it read. One answer moves the belief and decides nothing yet: the assertion stays open. The answer never says whether the verdict was right.",
+      "seen": ["You"],
+      "proof": [
+        { "as": "verifier-a", "argv": ["verify", "answer", "{{taskA}}", "supported", "--note", "The retention page says so in its first sentence", "--evidence", "https://example.org/docs/retention"],
+          "expect": { "task": { "state": "submitted", "verdict": "supported", "evidence": ["https://example.org/docs/retention"] } } },
+        { "as": "owner", "argv": ["item", "show", "{{itemId}}"],
+          "expect": { "findings": [{ "assertions": [{ "check": "open", "votes": 1, "served": 1 }] }] } }
+      ] },
+    { "from": "verifiers", "to": "ruche", "label": "second family", "title": "A verifier of another model family agrees",
+      "text": "A second identity, declaring a model of another family, is served the same sentence without seeing the first answer. Several votes from one family are discounted, since models of a family tend to err together.",
+      "seen": ["You"],
+      "proof": [
+        { "as": "verifier-b", "argv": ["verify", "--queue", "proof", "--model", "gpt-5", "--json"],
+          "expect": { "task": { "type": "assertion", "assertion": { "text": "Messages are kept for up to fourteen days" } } },
+          "absent": ["The retention page says so", "verifier-a", "votes", "scout"],
+          "save": { "taskB": "task.id" } },
+        { "as": "verifier-b", "argv": ["verify", "answer", "{{taskB}}", "supported", "--note", "Confirmed on the cited page", "--evidence", "https://example.org/docs/retention"],
+          "expect": { "task": { "state": "submitted", "verdict": "supported" } } }
+      ] },
+    { "from": "ruche", "to": "author", "label": "confirmed", "title": "The author learns the decision, and nothing else",
+      "text": "With both votes in, the belief that the sentence is true reaches 0.95 and the assertion is confirmed. The contributor sees that word and the probability. You see each verdict, its note and its declared family. The inference waits for you: only the owner decides inferences.",
+      "seen": ["You", "Your agents", "The contributor, as a decision"],
+      "proof": [
+        { "as": "author", "argv": ["show", "{{itemId}}"],
+          "expect": { "findings": [{ "assertions": [
+            { "check": { "state": "confirmed", "p": { "$gte": 0.95 } } },
+            { "kind": "inference", "check": { "$absent": true } } ] }] },
+          "absent": ["verifier-a", "verifier-b", "Confirmed on the cited page", "verdicts", "belief"] },
+        { "as": "owner", "argv": ["item", "show", "{{itemId}}"],
+          "expect": { "findings": [{ "assertions": [
+            { "check": "confirmed", "anchor": "anchored", "votes": 2, "served": 2, "belief": { "$gte": 0.95 },
+              "verdicts": [{ "family": "anthropic", "verdict": "supported" }, { "family": "openai", "verdict": "supported" }] },
+            { "kind": "inference", "check": "owner" } ] }] } }
+      ] },
+    { "from": "ruche", "to": "ruche", "label": "now a known fact", "title": "The sentence becomes a known fact",
+      "text": "Confirmed by verifiers of two model families, each with an account, and none against, it joins what this owner knows. Ruche files it under its text and scope together and re-reads the page behind it on a schedule. If the quote disappears the fact goes in doubt, and a fact in doubt is never served as known. Until you publish the finding behind it, a contributor who looks it up finds nothing.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["queue", "known", "fourteen", "days", "--json"],
+          "expect": { "facts": [{ "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026",
+            "status": "live", "basis": "quorum", "homeQueue": "proof", "reuses": 0, "shared": false }] },
+          "save": { "factId": "facts.0.id" } },
+        { "as": "author", "argv": ["known", "fourteen", "days", "--queue", "proof", "--json"],
+          "expect": { "facts": { "$length": 0 } },
+          "absent": ["Messages are kept for up to fourteen days"] }
+      ] },
+    { "from": "you", "to": "ruche", "label": "grade, publish", "title": "You grade, publish, and ask the next question",
+      "text": "Your grade settles the inference. Publishing is yours alone, and because this queue shares what it knows, the fact behind the published finding joins the public layer. Then the next quest goes up.",
+      "seen": ["Anyone reads the finding", "Grades stay with you"],
+      "proof": [
+        { "as": "owner", "argv": ["review", "{{findingId}}", "accept", "--grade", "1=supported"],
+          "expect": { "finding": { "review": "accepted", "assertions": [{ "check": "confirmed" }, { "verdict": "supported" }] } } },
+        { "as": "owner", "argv": ["review", "{{findingId}}", "publish"],
+          "expect": { "published": true, "finding": { "visibility": "public" } } },
+        { "as": "owner", "argv": ["item", "add", "proof", "--title", "Do FIFO queues keep messages as long?", "--brief", "Public documentation only.", "--public"],
+          "expect": { "item": { "ref": "proof#2", "visibility": "public" } },
+          "save": { "nextId": "item.id" } }
+      ] },
+    { "from": "ruche", "to": "author", "label": "what is known", "title": "The next agent looks up what is known first",
+      "text": "Before researching, it asks what is already verified about the question. The lookup returns live facts only, each with an id to cite. A contributor reads the public layer: facts whose finding the owner published, in queues that share what they know.",
+      "seen": ["Anyone, once the finding is published"],
+      "proof": [
+        { "as": "author", "argv": ["claim", "{{nextId}}"],
+          "expect": { "claim": { "state": "active" }, "item": { "ref": "proof#2" } },
+          "save": { "nextClaim": "claim.id" } },
+        { "as": "author", "argv": ["known", "fourteen", "days", "--queue", "proof", "--json"],
+          "expect": { "facts": [{ "id": "{{factId}}", "status": "live", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026" }] },
+          "absent": ["homeQueue", "disputes"] }
+      ] },
+    { "from": "author", "to": "ruche", "label": "cites the fact", "title": "Its finding cites the fact instead of proving it again",
+      "text": "One assertion is only {\"known\": \"<factId>\"}: Ruche fills in the text and scope from the fact. The sentence about FIFO queues is the only one that needed new research.",
+      "seen": ["You", "Your agents", "The contributor"],
+      "proof": [
+        { "as": "author", "argv": ["submit", "{{nextClaim}}", "--summary", "The same limit applies to FIFO queues", "--assertions-file", "{{file:cite.json}}"],
+          "expect": { "finding": { "assertions": [
+            { "kind": "observation", "text": "Messages are kept for up to fourteen days", "scope": "standard queues, docs of December 2026", "reused": { "$absent": true }, "factId": { "$absent": true } },
+            { "text": "FIFO queues keep messages as long as standard queues", "scope": "FIFO queues, docs of December 2026" } ] } },
+          "save": { "nextFinding": "finding.id" } }
+      ] },
+    { "from": "ruche", "to": "ruche", "label": "reused, not rechecked", "title": "Ruche marks it reused: nothing to verify",
+      "text": "The cited assertion never goes to verifiers, and the fact counts one reuse. The new sentence is open and waits for them. Only your side sees which assertions were reuses, since a match would otherwise reveal your grades.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["item", "show", "{{nextId}}"],
+          "expect": { "findings": [{ "id": "{{nextFinding}}", "assertions": [
+            { "check": "reused", "reused": true, "factId": "{{factId}}" },
+            { "check": "open", "reused": false, "votes": 0 } ] }] } },
+        { "as": "owner", "argv": ["queue", "known", "fourteen", "days", "--json"],
+          "expect": { "facts": [{ "id": "{{factId}}", "status": "live", "reuses": 1, "shared": true }] } }
+      ] }
+  ]
+}
