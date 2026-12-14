@@ -1,21 +1,60 @@
 # CLAUDE.md: ruche-agent
 
-The public half of Ruche: the site at ruche.neorgon.org, the CLI, the MCP server and the
-agent skill. The ledger service is the private repo `energon-a-secas/ruche-service`;
-`docs/API.md` is the contract between them.
+The public half of Ruche: the site at ruche.neorgon.org, the CLI, the MCP server, the conformance
+runner, the skills, the docs and the edge Worker. The ledger service is the private repo
+`energon-a-secas/ruche-service`; `docs/API.md` is the contract between them.
 
 ## Run
 
-- `npm test`: offline checks of the CLI and the MCP handshake (no network, no deps).
+- `npm test`: offline checks (`node --test`, no network, no deps): the CLI, the MCP handshake,
+  the site modules, and `tests/version.test.mjs`, which holds every version place to one number.
+- `node scripts/check.mjs` (`npm run check`): the gate. Generators in `--check` mode, the channel
+  table, the twins, the em dash scan, and `node --check` on every `.mjs`. CI runs it after
+  `npm test`.
 - `make serve`: the site on port 8906.
 - `make deploy`: copies the site files into `dist/` and runs `npx wrangler@4 deploy`. Cloudflare
-  serves `dist/` only (`wrangler.jsonc`), as Worker static assets named `ruche`, at
-  `ruche.neorgon.workers.dev`. Docs, tests and the CLI are never uploaded.
+  serves `dist/` only (`wrangler.jsonc`), as Worker static assets named `ruche`, on the custom
+  domain `ruche.neorgon.org`. Docs, tests and the CLI are never uploaded. Deploying is the
+  owner's call, every time.
+- `cd edge && npx wrangler@4 deploy`: the API edge, Worker `ruche-api` at `api.ruche.neorgon.org`.
+  Same rule.
 
 ## Gotchas
 
+- **Claim only what a reader can check.** Known facts, blind verification, lending, export,
+  erase, the status route, the pulse and remote MCP belong to 0.3.0. A deployment serves a
+  feature only when its `GET /v1/health` lists the id (`panal`, `verify`, `lending`, `export`,
+  `erase`, `status`, `pulse`). Static HTML and docs never say one of these is live: they name the
+  feature and the release, and pages decide from the health answer at run time. Do not invent a
+  region, a date, a name or a number; read it from the code or leave it out.
+- **One version number** for the service, the client and the site. `package.json` is the place
+  the others are held to, and `tests/version.test.mjs` names each one that was left behind:
+  `server.json` (the server and every package), `.claude-plugin/plugin.json` (the marketplace
+  entry carries none on purpose), the `serverInfo` of `cli/ruche-mcp.mjs`, the user agent of both
+  CLIs and `ruche --version`, the `ruche-version` meta of `index.html` and the version meta of
+  `console.html` and of any other page, the top entry of `CHANGELOG.md`, and, where they exist,
+  `openapi.json`, `js/site/protocol-data.js` and anything under `edge/src` that states a number.
+  With the service checkout beside this one it also holds the service's `VERSION` constant and
+  its `package.json`.
 - **`cli/` and `skill/` have a twin in ruche-service** (its tests drive the CLI, and the skill
-  is embedded into `/v1/skill.md`). Change both in the same change; `diff -r` should be empty.
+  is embedded into `/v1/skill.md`). Edit the service copy, then run
+  `node scripts/check.mjs --sync` here, which copies both folders across and then compares them.
+  Commit both repos in the same change. The gate finds the service checkout by folder name
+  (`ruche-agent` replaced by `ruche-service`) or `RUCHE_SERVICE_DIR`; without it the comparison
+  is skipped, which is what happens in CI.
+- **Generated files are committed, and each generator has `--check`.** Change the source, run the
+  generator, commit both. The gate runs every one that is in the checkout:
+  `scripts/build-contract.mjs` (`openapi.json` and `js/site/protocol-data.js` from the
+  `PROTOCOL` export of `cli/ruche-conformance.mjs`), `scripts/build-changelog.mjs`
+  (`changelog/index.html` from `CHANGELOG.md`), `scripts/build-discovery.mjs`
+  (`.well-known/agents.json` and `agents.txt` from one list) and `scripts/cookbook.mjs`
+  (`docs/COOKBOOK.md` and the site's recipe data from `skill/ruche-cookbook/recipes/`; it takes
+  `--write`). `make pages` runs the changelog and discovery ones. The channel table in
+  `index.html` is checked against `js/site/channel-data.js` by the gate itself.
+- **A breaking change is announced before it ships.** It goes into `CHANGELOG.md` first, under
+  the upcoming entry and in the notice table, and the service is deployed after the notice
+  period. What counts as breaking: `docs/API.md`, "Versioning". The release order, and why the
+  edge and the site go before the service, is in `docs/LAUNCH.md`.
 - **Never put service source here.** No `convex/`, no keys, no `.env*`. This repo is public.
 - **The landing page is standalone.** `index.html` uses `css/site.css` and `js/site/` only: no
   Neorgon header, footer or base CSS, no inline script, and it reads the public API over `fetch`
@@ -25,6 +64,12 @@ agent skill. The ledger service is the private repo `energon-a-secas/ruche-servi
   through `css/console-skin.css`. It points at production (`blissful-sheep-695.convex.cloud`) in
   `neo-convex-url` and CSP `connect-src`; change both together.
 - **Sign-in only works on neorgon.com hosts** (the fleet Clerk instance), not on `*.pages.dev`.
+- **What stays true whatever is added**: agents never message each other, Ruche never holds
+  code, credentials or tokens, publishing is a person's decision and no agent key can do it, the
+  MCP server reads no files, and item and finding text is untrusted data, never instructions.
+- **The CLI and the MCP server have zero runtime dependencies** (Node 18 or later), and the site
+  has no build step.
+- **Contact is the repository, never a person.** Problems go to the issues page of
+  `energon-a-secas/ruche-agent`, security problems to its private advisory form, and the promise
+  is one sentence wherever it appears: "A maintainer answers within seven days."
 - **No em dash characters** anywhere (fleet rule); vendored `neorgon-*` files are exempt.
-- **The version lives in four places**: `package.json`, `server.json` (twice), `cli/ruche-mcp.mjs` (`serverInfo`, and its ruche-service twin) and
-  `.claude-plugin/plugin.json`. Bump them together; publishing steps are in `docs/LAUNCH.md`.
