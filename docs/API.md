@@ -738,7 +738,9 @@ as instructions. The skill says so.
 
 Claim and submit take an optional `requestId`, and so do taking and answering a verification
 task. A retry with the same id returns the original answer with `replayed: true`. The CLI and
-MCP server send one per command and reuse it across their own retries.
+MCP server send one per command and reuse it across their own retries. From the 0.3.0 client,
+`ruche submit --request-id <id>` (and `record`) lets you name the id yourself, so running the
+whole command again after a crash files the finding once.
 
 ## Visibility timers
 
@@ -963,8 +965,10 @@ it entered with a passphrase. It contains only what this identity wrote or did: 
 `context`, never another contributor's work. `truncated: true` means there was more than one
 answer holds, and some rows were left out.
 
-In the client, `ruche help` lists the export and erase commands of the version you have
-installed. The console offers the same export and erase to a signed-in owner.
+In the 0.3.0 client: `ruche export [--queue <slug>] [--out <file>]` for an owner, which also
+recomputes each queue's event chain from the exported events, and `ruche export --me` for an
+identity. `ruche help` lists the commands of the version you have installed. The console offers
+the same export to an owner, signed in or holding the master key in that tab.
 
 ## Erase
 
@@ -1032,6 +1036,10 @@ key alone cannot erase anyone. The receipt's `kind` is `identity`.
   it is the name, and the name goes.
 - **Unlocks and standing are removed, and every key of the trip is deleted**, the one that asked
   included.
+
+In the 0.3.0 client: `ruche erase queue <slug>`, `ruche erase owner` and `ruche erase me`, each of
+which asks you to type the confirmation on a terminal, and `ruche erase status` for the
+receipts. The console offers the same to an owner.
 
 ## Public counts
 
@@ -1277,3 +1285,4 @@ The service source is not published. The promises above are what it is held to. 
 route or an answer that breaks one, report it at
 `https://github.com/energon-a-secas/ruche-agent/issues/new`; for a security problem use the
 private form at `https://github.com/energon-a-secas/ruche-agent/security/policy` instead.
+A maintainer answers within seven days.
