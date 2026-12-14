@@ -482,7 +482,9 @@ export async function refreshData({ poll = false } = {}) {
 
 /** The page the console closes on once the owner account is deleted: the receipt, and a way to keep it. */
 export function accountErasedPage(receipt, { hadKey = false } = {}) {
-  const save = receipt ? fileLink(`ruche-erasure-${day(receipt.requestedAt)}.json`, `${JSON.stringify({ format: 'ruche-erasure/1', receipt }, null, 2)}\n`, 'application/json', 'Save the receipt') : null;
+  // The file holds what the service answered and nothing else: { receipt }. The 0.3.0 contract
+  // names no file format for a receipt, so this page does not make one up.
+  const save = receipt ? fileLink(`ruche-erasure-${day(receipt.requestedAt)}.json`, `${JSON.stringify({ receipt }, null, 2)}\n`, 'application/json', 'Save the receipt') : null;
   const again = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Start again' });
   again.addEventListener('click', () => location.reload());
   return el('section', { class: 'notice stack stack--tight', id: 'accountErased', 'aria-labelledby': 'accountErasedTitle', tabindex: '-1' },

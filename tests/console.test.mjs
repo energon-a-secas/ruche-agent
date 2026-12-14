@@ -660,7 +660,8 @@ test("Delete my owner account needs the phrase typed and two presses, and closes
   assert.match(page.textContent, /The owner account/);
   const link = page.querySelector("a");
   assert.equal(link.getAttribute("download"), `ruche-erasure-${DAY}.json`);
-  assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { format: "ruche-erasure/1", receipt: ownerReceipt });
+  // The file is the service's own answer, { receipt }, with no format name of the console's making.
+  assert.deepEqual(JSON.parse(await savedFiles.at(-1).text()), { receipt: ownerReceipt });
 });
 
 test("the Activity sheet shows the queue's events newest first, readable, with their place in the chain", async () => {
