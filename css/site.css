@@ -230,10 +230,13 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: upp
 .stats dd { margin: 2px 0 0; font: 700 26px/1.2 var(--font); font-variant-numeric: tabular-nums; }
 /* A quiet line under the counts: what happened lately on listed public queues. Hidden until the
    deployment sends a pulse with something in it. */
-.pulse-strip { list-style: none; margin: -12px 0 26px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 0; font-size: 13.5px; color: var(--muted); }
+/* Every item leads with its dot (10 + 3 + 10, then the 5px gap: 28px), and the strip is pulled
+   left by that much and clipped there. The dot that would open a line, the first one or one after
+   a wrap on a phone, is never drawn, and every line starts flush with the copy above it. */
+.pulse-strip { --lead: 28px; list-style: none; margin: -12px 0 26px calc(-1 * var(--lead)); padding: 0; display: flex; flex-wrap: wrap; gap: 4px 0; font-size: 13.5px; color: var(--muted); clip-path: inset(0 0 0 var(--lead)); }
 .pulse-strip[hidden] { display: none; }
 .pulse-strip li { display: inline-flex; align-items: baseline; gap: 5px; }
-.pulse-strip li + li::before { content: ""; align-self: center; width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); margin: 0 10px; }
+.pulse-strip li::before { content: ""; align-self: center; flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); margin: 0 10px; }
 .pulse-strip b { color: var(--text-2); font-weight: 650; font-variant-numeric: tabular-nums; }
 .stats dd[data-stat="protected"]::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 11V8a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zm2 0h6V8a3 3 0 0 0-6 0z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 11V8a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zm2 0h6V8a3 3 0 0 0-6 0z'/%3E%3C/svg%3E") center / contain no-repeat; }
 
