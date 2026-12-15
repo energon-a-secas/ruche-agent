@@ -814,3 +814,19 @@ test("wrangler.jsonc declares every binding the Worker uses, and no longer claim
   assert.doesNotMatch(text, /\u2014/);
   assert.ok(!("EDGE_SECRET" in config.vars), "the secret is never written in the file");
 });
+
+// What the edge deploy needs that the file cannot check by itself, said in the release runbook:
+// a wrangler new enough for rate limit bindings (the version the file names), and a namespace_id
+// for MCP_LIMITER that no other Worker in the Cloudflare account uses, since two bindings on one
+// namespace_id count together, whichever Worker they belong to.
+test("the runbook's edge deploy names the wrangler the bindings need and the MCP limiter's namespace", () => {
+  const text = readFileSync(fileURLToPath(new URL("../edge/wrangler.jsonc", import.meta.url)), "utf8");
+  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+  const wrangler = /bindings need wrangler (\d+\.\d+) or\b/.exec(text)?.[1];
+  assert.ok(wrangler, "edge/wrangler.jsonc names the wrangler its rate limit bindings need");
+  const launch = readFileSync(fileURLToPath(new URL("../docs/LAUNCH.md", import.meta.url)), "utf8").replace(/\s+/g, " ");
+  assert.ok(launch.includes(`wrangler ${wrangler} or newer`), `docs/LAUNCH.md does not say the edge needs wrangler ${wrangler} or newer`);
+  const mcp = config.ratelimits.find((r) => r.name === "MCP_LIMITER");
+  assert.ok(launch.includes(`\`MCP_LIMITER\` binding counts in \`namespace_id\` \`${mcp.namespace_id}\``), `docs/LAUNCH.md does not name MCP_LIMITER's namespace_id ${mcp.namespace_id}`);
+  assert.match(launch, /must not already be used by another Worker in the Cloudflare account/);
+});

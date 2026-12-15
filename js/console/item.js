@@ -1,10 +1,10 @@
 // The item panel: every field, edit, status, claims with lease countdowns,
 // findings, and the item's timeline.
 import { mutation, query } from '../backend.js';
-import { $, el, statusChip, timeEl, priorityText, relTime } from '../utils.js';
+import { $, el, say, statusChip, timeEl, priorityText, relTime } from '../utils.js';
 import { budgetMark, fieldList, linkList } from '../board.js';
 import { openDialog, bindDialog } from '../dialogs.js';
-import { itemFields, readItemForm, run, statusLine } from './ui.js';
+import { field, itemFields, readItemForm, run, statusLine } from './ui.js';
 import { findingsSection, recordForm } from './findings.js';
 import { stepList } from '../steps.js';
 import { state } from './state.js';
@@ -220,20 +220,33 @@ function editDisclosure(i) {
 }
 
 // The standing checklist, the button that closes this run and starts the next, and the runs kept.
+// The button opens the form below it in place of itself; putting the form away brings it back.
 function checklistSection(i, rounds) {
   if (!i.steps?.length) return null;
   const status = statusLine();
   const close = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: `Close round ${i.round} and start the next` });
-  close.addEventListener('click', async () => {
-    const note = window.prompt(`Closing round ${i.round}. Every step goes back to "to do" and this run is kept below. A note for the record (optional):`, '');
-    if (note === null) return;
-    const done = await run(close, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { newRound: true, roundNote: note || undefined } }), { done: `Round ${i.round} closed` });
-    if (done) await afterChange();
+  // Hidden while empty: the section is a grid, and an empty row would still take a gap.
+  const slot = el('div', { hidden: true });
+  close.addEventListener('click', (event) => {
+    // The second click of a double click lands on whatever the first one drew under the pointer.
+    if (event.detail > 1) return;
+    const form = roundForm(i, status, () => {
+      slot.replaceChildren();
+      slot.hidden = true;
+      close.hidden = false;
+      close.focus();
+    });
+    say(status, '');
+    close.hidden = true;
+    slot.replaceChildren(form);
+    slot.hidden = false;
+    form.querySelector('textarea').focus();
   });
   return el('section', { class: 'panel__section', 'aria-labelledby': 'stepsTitle' },
     el('h3', { id: 'stepsTitle', text: 'Checklist' }),
     stepList(i, { title: `Round ${i.round}` }),
     el('div', { class: 'toolbar' }, close),
+    slot,
     status,
     rounds.length
       ? el('details', {}, el('summary', { text: `Earlier rounds (${rounds.length})` }),
@@ -241,6 +254,58 @@ function checklistSection(i, rounds) {
           el('p', { class: 'small' }, `Round ${r.round}: ${r.progress.done + r.progress.skipped} of ${r.progress.total} ticked, closed `, timeEl(r.closedAt), ` by ${r.closedBy}`, r.note ? `. ${r.note}` : ''),
           stepList({ steps: r.steps, progress: r.progress, round: r.round }, { title: `Round ${r.round}` }))))
       : null);
+}
+
+// The longest note the service keeps with a closed round; it refuses a longer one (too_large).
+const ROUND_NOTE_MAX = 1000;
+
+/**
+ * What closing round N asks for: what it does, an optional note, and the two buttons. While it is
+ * on the page it carries data-editing, as an open Edit item does, so the timer's reload never draws
+ * over it, typed in or not. The note is a textarea: Enter there writes a new line and sends
+ * nothing; the form is sent with its button. `shut` takes the form away and gives the keyboard back.
+ */
+function roundForm(i, status, shut) {
+  const noteField = field({ name: 'roundNote', label: 'Note for the record (optional)', kind: 'textarea', rows: 2, maxlength: ROUND_NOTE_MAX,
+    hint: `Up to ${ROUND_NOTE_MAX} characters, kept with this run.` });
+  const note = noteField.querySelector('textarea');
+  const what = el('p', { class: 'small', id: `${note.id}-what`, text: `Closing round ${i.round}. Every step goes back to "to do" and this run is kept below.` });
+  note.setAttribute('aria-describedby', `${what.id} ${note.getAttribute('aria-describedby')}`);
+  const send = el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: `Close round ${i.round}` });
+  const cancel = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Cancel' });
+  const form = el('form', { class: 'stack stack--tight', novalidate: true, dataset: { editing: '1' } },
+    what, noteField, el('div', { class: 'toolbar' }, send, cancel));
+  // From the press until the service has answered, and for good once it said yes: a second press,
+  // or a submit that reaches the form some other way, sends nothing.
+  let sending = false;
+  const away = () => {
+    if (sending) return;
+    say(status, '');
+    shut();
+  };
+  cancel.addEventListener('click', away);
+  form.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    // This Escape puts the form away, not the panel around it.
+    event.preventDefault();
+    event.stopPropagation();
+    away();
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (sending) return;
+    sending = true;
+    const text = note.value.trim();
+    const done = await run(form, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { newRound: true, roundNote: text || undefined } }), { done: `Round ${i.round} closed` });
+    if (!done) {
+      // Refused: the message is in the status line, and the note stays as it was typed.
+      sending = false;
+      return;
+    }
+    send.disabled = true;
+    await afterChange();
+  });
+  return form;
 }
 
 function claimsSection(claims) {

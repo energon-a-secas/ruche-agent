@@ -68,6 +68,13 @@ because the site is deployed from `main`. `scripts/build-changelog.mjs` stops on
 one of the two days without the other, and on an earliest day that comes sooner than the notice
 period. The entry itself stays "upcoming, not released" until step 5.
 
+Step 2, before the edge deploy: the edge's rate limits are Cloudflare rate limit bindings, and
+they need wrangler 4.36 or newer (`npx wrangler@4 --version` says which one runs). Two bindings
+with the same `namespace_id` share one count, even in different Workers. The `MCP_LIMITER`
+binding counts in `namespace_id` `3003` (set in `edge/wrangler.jsonc`; the binding is new in
+0.3.0), and that number must not already be used by another Worker in the Cloudflare account. If
+it is, change it in `edge/wrangler.jsonc` to one that is free before deploying, and here with it.
+
 The checks of step 4, from this repo:
 
 ```bash

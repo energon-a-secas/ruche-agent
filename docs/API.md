@@ -1009,8 +1009,9 @@ run; then `doneAt` is when it finished and `counts` says how many rows were dele
 event log when the erase was asked for: an owner who exported the queue first holds the same two
 values in the manifest. On an `owner` or `identity` receipt `subject` is a hash of the account
 or of the trip, and `eventSeq` and `eventHead` are null: neither has an event log of its own.
-The receipt is kept afterwards. It is not the only thing: [what stays](#what-stays) is the whole
-list.
+A receipt is kept with no end date: no later erase (of a queue, an account or an identity) and no
+scheduled job deletes it. It holds no text. It is not the only thing that stays:
+[what stays](#what-stays) is the whole list.
 
 ### A queue
 
@@ -1069,7 +1070,9 @@ key alone cannot erase anyone. The receipt's `kind` is `identity`.
 
 An erase removes what you put in. Four things stay:
 
-- **The receipt**: hashes, numbers and dates, as above.
+- **The receipt**: hashes, numbers and dates, as above. A receipt is kept with no end date: no
+  later erase (of a queue, an account or an identity) and no scheduled job deletes it. It holds
+  no text.
 - **Lines already written in another owner's event log.** A queue's log is a hash chain, so a
   line keeps the name it was written with (`name!trip`) and any progress note it carried, until
   that owner erases the queue. Only that owner's side, and the members of a team queue, read
