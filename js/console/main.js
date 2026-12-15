@@ -4,14 +4,14 @@ import { getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el } from '../utils.js';
 import { state, rememberQueue } from './state.js';
-import { initQueues, loadMe, pickInitialQueue, renderQueueList } from './queues.js';
+import { initQueues, loadMe, pickInitialQueue, renderQueueList, resetNewQueue } from './queues.js';
 import { initOverview, loadOverview, renderOverview, refreshOverview, tickTimes } from './overview.js';
 import { initItemPanel, openItem, reloadItem, tickLeases } from './item.js';
 import { showKeys, showStanding } from './keys.js';
 import { initChecks, refreshChecks, showReliability } from './checks.js';
-import { initKnown, showKnown } from './known.js';
+import { forgetKnown, initKnown, showKnown } from './known.js';
 import { initLedger } from './ledger.js';
-import { initActivity } from './activity.js';
+import { initActivity, queueActivity } from './activity.js';
 import { accountErasedPage, applyFeatures, initData, loadFeatures, refreshData, showData } from './data.js';
 
 const POLL_MS = 15000;
@@ -91,20 +91,40 @@ function addForgetButton() {
   document.querySelector('[aria-labelledby="accountTitle"]')?.append(el('li', {}, btn));
 }
 
+// A session that is over leaves nothing in the page. The gate only hides the console, so what the
+// console held is taken out of it: every slot (the key list and a key still on show, the tables,
+// the sheets and what was typed in them), both panels with an item's private context, the queue's
+// name and its lines, and what the console remembers of them. The next session draws all of it
+// again from what the service says then.
+function emptyConsole() {
+  for (const id of ['itemPanel', 'factPanel']) if ($(id)?.open) $(id).close();
+  Object.assign(state, { me: null, slug: null, overview: null, filter: null, itemId: null, item: null, newKey: null, erased: null });
+  for (const root of [$('console'), $('itemPanel'), $('factPanel')]) {
+    for (const node of root?.querySelectorAll('[id]') ?? []) {
+      if (/(Slot|PanelTitle|PanelStale|PanelBody)$/.test(node.id)) node.replaceChildren();
+    }
+  }
+  for (const id of ['queueList', 'queueName', 'queueMeta', 'queueStatus', 'checksBadge']) $(id)?.replaceChildren();
+  if ($('checksBadge')) $('checksBadge').hidden = true;
+  // A sheet left open would ask for its list again; the next session opens what it wants.
+  for (const sheet of $('console')?.querySelectorAll('details') ?? []) sheet.open = false;
+  // What was typed for a new queue (a passphrase, too) goes with the form; the words last looked
+  // up under Known facts and the activity log's rows are held outside the page's slots.
+  resetNewQueue();
+  forgetKnown();
+  queueActivity();
+}
+
 // The service no longer knows the master key in this tab: it was revoked (here or from another
 // device), retired by a recovery, or its owner account was deleted. Whichever call found out, the
 // session is over: the key is dropped, the timer has nothing to ask with (it runs only while
-// signed in), and the tab is back at the gate with one notice saying why.
+// signed in), the console is emptied, and the tab is back at the gate with one notice saying why.
 function keyStopped() {
   if (!state.keyMode || state.closed) return;
   forgetMaster();
   state.keyMode = false;
   state.signedIn = false;
-  state.me = null;
-  state.slug = null;
-  state.overview = null;
-  state.newKey = null;
-  for (const id of ['itemPanel', 'factPanel']) if ($(id)?.open) $(id).close();
+  emptyConsole();
   document.getElementById('forgetKey')?.closest('li')?.remove();
   signedOutGate(el('p', { class: 'notice notice--warn', id: 'keyStopped', tabindex: '-1',
     text: 'The master key that was in this tab no longer works and has been forgotten: it was revoked, retired by a recovery, or its owner account was deleted. Unless the account was deleted, your recovery secret gives you a new master key under "Lost your key? Recover it" below.' }));
@@ -199,9 +219,7 @@ function accountErased(receipt, { hadKey = state.keyMode } = {}) {
   state.closed = true;
   state.keyMode = false;
   state.signedIn = false;
-  state.me = null;
-  state.slug = null;
-  state.overview = null;
+  emptyConsole();
   rememberQueue('');
   document.getElementById('forgetKey')?.closest('li')?.remove();
   gate(accountErasedPage(receipt, { hadKey }));
@@ -232,7 +250,8 @@ async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {
     if (keepSheets && !changed) refreshChecks();
     if (focus) $('queueName').focus();
   } catch (e) {
-    $('queueStatus').textContent = e.message;
+    // When the session ended while this was asked, the gate says why and the console stays empty.
+    if (state.signedIn) $('queueStatus').textContent = e.message;
   }
 }
 

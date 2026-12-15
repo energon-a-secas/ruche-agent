@@ -60,6 +60,11 @@ export function initKnown() {
 
 // ── The list ──────────────────────────────────────────────────────────────────
 
+/** The session is over: the words and choices last looked up do not carry into the next one. */
+export function forgetKnown() {
+  Object.assign(filters, { q: '', status: 'all', queue: '' });
+}
+
 export async function showKnown() {
   // Rebuilt each time: the queue filter lists the queues as they are now.
   $('knownSlot').replaceChildren(filterForm(), el('p', { class: 'status-line', id: 'knownStatus', role: 'status', 'aria-live': 'polite' }), el('div', { id: 'knownList' }));

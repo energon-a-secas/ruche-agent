@@ -39,7 +39,8 @@ export async function refreshOverview({ announce = false, poll = false } = {}) {
     refreshActivity();
     if (announce) say($('queueStatus'), 'Up to date.');
   } catch (e) {
-    say($('queueStatus'), e.message, 'error');
+    // When the session ended while this was asked, the gate says why and the console stays empty.
+    if (state.signedIn) say($('queueStatus'), e.message, 'error');
   }
 }
 

@@ -64,7 +64,8 @@ function createForm() {
     if (owner) args.canPost = form.elements.canPost.checked;
     if (!owner && form.elements.name.value.trim()) args.name = form.elements.name.value.trim();
     const out = await run(form, status, () => mutation('owner:createKey', args));
-    if (!out) return;
+    // A key minted as the session ended is not kept for the next one to show.
+    if (!out || !state.signedIn) return;
     state.newKey = out;
     await showKeys();
     $('newKeyValue')?.focus();
