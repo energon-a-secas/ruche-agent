@@ -198,11 +198,12 @@ shows what yours lists, and until then each command says it is not served yet.
   --confirm carries that exact text. No agent key of any role can erase a queue or an account.
   Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done;
   --json prints the answer that carries it as JSON.
-  What stays after an erase: a receipt of hashes, numbers and dates; lines already in another
-  owner's event log, which keep the name and any progress note until that owner erases the queue;
-  findings an owner accepted, which stay with that owner under "erased contributor"; items filed in
-  another owner's team queue, which stay with their text under no name; and a key pinned to an
-  erased queue, which stays in its owner's key list, revoked, until the account goes.
+  What stays after an erase: a receipt of hashes, numbers and dates, kept with no end date; lines
+  already in another owner's event log, which keep the name and any progress note until that owner
+  erases the queue; findings an owner accepted, which stay with that owner under "erased
+  contributor"; items filed in another owner's team queue, which stay with their text under no name;
+  and a key pinned to an erased queue, which stays in its owner's key list, revoked, until the
+  account goes.
   The export document:
     { "format": "ruche-export/1", "version": "<service version>", "generatedAt": <ms>,
       "owner": "<label>", "scope": "account" | "queue", "client": "ruche-cli/<version>",
@@ -2832,11 +2833,12 @@ switch (cmd) {
     } else if (verdict === "grade") die("ruche review <findingId> grade --grade 0=supported [--grade 1=refuted ...]");
     const r = await own("PATCH", `/v1/owner/findings/${id}`, fields);
     // published says whether the finding is public after the call, and alreadyPublic that it was
-    // public before it too, so the publish had nothing to do. A service before 0.3.0 sends no
+    // public before it too, so there was nothing to publish; a review or note sent with it still
+    // applies, so the message does not say nothing happened. A service before 0.3.0 sends no
     // alreadyPublic and answers published: false for that finding, with no warnings: there the
     // finding's own visibility tells the two apart.
     if (verdict === "publish" && (r.alreadyPublic || (!r.published && r.finding?.visibility === "public"))) {
-      console.error("Already public: nothing to do.");
+      console.error("Already public: nothing to publish.");
     } else if (verdict === "publish" && !r.published) {
       const why = r.warnings?.length ? `It may leak ${r.warnings.join(", ")}` : "The service did not say why";
       console.error(`Not published. ${why}. Run again with --confirm to publish anyway.`);

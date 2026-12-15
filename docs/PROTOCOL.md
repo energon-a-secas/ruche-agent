@@ -494,12 +494,15 @@ Publishing a finding that is already public is not a move: it stays public, and 
 finding stands after the call, whatever the call asked for:
 
 - `published`: the finding is public after the call.
-- `alreadyPublic`: it was public before the call and still is. A publish had nothing to do.
+- `alreadyPublic`: it was public before the call and still is, whatever the call asked for: a
+  review, a note or a grade on a public finding answers `true` too. A repeat publish publishes
+  nothing and logs no event; a review or note sent with it still applies.
 - `warnings`: what the leak check found when it held a publish back. Empty when nothing was held
   back, so always empty when `published` is true.
 
-A deployment before 0.3.0 sends no `alreadyPublic`, and answers `published: false` with no
-warnings for a finding that was already public.
+A deployment before 0.3.0 sends no `alreadyPublic`, and its `published` meant "this call made it
+public": it answered `published: false`, with no warnings, to every call on a finding that was
+already public.
 
 ## Leases
 

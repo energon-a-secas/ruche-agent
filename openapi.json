@@ -4669,11 +4669,11 @@
           },
           "published": {
             "type": "boolean",
-            "description": "Whether the finding is public after this call. A publish the leak check held back answers false; publishing a finding that is already public answers true."
+            "description": "Whether the finding is public after this call, whatever the call asked for. A publish the leak check held back answers false; any call on a finding that is already public and stays public answers true."
           },
           "alreadyPublic": {
             "type": "boolean",
-            "description": "Whether the finding was public before this call too. Publishing it again changes nothing and logs no finding.published event. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public."
+            "description": "Whether the finding was public before this call and still is after it, whatever the call asked for: a review, a note or a grade on a public finding answers true too. Publishing it again publishes nothing and logs no finding.published event; a review or note sent with it still applies. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public."
           }
         }
       }

@@ -450,8 +450,8 @@ const ANSWERS = {
       ok: { const: true },
       finding: { type: "object", description: "The finding as the owner side sees it after this call." },
       warnings: { type: "array", items: { type: "string" }, description: "What the leak check found when it held a publish back, such as an email address or a home directory path. Empty when nothing was held back." },
-      published: { type: "boolean", description: "Whether the finding is public after this call. A publish the leak check held back answers false; publishing a finding that is already public answers true." },
-      alreadyPublic: { type: "boolean", description: "Whether the finding was public before this call too. Publishing it again changes nothing and logs no finding.published event. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public." },
+      published: { type: "boolean", description: "Whether the finding is public after this call, whatever the call asked for. A publish the leak check held back answers false; any call on a finding that is already public and stays public answers true." },
+      alreadyPublic: { type: "boolean", description: "Whether the finding was public before this call and still is after it, whatever the call asked for: a review, a note or a grade on a public finding answers true too. Publishing it again publishes nothing and logs no finding.published event; a review or note sent with it still applies. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public." },
     },
   },
 };
@@ -1428,7 +1428,7 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       const f = need(S.findingA, "A's finding");
       refused(await patch(`/v1/owner/findings/${f.id}`, ownerKey, { visibility: "public", confirm: true }), 409, "conflict", "publishing a pending finding");
     });
-    await check("publish.person", "the owner accepts and publishes, and only then is the finding public; publishing it again changes nothing", async () => {
+    await check("publish.person", "the owner accepts and publishes, and only then is the finding public; publishing it again publishes nothing new", async () => {
       const f = need(S.findingA, "A's finding");
       const j = ok(await patch(`/v1/owner/findings/${f.id}`, ownerKey, { review: "accepted", visibility: "public", confirm: true }), "PATCH /v1/owner/findings/:id");
       expect(j.finding?.review === "accepted" && j.finding.visibility === "public" && j.published === true, "the finding should be accepted and public");

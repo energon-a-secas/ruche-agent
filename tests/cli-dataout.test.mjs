@@ -748,10 +748,10 @@ test("review publish: a held-back publish exits 5 and names the hints; an alread
     assert.equal(first.code, 0, `${label}: ${first.stderr}`);
     assert.equal(JSON.parse(first.stdout).published, true);
     assert.equal(first.stderr, "", label);
-    // Publishing it again changes nothing, and the CLI says so on stderr and exits 0.
+    // Publishing it again publishes nothing new, and the CLI says so on stderr and exits 0.
     const again = await asOwner(["review", "finding_clean", "publish"]);
     assert.equal(again.code, 0, `${label}: ${again.stderr}`);
-    assert.equal(again.stderr, "Already public: nothing to do.\n", label);
+    assert.equal(again.stderr, "Already public: nothing to publish.\n", label);
     assert.equal(JSON.parse(again.stdout).finding.visibility, "public");
     // A publish the leak check holds back names what it found, and --confirm goes through.
     const held = await asOwner(["review", "finding_leaky", "publish"]);
