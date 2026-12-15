@@ -2309,6 +2309,212 @@ test("a panel the timer held back says the item has changed, and one button draw
   assert.equal(line.textContent, "");
 });
 
+// Closing a round of a standing checklist. The item is in its second round; every PATCH it is sent
+// is kept, and `answer` says what the service makes of one: by default `close`, which keeps the
+// run and starts the next, as the service does.
+function checklistItem() {
+  const it = { round: 2, rounds: [], patches: [], answer: null };
+  const detail = () => ({
+    ok: true,
+    item: {
+      ...svc.items[0], brief: "", doneWhen: "", boundaries: "", context: "", refs: [], tags: [], createdAt: 1, round: it.round,
+      steps: [{ id: "tests", text: "Run the tests", state: "done" }, { id: "deploy", text: "Deploy the branch", state: "todo" }],
+      progress: { done: 1, skipped: 0, blocked: 0, total: 2 },
+    },
+    claims: [], findings: [], rounds: it.rounds.map((r) => ({ ...r })), events: [],
+  });
+  it.close = (body) => {
+    it.rounds.unshift({ round: it.round, steps: [], progress: { done: 1, skipped: 0, blocked: 0, total: 2 }, closedAt: 1797000000000, closedBy: "maintainer!abcdefghij", note: body.roundNote ?? null });
+    it.round += 1;
+    return detail();
+  };
+  svc.more = (path, init, body) => {
+    if (path !== "/v1/owner/items/item1") return undefined;
+    if (init.method !== "PATCH") return detail();
+    it.patches.push(body);
+    return (it.answer ?? it.close)(body);
+  };
+  return it;
+}
+const roundButton = (panel) => panel.querySelectorAll("button").find((b) => /^Close round \d+ and start the next$/.test(b.textContent)) ?? null;
+const roundForm = (panel) => panelField(panel, "roundNote")?.closest("form") ?? null;
+async function openRoundForm(panel) {
+  const open = roundButton(panel);
+  open.focus();
+  pressEnter();
+  await settle();
+  return roundForm(panel);
+}
+// A press of a submit button as a browser makes it: a click on the button and, unless the button
+// is off or a handler prevented the click, a submit of its form.
+function pressSubmit(b) {
+  if (b.disabled) return;
+  const click = new Event("click", { bubbles: true });
+  click.detail = 1;
+  if (b.dispatchEvent(click)) b.closest("form").dispatchEvent(new Event("submit"));
+}
+function pressEscape(node) {
+  const down = new Event("keydown", { bubbles: true });
+  down.key = "Escape";
+  node.dispatchEvent(down);
+  return down;
+}
+
+test("closing a round asks in the panel: what it does, an optional note, and the keyboard on the note", async () => {
+  await loadConsole();
+  resetService();
+  const it = checklistItem();
+  const panel = await openItemPanel();
+  const open = roundButton(panel);
+  assert.equal(open.textContent, "Close round 2 and start the next");
+  assert.equal(roundForm(panel), null, "nothing is asked before the button is pressed");
+
+  const form = await openRoundForm(panel);
+  assert.ok(form, "pressing the button draws the form in the panel");
+  const note = panelField(form, "roundNote");
+  assert.equal(document.activeElement, note, "the keyboard goes to the note");
+  assert.match(form.textContent, /Every step goes back to "to do" and this run is kept below\./);
+  assert.match(form.textContent, /optional/i);
+  assert.deepEqual(buttons(form), ["Close round 2", "Cancel"]);
+  assert.equal(open.hidden, true, "one button closes the round at a time: the form's");
+  // The note is a textarea, no longer than the service takes (1000 characters; past that it
+  // answers too_large), and what closing does is read out with it.
+  assert.equal(note.localName, "textarea");
+  assert.equal(note.getAttribute("maxlength"), "1000");
+  const described = note.getAttribute("aria-describedby").split(" ").map((id) => $(id).textContent).join(" ");
+  assert.match(described, /Every step goes back to "to do"/);
+  // Enter in the note writes a new line and sends nothing.
+  type(note, "Shipped the branch");
+  pressEnter();
+  await settle();
+  assert.deepEqual(it.patches, []);
+  assert.equal(note.isConnected, true);
+  assert.equal(note.value, "Shipped the branch");
+  panel.close();
+});
+
+test("Escape and Cancel put the round form away, send nothing, and give the keyboard back to the button", async () => {
+  await loadConsole();
+  resetService();
+  const it = checklistItem();
+  const panel = await openItemPanel();
+  const open = roundButton(panel);
+
+  let form = await openRoundForm(panel);
+  type(panelField(form, "roundNote"), "Half a note");
+  const escape = pressEscape(panelField(form, "roundNote"));
+  assert.equal(escape.defaultPrevented, true, "the Escape is the form's: the panel around it stays open");
+  assert.equal(panel.open, true);
+  assert.equal(form.isConnected, false);
+  assert.equal(open.hidden, false);
+  assert.equal(document.activeElement, open);
+
+  // Opened again it starts empty, and Cancel does what Escape did.
+  form = await openRoundForm(panel);
+  assert.equal(panelField(form, "roundNote").value, "");
+  button(form, "Cancel").click();
+  assert.equal(form.isConnected, false);
+  assert.equal(document.activeElement, open);
+  assert.deepEqual(it.patches, []);
+  panel.close();
+});
+
+test("Close round sends newRound with the note once, keeps the button off while it waits, and draws the next round", async () => {
+  await loadConsole();
+  resetService();
+  const it = checklistItem();
+  let answer;
+  it.answer = (body) => new Promise((resolve) => { answer = () => resolve(it.close(body)); });
+  const panel = await openItemPanel();
+  const form = await openRoundForm(panel);
+  type(panelField(form, "roundNote"), "  Shipped 0.3.0 to production  ");
+  const send = button(form, "Close round 2");
+  const before = env.calls.length;
+  pressSubmit(send);
+  await settle();
+  assert.equal(send.disabled, true, "the button is off while the service answers");
+  // Pressed again, and a submit that reaches the form anyway: neither sends a second request.
+  pressSubmit(send);
+  form.dispatchEvent(new Event("submit"));
+  await settle();
+  assert.deepEqual(env.calls.slice(before).map((c) => [c.method, c.path, c.body]), [["PATCH", "/v1/owner/items/item1", { newRound: true, roundNote: "Shipped 0.3.0 to production" }]]);
+  answer();
+  await settle();
+  // The panel is drawn again from the service: the next round, and the one just closed kept.
+  assert.equal(form.isConnected, false);
+  assert.equal(roundButton(panel).textContent, "Close round 3 and start the next");
+  assert.match(panel.textContent, /Earlier rounds \(1\)/);
+  assert.match(panel.textContent, /Round 2: 1 of 2 ticked, closed .* by maintainer!abcdefghij\. Shipped 0\.3\.0 to production/);
+
+  // With no note, or only spaces, the request is newRound alone.
+  it.answer = null;
+  const next = await openRoundForm(panel);
+  type(panelField(next, "roundNote"), "   ");
+  pressSubmit(button(next, "Close round 3"));
+  await settle();
+  assert.deepEqual(it.patches.at(-1), { newRound: true });
+  assert.equal(roundButton(panel).textContent, "Close round 4 and start the next");
+  panel.close();
+});
+
+test("a round the service refuses to close keeps the note and says why in the status line", async () => {
+  await loadConsole();
+  resetService();
+  const it = checklistItem();
+  it.answer = () => ({ ok: false, error: { code: "looks_like_secret", message: "roundNote looks like it holds a secret" } });
+  const panel = await openItemPanel();
+  const form = await openRoundForm(panel);
+  const note = panelField(form, "roundNote");
+  type(note, "A note the service refuses");
+  const send = button(form, "Close round 2");
+  pressSubmit(send);
+  await settle();
+  assert.equal(it.patches.length, 1);
+  assert.equal(form.isConnected, true, "the form stays");
+  assert.equal(note.isConnected, true);
+  assert.equal(note.value, "A note the service refuses", "with the note as typed");
+  const line = form.closest("section").querySelector(".status-line");
+  assert.equal(line.textContent, "roundNote looks like it holds a secret");
+  assert.equal(line.dataset.tone, "error");
+  assert.equal(send.disabled, false, "and it can be sent again");
+  it.answer = null;
+  pressSubmit(send);
+  await settle();
+  assert.deepEqual(it.patches.at(-1), { newRound: true, roundNote: "A note the service refuses" });
+  assert.equal(form.isConnected, false);
+  assert.equal(roundButton(panel).textContent, "Close round 3 and start the next");
+  panel.close();
+});
+
+test("the timer never draws over an open round form, typed in or not, and follows the service once it is put away", async () => {
+  await loadConsole();
+  resetService();
+  checklistItem();
+  const panel = await openItemPanel();
+  const form = await openRoundForm(panel);
+  // Open with nothing typed and the keyboard elsewhere: held, as an open Edit item is.
+  keyboardOff();
+  svc.items[0].title = "Renamed while the round form is open";
+  await poll();
+  assert.equal(form.isConnected, true, "an open round form is not drawn over");
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Check the flag");
+  assert.equal(staleLine().textContent, "This item has changed since it was drawn here. Show the latest");
+  // A note typed: still held, the note as it was typed, and the line says what a redraw clears.
+  type(panelField(form, "roundNote"), "Half a note");
+  keyboardOff();
+  await poll();
+  assert.equal(form.isConnected, true);
+  assert.equal(panelField(panel, "roundNote").value, "Half a note");
+  assert.equal(staleLine().querySelector("button").textContent, "Show the latest (clears what you entered)");
+  // Put away: nothing is held, and the panel follows the service by itself again.
+  button(form, "Cancel").click();
+  keyboardOff();
+  await poll();
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Renamed while the round form is open");
+  assert.equal(staleLine().textContent, "");
+  panel.close();
+});
+
 test("the second click of a double click on a status button sets nothing", async () => {
   await loadConsole();
   resetService();
