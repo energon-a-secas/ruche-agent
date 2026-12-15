@@ -31,7 +31,7 @@ test:
 
 # What the site is made of. changelog/, status/ and protocol/ are pages of their own; openapi.json
 # is written by another generator, so a checkout that does not have it yet still builds.
-SITE = index.html console.html 404.html changelog status protocol css js favicon.svg logo.svg energon-classic-logo.png robots.txt sitemap.xml site.webmanifest _headers _redirects llms.txt openapi.json .well-known
+SITE = index.html console.html 404.html changelog status protocol css js assets favicon.svg logo.svg energon-classic-logo.png robots.txt sitemap.xml site.webmanifest _headers _redirects llms.txt openapi.json .well-known
 SITE_OPTIONAL = openapi.json
 
 # changelog/index.html comes from CHANGELOG.md; the two capability files come from one list.

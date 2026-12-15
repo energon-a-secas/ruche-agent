@@ -522,7 +522,10 @@ test("the page keeps to its content security policy and carries no em dash", () 
 const sheet = read("css/site.css").replace(/\/\*[\s\S]*?\*\//g, "");
 const tokensOf = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const DARK = tokensOf(/:root\s*\{([\s\S]*?)\n\}/.exec(sheet)[1]);
-const LIGHT = { ...DARK, ...tokensOf(/@media \(prefers-color-scheme: light\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}/.exec(sheet)[1]) };
+// The landing page is dark only since it joined the neorgon.org identity. A light block, if one
+// comes back, is checked the same way; without one the light scheme is the dark one.
+const lightBlock = /@media \(prefers-color-scheme: light\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}/.exec(sheet);
+const LIGHT = { ...DARK, ...(lightBlock ? tokensOf(lightBlock[1]) : {}) };
 
 /** A token or a colour as [r, g, b, a], following var() through the scheme's tokens. */
 function colour(value, scheme) {

@@ -7,7 +7,7 @@
   "icons": [
     { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
-  "theme_color": "#0d0b08",
-  "background_color": "#0d0b08",
+  "theme_color": "#06050f",
+  "background_color": "#06050f",
   "display": "standalone"
 }
