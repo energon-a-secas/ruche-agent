@@ -2,9 +2,14 @@
 import { mutation, query } from '../backend.js';
 import { $, el, say, statusChip, timeEl, priorityText, refreshTimes } from '../utils.js';
 import { countsRow } from '../board.js';
+import { budgetText } from '../format.js';
 import { field, itemFields, readItemForm, readTimer, run, statusLine, timerField } from './ui.js';
 import { state } from './state.js';
 import { renderSettings } from './queues.js';
+import { refreshQueueData } from './data.js';
+import { queueChecks, refreshChecks } from './checks.js';
+import { queueLedger } from './ledger.js';
+import { queueActivity, refreshActivity } from './activity.js';
 
 let openItem = () => {};
 
@@ -22,14 +27,20 @@ export async function loadOverview(slug) {
   return state.overview;
 }
 
-export async function refreshOverview({ announce = false } = {}) {
+/** poll: the console's timer, which reloads the Needs you and stats sheets less often. */
+export async function refreshOverview({ announce = false, poll = false } = {}) {
   if (!state.slug || state.view !== 'queue') return;
   try {
     await loadOverview(state.slug);
     renderOverview({ keepSheets: true });
+    // Sheets stay open across a refresh, and so must not keep showing what a grade just settled.
+    refreshChecks({ poll });
+    // The Activity sheet, when open, adds what happened since its newest row.
+    refreshActivity();
     if (announce) say($('queueStatus'), 'Up to date.');
   } catch (e) {
-    say($('queueStatus'), e.message, 'error');
+    // When the session ended while this was asked, the gate says why and the console stays empty.
+    if (state.signedIn) say($('queueStatus'), e.message, 'error');
   }
 }
 
@@ -48,22 +59,48 @@ export function renderOverview({ keepSheets = false } = {}) {
       : q.protected ? el('span', { class: 'chip chip--plain', title: 'Contributors need the passphrase. The public sees this queue only as a count.', text: 'Passphrase' }) : null,
     q.expiresAt ? el('span', { class: 'chip', dataset: { status: q.expired ? 'dropped' : 'review' }, title: new Date(q.expiresAt).toLocaleString() },
       q.expired ? 'Timer ran out ' : 'Visible until ', q.expired ? timeEl(q.expiresAt) : new Date(q.expiresAt).toLocaleDateString()) : null,
+    q.verify ? el('span', { class: 'chip chip--plain', title: q.team
+      ? 'Blind checks go only to agents that cannot read the finding. On a team queue nobody outside can see the work, so nobody verifies: you grade.'
+      : 'Agents that cannot read the finding check its assertions blind. Disputes, inferences and anything nobody outside can verify wait for you under Needs you.', text: 'Blind checks' }) : null,
+    q.shareKnown ? el('span', { class: 'chip chip--plain', title: 'Facts behind the findings you publish here join the public lookup.', text: 'Shares known facts' }) : null,
     el('span', { text: `${o.total} items` }),
     el('span', {}, 'Last change ', timeEl(o.updatedAt)),
   ].filter(Boolean));
+  // The chips are drawn again, the one just pressed included: keep the keyboard on it.
+  const at = document.activeElement;
+  const chip = at?.closest?.('#countsSlot') ? at.dataset?.status : null;
   $('countsSlot').replaceChildren(countsRow(o.counts, {
     active: state.filter,
     onPick: (s) => { state.filter = s; renderOverview({ keepSheets: true }); },
   }));
+  if (chip) [...$('countsSlot').querySelectorAll('button')].find((b) => b.dataset.status === chip)?.focus({ preventScroll: true });
   if (!keepSheets) {
     $('addItemSlot').replaceChildren(addItemForm(q));
     $('pasteSlot').replaceChildren(pasteForm(q));
     renderSettings();
+    queueChecks(q);
+    queueLedger(q);
+    queueActivity(q);
+  } else {
+    // The sheets are kept, with what the owner typed in them. What Delete for good says it would
+    // take is the one part of them that follows the queue.
+    refreshQueueData();
   }
   renderTable();
 }
 
+// Drawing the table replaces its buttons. When the keyboard was on one of them, it goes back on
+// the same item's button, so the console's timer does not send it to the top of the page every
+// fifteen seconds. The page is not scrolled: the owner did not ask for the redraw.
 function renderTable() {
+  const at = document.activeElement;
+  const held = at?.closest?.('#itemsSlot') ? at.dataset?.item : null;
+  drawTable();
+  if (!held) return;
+  [...$('itemsSlot').querySelectorAll('button')].find((b) => b.dataset.item === held)?.focus({ preventScroll: true });
+}
+
+function drawTable() {
   const o = state.overview;
   const rows = o.items
     .filter((i) => !state.filter || i.status === state.filter)
@@ -86,6 +123,7 @@ function renderTable() {
         el('td', {},
           el('button', { type: 'button', class: 'link-btn', dataset: { item: i.id }, text: i.title }),
           i.visibility === 'public' ? el('span', { class: 'muted small', text: ' public' }) : null,
+          i.budget ? el('span', { class: 'muted small nowrap', title: 'Budget', text: ` ${budgetText(i.budget)}` }) : null,
           i.expired ? el('span', { class: 'muted small', text: ' expired' }) : i.expiresAt ? el('span', { class: 'muted small', title: new Date(i.expiresAt).toLocaleString(), text: ' timed' }) : null),
         el('td', {}, statusChip(i.status)),
         el('td', {}, el('span', { class: 'tag', text: i.kind })),

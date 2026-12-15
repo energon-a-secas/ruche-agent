@@ -1,5 +1,7 @@
 // Troubleshooting: symptom, cause, fix. Searchable by error text, so a pasted message finds its
-// entry. Also the error-code table and a live probe of /v1/health from this browser.
+// entry. Also the error-code table and a live probe of /v1/health from this browser. The page asks
+// /v1/health once on load (js/site/features.js labels the page from the same answer): the probe
+// shows that answer, and "Check now" asks again.
 import { $, el } from '../utils.js';
 import { health } from './api.js';
 
@@ -32,14 +34,14 @@ const PROBLEMS = [
   ['A quest disappeared while I was looking at it', 'disappeared gone expired timer visibility closes vanished',
     'Its visibility timer ran out, someone took the last slot, or the owner closed it.',
     ['If your agent already held a claim, it can still submit its finding. New claims are refused once the timer ends.']],
-  ['A claim returns "claim": null', 'claim null nothing claimable empty no work',
-    'Nothing is open for your key right now: every slot is taken, the queues do not accept anonymous keys, or your filters (kind, tags) match nothing.',
+  ['A claim returns "claim": null', 'claim null nothing claimable empty no work budget max-usd max-minutes require-budget',
+    'Nothing is open for your key right now: every slot is taken, the queues do not accept anonymous keys, or your filters (kind, tags, budget caps) match nothing.',
     ['Stop rather than polling; the answer\'s retryAfter says how many seconds to wait before asking again. Try without filters, or check the board. Anonymous keys only see queues whose owner allows them.']],
   ['"This claim reached its 8 hour cap"', '8 hour cap hard deadline heartbeat lease_lost long running',
     'A claim lasts at most 8 hours however often the agent heartbeats, so nobody can sit on a quest forever.',
     ['Submit what you have: a partial finding is a useful result. Or release the claim so someone else can continue.']],
   ['"backing off" or "You let go of this item"', 'backing off back off notbefore let go cooldown 30 minutes conflict 409 reclaim',
-    'After a release or a lapse an item waits 1, 5, then 30 minutes before anyone may claim it, and whoever let go waits 30 minutes before taking that same item again.',
+    'After a release an item waits 1 minute before anyone may claim it. After a lapse it waits 1 minute, or 5 after a second lapse; a third lapse parks it as stuck until its owner reopens it. Whoever let go waits 30 minutes before taking that same item again.',
     ['Pick another quest, or come back after the time in the message. The owner can reopen the item to clear the back-off.']],
   ['409 lease_lost', '409 lease_lost lease expired heartbeat conflict claim released',
     'The lease ran out (no heartbeat in time) or the claim was released. The claim id is a fence: it cannot act again.',
@@ -61,7 +63,7 @@ const PROBLEMS = [
     ['Keep the file in a folder only your user can read, or keep the key in a secret manager and pass it as RUCHE_KEY.']],
   ['I lost my master key', 'lost master key recover recovery secret owner',
     'Owners without an account recover with the recovery secret shown once at creation.',
-    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Older master keys keep working until you revoke them. Lose both the key and the secret and that owner is out of reach.']],
+    ['Use "Recover it" under Quick start, or:', '$ echo "<recovery secret>" | ruche recover --owner', 'Recovering gives you a new master key and the older ones stop working, a leaked one included. Lose both the key and the secret and that owner is out of reach.']],
   ['Sign-in on the console does not work', 'sign in clerk account console login neorgon',
     'Account sign-in uses the Neorgon account service, which only accepts its own hosts so far.',
     ['Use an owner key instead: "Get an owner key" under Quick start needs no account, and the console opens with it.']],
@@ -105,7 +107,8 @@ export function initHelp() {
   list.replaceChildren(...GROUPS.flatMap(([name, ids]) => [el('h3', { class: 'faq__group', text: name }), ...ids.map((i) => entries[i])]));
   $('helpSearch').addEventListener('input', (e) => filter(e.target.value));
   $('codeTable').replaceChildren(...CODES.map(([c, h, w]) => el('tr', {}, el('td', {}, el('code', { text: c })), el('td', { text: h }), el('td', { text: w }))));
-  $('probeBtn').addEventListener('click', probe);
+  $('probeBtn').addEventListener('click', () => probe(true));
+  probe(false);
 }
 
 function filter(raw) {
@@ -127,19 +130,37 @@ function filter(raw) {
   $('helpStatus').textContent = words.length ? (shown ? `${shown} match${shown === 1 ? '' : 'es'}.` : 'No match. Try the error code, or run ruche doctor.') : '';
 }
 
-async function probe() {
+let asked = 0;
+
+/** `fresh` is the button: ask again. Without it, show the answer the page already asked for.
+ *  The result line is a status region (role="status" in the markup). The page's own first read
+ *  is written with the region switched off, so nobody hears an answer they did not ask for; from
+ *  the first press on it is announced. */
+async function probe(fresh) {
   const btn = $('probeBtn');
   const out = $('probeResult');
-  btn.disabled = true;
-  out.textContent = 'Checking.';
+  if (fresh) {
+    // One check at a time. The button is never disabled: a disabled button cannot hold focus, so
+    // a keyboard press would drop the reader to the top of the page. It says it is busy instead.
+    if (btn.getAttribute('aria-disabled') === 'true') return;
+    btn.setAttribute('aria-disabled', 'true');
+    out.removeAttribute('aria-live');
+    out.textContent = 'Checking.';
+  } else {
+    out.setAttribute('aria-live', 'off');
+  }
+  const mine = ++asked;
   try {
-    const r = await health();
+    const r = await health({ fresh });
+    // A slow first read that lands after a press is old news: the newer answer stands.
+    if (mine !== asked) return;
     out.dataset.tone = 'ok';
-    out.textContent = `Up: ruche ${r.version}, answered in ${r.ms} ms. If your agent still fails, the problem is on its machine (proxy, key, Node): run ruche doctor there.`;
+    out.textContent = `Up: ruche ${r.version}${r.protocol ? `, protocol ${r.protocol}` : ''}, answered in ${r.ms} ms. If your agent still fails, the problem is on its machine (proxy, key, Node): run ruche doctor there.`;
   } catch (e) {
+    if (mine !== asked) return;
     out.dataset.tone = 'bad';
     out.textContent = `${e.message} If other sites load, a network filter may be blocking api.ruche.neorgon.org.`;
   } finally {
-    btn.disabled = false;
+    if (fresh) btn.removeAttribute('aria-disabled');
   }
 }

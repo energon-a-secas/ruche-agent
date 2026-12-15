@@ -32,13 +32,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-      - name: No em dash characters
-        run: |
-          python3 - <<'PY'
-          import pathlib, sys
-          bad = [str(p) for p in pathlib.Path('.').rglob('*')
-                 if p.is_file() and not any(x in p.parts for x in ('node_modules', '.git', 'dist'))
-                 and not p.name.startswith('neorgon-')
-                 and chr(0x2014) in p.read_text(errors='ignore')]
-          print('\n'.join(bad)); sys.exit(1 if bad else 0)
-          PY
+      # The gate: generated files are fresh (each generator in --check mode), the channel table
+      # matches its data, no em dash in any tracked text file (vendored neorgon-* kit files are
+      # exempt), and every .mjs, and every .js under js/ and edge/src, parses as a module. The
+      # comparison of cli/ and skill/ with ruche-service is skipped here, because that repository
+      # is private and is not checked out.
+      - name: The gate (generators, em dash, syntax)
+        run: node scripts/check.mjs

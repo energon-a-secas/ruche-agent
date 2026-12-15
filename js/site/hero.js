@@ -1,4 +1,4 @@
-// The hero: live counts and the prompt builder.
+// The hero: live counts, the pulse strip and the prompt builder.
 import { $, el } from '../utils.js';
 import { KINDS, ITEM_ID, contributePrompt, queuePrompt, questPrompt, planPrompt } from './prompts.js';
 
@@ -11,7 +11,7 @@ export function initPrompt() {
     if (b) setGoal(b.dataset.goal);
   });
   tabs.addEventListener('keydown', (e) => arrowTabs(e, tabs));
-  render();
+  setGoal(state.goal);
 }
 
 /** Called by a quest card: switch the builder to that quest and bring it into view. */
@@ -22,7 +22,13 @@ export function promptForQuest({ id, ref }) {
 
 function setGoal(goal) {
   state.goal = goal;
-  for (const b of $('goalTabs').querySelectorAll('[data-goal]')) b.setAttribute('aria-selected', String(b.dataset.goal === goal));
+  // One Tab stop for the four, as the other tablists on the page have: the selected tab takes it
+  // and the arrow keys reach the rest.
+  for (const b of $('goalTabs').querySelectorAll('[data-goal]')) {
+    const on = b.dataset.goal === goal;
+    b.setAttribute('aria-selected', String(on));
+    b.setAttribute('tabindex', on ? '0' : '-1');
+  }
   render();
 }
 
@@ -63,9 +69,12 @@ function text() {
     : state.goal === 'queue' ? queuePrompt(state)
       : state.goal === 'plan' ? planPrompt(state)
         : questPrompt(state);
-  $('promptText').textContent = t;
+  const box = $('promptText');
+  // The markup ships the first prompt. The box is a live region, so the same words are not
+  // written twice: on load nothing changes and nothing is read out.
+  if (box.textContent !== t) box.textContent = t;
   const ready = state.goal !== 'quest' || ITEM_ID.test(state.id);
-  $('promptText').dataset.ready = String(ready);
+  box.dataset.ready = String(ready);
 }
 
 /** Left and right move between tabs, as a tablist should. */
@@ -84,7 +93,8 @@ export function arrowTabs(e, list) {
 /** The three hero numbers and the live line under the eyebrow. The numbers ship hidden and
  *  empty: they show only once the API has answered with something to count, so a fresh board
  *  or an unreachable API never reads as a row of zeros. */
-export function showStats({ open, queues, protectedQueues, protectedItems }) {
+export function showStats({ open, queues, protectedQueues, protectedItems, pulse }) {
+  showPulse(pulse);
   const set = (k, v) => { const n = document.querySelector(`[data-stat="${k}"]`); if (n) n.textContent = v; };
   set('open', String(open));
   set('queues', String(queues));
@@ -100,8 +110,36 @@ export function showStats({ open, queues, protectedQueues, protectedItems }) {
   $('liveLine').textContent = `Live: ${parts.join(', ')}`;
 }
 
+const PULSE = {
+  working: () => 'at work now',
+  findings24h: (n) => `finding${n === 1 ? '' : 's'} in the last day`,
+  accepted7d: () => 'accepted this week',
+};
+
+/** The quiet line under the counts: claims held now, findings in the last day, findings accepted
+ *  this week, as the `pulse` block of /v1/public/stats counts them over listed public queues. It
+ *  stays hidden unless the deployment sends all three and one of them is above zero: an older
+ *  deployment sends no pulse at all, and a row of zeros says nothing. No number here is made up. */
+export function showPulse(pulse) {
+  const strip = $('pulseStrip');
+  if (!strip) return;
+  const count = (k) => (Number.isInteger(pulse?.[k]) && pulse[k] >= 0 ? pulse[k] : null);
+  const parts = Object.fromEntries(Object.keys(PULSE).map((k) => [k, count(k)]));
+  const values = Object.values(parts);
+  if (values.includes(null) || !values.some((v) => v > 0)) {
+    strip.hidden = true;
+    return;
+  }
+  for (const li of strip.querySelectorAll('[data-pulse]')) {
+    const k = li.dataset.pulse;
+    if (k in PULSE) li.replaceChildren(el('b', { text: parts[k] }), ` ${PULSE[k](parts[k])}`);
+  }
+  strip.hidden = false;
+}
+
 /** The API did not answer: say so, and claim nothing live. */
 export function showStatsDown() {
+  showPulse(null);
   $('stats').hidden = true;
   $('livePulse').classList.add('is-off');
   $('liveLine').textContent = 'Ledger unreachable right now';

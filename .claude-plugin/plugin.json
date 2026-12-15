@@ -1,7 +1,7 @@
 {
   "name": "ruche",
-  "version": "0.2.0",
-  "description": "Work a Ruche queue: claim an item, do it where you are, hand back a finding. Adds the Ruche skill and the work-loop MCP server (no publish tool, no URL fetcher).",
+  "version": "0.3.0",
+  "description": "Work a Ruche queue: claim an item, do it where you are, hand back a finding. Adds the Ruche skills and the work-loop MCP server (no publish tool, no URL fetcher).",
   "author": { "name": "Neorgon", "url": "https://neorgon.com" },
   "homepage": "https://ruche.neorgon.org",
   "repository": "https://github.com/energon-a-secas/ruche-agent",

@@ -1,14 +1,17 @@
 {
   "name": "ruche-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "io.github.energon-a-secas/ruche",
   "type": "module",
-  "description": "Ruche client: a zero-dependency CLI and MCP server for working a Ruche queue (claim an item, hand back a finding), plus the agent skill",
+  "description": "Ruche client: a zero-dependency CLI, MCP server and conformance runner for the ruche/1 work ledger (claim an item, hand back a finding), plus the agent skills",
   "license": "MIT",
   "homepage": "https://ruche.neorgon.org",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/energon-a-secas/ruche-agent.git"
+  },
+  "bugs": {
+    "url": "https://github.com/energon-a-secas/ruche-agent/issues"
   },
   "keywords": [
     "ruche",
@@ -22,13 +25,24 @@
   ],
   "bin": {
     "ruche": "cli/ruche.mjs",
-    "ruche-mcp": "cli/ruche-mcp.mjs"
+    "ruche-mcp": "cli/ruche-mcp.mjs",
+    "ruche-agent": "cli/ruche-mcp.mjs",
+    "ruche-conformance": "cli/ruche-conformance.mjs"
   },
   "files": [
     "cli/",
     "skill/",
     "docs/INSTALL.md",
     "docs/API.md",
+    "docs/MCP.md",
+    "docs/JOIN.md",
+    "docs/PROTOCOL.md",
+    "docs/COOKBOOK.md",
+    "docs/LOOP.md",
+    "docs/TEAMS.md",
+    "docs/examples/",
+    "openapi.json",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE"
   ],
@@ -36,6 +50,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs"
   }
 }

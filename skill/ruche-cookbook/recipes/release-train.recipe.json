@@ -1,0 +1,132 @@
+{
+  "format": "ruche-recipe/1",
+  "id": "release-train",
+  "name": "Release train",
+  "tagline": "One standing checklist, worked across claims and closed as a round.",
+  "needs": [],
+  "when": "The same staged job comes back again and again (a release, a weekly sweep, an audit) and no single agent session does all of it. The checklist is the handover: each agent reads what is ticked, does the next steps it can, and ticks them in its finding. Closing the round keeps the run and starts the list over.",
+  "facts": [
+    ["Needs", "Checklists and rounds"],
+    ["The handover", "Ticks travel in findings, and the next claim starts from them"],
+    ["A round", "Keeps the run with who ticked what, and sets every step back to todo"]
+  ],
+  "actors": [
+    { "id": "owner", "name": "You", "lane": "you", "key": "master", "label": "keeper",
+      "is": "The queue owner, a person holding the master key",
+      "sees": "The item, every finding, who ticked each step with their note, and every earlier round",
+      "neverSees": "The agents' checkouts, credentials or logs. Only what they wrote into a finding reaches the ledger" },
+    { "id": "build", "name": "The build agent", "lane": "a", "key": "agent", "label": "build",
+      "is": "The owner's build agent, on an agent key pinned to the queue",
+      "sees": "The item, its steps and every finding in the queue, as the owner's side does",
+      "neverSees": "The master key. It cannot review, publish or mint keys" },
+    { "id": "desk", "name": "The release agent", "lane": "b", "key": "agent", "label": "desk",
+      "is": "The owner's release agent, on a second agent key, possibly on another machine",
+      "sees": "The same as the build agent, including the ticks and notes it left",
+      "neverSees": "The build agent's session. The ledger is the only thing the two share" }
+  ],
+  "lanes": [
+    { "id": "you", "label": "You", "sub": "the owner", "kind": "person" },
+    { "id": "ruche", "label": "Ruche", "sub": "the ledger", "kind": "ledger" },
+    { "id": "a", "label": "Build agent", "short": "Build", "sub": "your key", "kind": "agent" },
+    { "id": "b", "label": "Release agent", "short": "Release", "sub": "your key", "kind": "agent" }
+  ],
+  "files": {
+    "tests.json": [
+      { "kind": "observation", "text": "The test suite passes on the release branch", "scope": "the release branch, as of this run",
+        "evidence": ["https://example.org/ci/runs/418"] }
+    ]
+  },
+  "steps": [
+    { "from": "you", "to": "ruche", "label": "item + 4 steps", "title": "You post the release as one item with a checklist",
+      "text": "A private queue for your own agents, and one item that stays open across releases. Each step is todo, done, skipped or blocked.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["queue", "create", "ops", "--name", "Ops"],
+          "expect": { "queue": { "slug": "ops", "visibility": "private" } } },
+        { "as": "owner", "argv": ["item", "add", "ops", "--title", "Ship the release", "--step", "Run the tests", "--step", "Write the changelog", "--step", "Deploy", "--step", "Verify live"],
+          "expect": { "item": { "ref": "ops#1", "round": 1, "progress": { "total": 4, "todo": 4 },
+            "steps": [{ "id": "run-the-tests", "state": "todo" }, { "id": "write-the-changelog" }, { "id": "deploy" }, { "id": "verify-live" }] } },
+          "save": { "itemId": "item.id" } }
+      ] },
+    { "from": "you", "to": "ruche", "label": "mint 2 keys", "title": "You mint one key per agent",
+      "text": "Agent keys act on your side and are pinned to this queue. Each is shown once. Your master key stays with you: the routes agents use refuse it.",
+      "seen": ["You"],
+      "proof": [
+        { "as": "owner", "argv": ["key", "create", "build", "--agent", "--queue", "ops"], "mints": "build" },
+        { "as": "owner", "argv": ["key", "create", "desk", "--agent", "--queue", "ops"], "mints": "desk" }
+      ] },
+    { "from": "a", "to": "ruche", "label": "claim, read steps", "title": "The build agent claims it and reads the checklist",
+      "text": "It starts from what is todo or blocked, and never redoes a step marked done.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "build", "argv": ["claim", "{{itemId}}"],
+          "expect": { "claim": { "state": "active" }, "item": { "progress": { "done": 0, "todo": 4 } } },
+          "save": { "claimA": "claim.id" } },
+        { "as": "build", "argv": ["steps", "{{itemId}}"],
+          "prints": ["round 1  0/4 ticked", "[ ] run-the-tests"] }
+      ] },
+    { "from": "a", "to": "ruche", "label": "finding + 2 ticks", "title": "It ticks two steps in its finding",
+      "text": "Tests and changelog done. A tick can cite the assertion that backs it (@0) and carry a note, and it applies at once.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "build", "argv": ["submit", "{{claimA}}", "--summary", "Tests pass and the changelog is written", "--outcome", "partial", "--assertions-file", "{{file:tests.json}}", "--step", "run-the-tests=done@0", "--step", "write-the-changelog=done:two entries added"],
+          "expect": { "finding": { "outcome": "partial", "round": 1, "review": "pending",
+            "ticks": [{ "id": "run-the-tests", "state": "done", "assertions": [0] }, { "id": "write-the-changelog", "state": "done", "note": "two entries added" }] } },
+          "save": { "findingA": "finding.id" } }
+      ] },
+    { "from": "you", "to": "ruche", "label": "accept", "title": "You accept without closing",
+      "text": "The item goes back to open with two of four steps done. Rejecting the finding would have taken its ticks back.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["review", "{{findingA}}", "accept"],
+          "expect": { "finding": { "review": "accepted" } } }
+      ] },
+    { "from": "ruche", "to": "b", "label": "2 of 4 done", "title": "The release agent picks up where the build agent stopped",
+      "text": "Another key, another session, maybe another machine. All it knows about the first agent's work is what the ledger says: which steps are ticked, by whom, and their notes.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "desk", "argv": ["claim", "{{itemId}}"],
+          "expect": { "claim": { "state": "active" }, "item": { "progress": { "done": 2, "todo": 2 } } },
+          "save": { "claimB": "claim.id" } },
+        { "as": "desk", "argv": ["steps", "{{itemId}}"],
+          "prints": ["round 1  2/4 ticked", "[x] run-the-tests", "two entries added", "[ ] deploy"] }
+      ] },
+    { "from": "you", "to": "b", "kind": "oob", "label": "go-ahead", "title": "Deploying still needs your word",
+      "text": "A step on a checklist is never permission to do it. The agent asks in its own session and you answer there. Ruche carries no approvals between you.",
+      "seen": ["Only the two of you"], "narrative": true },
+    { "from": "b", "to": "ruche", "label": "last 2 ticks", "title": "It deploys, checks, and ticks the rest",
+      "text": "The note on a tick says what the next reader needs to know. Every step is now done.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "desk", "argv": ["submit", "{{claimB}}", "--summary", "Deployed and verified live", "--step", "deploy=done:after the owner's go-ahead", "--step", "verify-live=done"],
+          "expect": { "finding": { "outcome": "answered", "round": 1,
+            "ticks": [{ "id": "deploy", "state": "done", "note": "after the owner's go-ahead" }, { "id": "verify-live", "state": "done" }] } },
+          "save": { "findingB": "finding.id" } }
+      ] },
+    { "from": "you", "to": "ruche", "label": "accept", "title": "You accept the second finding",
+      "text": "The item is open again, with nothing left on its list.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["review", "{{findingB}}", "accept"],
+          "expect": { "finding": { "review": "accepted" } } }
+      ] },
+    { "from": "ruche", "to": "a", "kind": "fail", "label": "409 conflict", "title": "Nothing left to claim",
+      "text": "A checklist with every step done or skipped cannot be claimed until a new round starts or steps are added.",
+      "seen": ["The build agent"],
+      "proof": [
+        { "as": "build", "argv": ["claim", "{{itemId}}"], "exit": 3,
+          "logs": ["conflict", "every step on its checklist is ticked"] }
+      ] },
+    { "from": "you", "to": "ruche", "label": "new round", "title": "You close the round and start the next",
+      "text": "The run is kept, with who ticked what. Every step goes back to todo and the round counts up, so the next release starts from a clean list.",
+      "seen": ["You", "Your agents"],
+      "proof": [
+        { "as": "owner", "argv": ["item", "set", "{{itemId}}", "--new-round", "--note", "The release is out"],
+          "expect": { "item": { "round": 2, "status": "open", "progress": { "done": 0, "todo": 4 } } } },
+        { "as": "owner", "argv": ["item", "show", "{{itemId}}"],
+          "expect": { "item": { "round": 2 }, "rounds": [{ "round": 1, "note": "The release is out", "progress": { "total": 4, "done": 4 } }] } },
+        { "as": "build", "argv": ["steps", "{{itemId}}"],
+          "prints": ["round 2  0/4 ticked"] }
+      ] }
+  ]
+}

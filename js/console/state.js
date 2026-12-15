@@ -11,10 +11,13 @@ export const state = {
   slug: null,        // selected queue slug
   overview: null,    // owner:overview
   filter: null,      // status filter on the item table
-  view: 'queue',     // queue | keys | standing
+  view: 'queue',     // queue | keys | standing | known | reliability | data
   itemId: null,      // open item panel
   item: null,        // owner:item
   newKey: null,      // a key just minted, shown once
+  health: null,      // GET /v1/health as backend.health() reads it: what this deployment serves
+  erased: null,      // { what, receipt } of a queue just deleted, shown above the erasures list
+  closed: false,     // the owner account was deleted in this tab: the console stays on the receipt
 };
 
 export function rememberQueue(slug) {
@@ -28,4 +31,22 @@ export function lastQueue() {
 
 export function currentQueue() {
   return state.overview?.queue ?? state.me?.queues?.find((q) => q.slug === state.slug) ?? null;
+}
+
+/**
+ * Whether the deployment lists a feature in its health check. An unread, unreachable or older
+ * health lists none: what is new (export, erase) shows only on a yes.
+ */
+export function serves(feature) {
+  return Boolean(state.health?.features?.includes(feature));
+}
+
+/**
+ * Whether a part the console already had (known facts, blind verification, lending) should show.
+ * It goes out of sight only when the health check answered without the feature; when the check
+ * could not be read at all, nothing is hidden, because a missing answer is not a no.
+ */
+export function offered(feature) {
+  const h = state.health;
+  return !h?.reachable || h.features.includes(feature);
 }

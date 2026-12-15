@@ -1,16 +1,26 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
-import { configured, forgetMaster, getClient, keyMode, rememberMaster } from '../backend.js';
+import { configured, forgetMaster, getClient, keyMode, onKeyRejected, rememberMaster } from '../backend.js';
 import { getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el } from '../utils.js';
 import { state, rememberQueue } from './state.js';
-import { initQueues, loadMe, pickInitialQueue, renderQueueList } from './queues.js';
+import { initQueues, loadMe, pickInitialQueue, renderQueueList, resetNewQueue } from './queues.js';
 import { initOverview, loadOverview, renderOverview, refreshOverview, tickTimes } from './overview.js';
 import { initItemPanel, openItem, reloadItem, tickLeases } from './item.js';
 import { showKeys, showStanding } from './keys.js';
+import { initChecks, refreshChecks, showReliability } from './checks.js';
+import { forgetKnown, initKnown, showKnown } from './known.js';
+import { initLedger } from './ledger.js';
+import { initActivity, queueActivity } from './activity.js';
+import { accountErasedPage, applyFeatures, initData, loadFeatures, refreshData, showData } from './data.js';
 
 const POLL_MS = 15000;
-const VIEWS = { queue: 'queueView', keys: 'keysView', standing: 'standingView', empty: 'emptyView' };
+const VIEWS = {
+  queue: 'queueView', keys: 'keysView', standing: 'standingView', known: 'knownView', reliability: 'reliabilityView', data: 'dataView', empty: 'emptyView',
+};
+// The heading each account view moves focus to when picked from the side.
+const TITLES = { keys: 'keysTitle', standing: 'standingTitle', known: 'knownTitle', reliability: 'reliabilityTitle', data: 'dataTitle' };
+const SHOW = { keys: showKeys, standing: showStanding, known: showKnown, reliability: showReliability, data: showData };
 
 function gate(...children) {
   $('console').hidden = true;
@@ -28,6 +38,12 @@ export async function startConsole() {
   initQueues({ select: selectQueue });
   initOverview({ open: openItem });
   initItemPanel();
+  initChecks({ open: openItem });
+  initKnown();
+  initLedger();
+  initActivity({ open: openItem });
+  initData({ queueErased, accountErased });
+  onKeyRejected(keyStopped);
   $('console').addEventListener('click', (event) => {
     const b = event.target.closest('[data-view]');
     if (b) showView(b.dataset.view, { focus: true });
@@ -68,16 +84,59 @@ function addForgetButton() {
   const btn = el('button', { type: 'button', class: 'side-btn', id: 'forgetKey' }, el('span', { text: 'Forget key' }));
   btn.addEventListener('click', () => {
     forgetMaster();
+    // The last queue's address is kept on the device, not in the tab: it goes with the key.
+    rememberQueue('');
     location.reload();
   });
   document.querySelector('[aria-labelledby="accountTitle"]')?.append(el('li', {}, btn));
 }
 
+// A session that is over leaves nothing in the page. The gate only hides the console, so what the
+// console held is taken out of it: every slot (the key list and a key still on show, the tables,
+// the sheets and what was typed in them), both panels with an item's private context, the queue's
+// name and its lines, and what the console remembers of them. The next session draws all of it
+// again from what the service says then.
+function emptyConsole() {
+  for (const id of ['itemPanel', 'factPanel']) if ($(id)?.open) $(id).close();
+  Object.assign(state, { me: null, slug: null, overview: null, filter: null, itemId: null, item: null, newKey: null, erased: null });
+  for (const root of [$('console'), $('itemPanel'), $('factPanel')]) {
+    for (const node of root?.querySelectorAll('[id]') ?? []) {
+      if (/(Slot|PanelTitle|PanelStale|PanelBody)$/.test(node.id)) node.replaceChildren();
+    }
+  }
+  for (const id of ['queueList', 'queueName', 'queueMeta', 'queueStatus', 'checksBadge']) $(id)?.replaceChildren();
+  if ($('checksBadge')) $('checksBadge').hidden = true;
+  // A sheet left open would ask for its list again; the next session opens what it wants.
+  for (const sheet of $('console')?.querySelectorAll('details') ?? []) sheet.open = false;
+  // What was typed for a new queue (a passphrase, too) goes with the form; the words last looked
+  // up under Known facts and the activity log's rows are held outside the page's slots.
+  resetNewQueue();
+  forgetKnown();
+  queueActivity();
+}
+
+// The service no longer knows the master key in this tab: it was revoked (here or from another
+// device), retired by a recovery, or its owner account was deleted. Whichever call found out, the
+// session is over: the key is dropped, the timer has nothing to ask with (it runs only while
+// signed in), the console is emptied, and the tab is back at the gate with one notice saying why.
+function keyStopped() {
+  if (!state.keyMode || state.closed) return;
+  forgetMaster();
+  state.keyMode = false;
+  state.signedIn = false;
+  emptyConsole();
+  document.getElementById('forgetKey')?.closest('li')?.remove();
+  signedOutGate(el('p', { class: 'notice notice--warn', id: 'keyStopped', tabindex: '-1',
+    text: 'The master key that was in this tab no longer works and has been forgotten: it was revoked, retired by a recovery, or its owner account was deleted. Unless the account was deleted, your recovery secret gives you a new master key under "Lost your key? Recover it" below.' }));
+  $('keyStopped').focus();
+}
+
 // Signed out: the master key is the main way in; a Neorgon account is optional.
-function signedOutGate() {
+function signedOutGate(notice = null) {
   const btn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Sign in with a Neorgon account (optional)' });
   btn.addEventListener('click', (event) => NeoAuth.requireSignIn({ reason: 'Sign in to manage your Ruche queues.', invoker: event.currentTarget }));
   gate(el('div', { class: 'stack' },
+    notice,
     el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'openKeyTitle' },
       el('h2', { class: 'section__title', id: 'openKeyTitle', text: 'Open with your key' }),
       openWithKeyPanel({ onOpen: openWith })),
@@ -91,7 +150,7 @@ function signedOutGate() {
 }
 
 async function onAuth(signedIn, label) {
-  if (state.keyMode) return;
+  if (state.keyMode || state.closed) return;
   state.signedIn = signedIn;
   state.label = label || '';
   if (!signedIn) {
@@ -108,9 +167,14 @@ async function onAuth(signedIn, label) {
 }
 
 async function openConsole() {
+  // What this deployment serves decides what the console offers; the read never throws.
+  const features = loadFeatures();
+  const withKey = state.keyMode;
   try {
     await loadMe();
   } catch (e) {
+    // The key was refused as unknown: keyStopped has already put up the gate and said why.
+    if (withKey && !state.keyMode && e.code === 'unauthorized') return;
     if (state.keyMode && (e.code === 'unauthorized' || e.code === 'forbidden')) {
       forgetMaster();
       state.keyMode = false;
@@ -121,6 +185,11 @@ async function openConsole() {
     gate(el('div', { class: 'notice notice--error', text: e.message }));
     return;
   }
+  await features;
+  applyFeatures();
+  // The gate is emptied, not only hidden: a master key and a recovery secret it revealed "this one
+  // time" must not stay in the page for the rest of the session.
+  $('gate').replaceChildren();
   $('gate').hidden = true;
   $('console').hidden = false;
   const slug = state.slug || pickInitialQueue();
@@ -128,14 +197,44 @@ async function openConsole() {
   else showView('empty');
 }
 
+// A queue was deleted for good: it is gone from every list, and its receipt is under Your data.
+async function queueErased(q) {
+  if (state.slug === q.slug) {
+    state.slug = null;
+    state.overview = null;
+    state.filter = null;
+    rememberQueue('');
+  }
+  try {
+    await loadMe();
+  } catch { /* the list catches up on the next load */ }
+  showView('data', { focus: true });
+}
+
+// The owner account was deleted for good: nothing is left to manage, and a master key no longer
+// works. The console closes on the receipt.
+function accountErased(receipt, { hadKey = state.keyMode } = {}) {
+  if (hadKey) forgetMaster();
+  // Closed for good: a later sign-in event must not draw the console over the receipt.
+  state.closed = true;
+  state.keyMode = false;
+  state.signedIn = false;
+  emptyConsole();
+  rememberQueue('');
+  document.getElementById('forgetKey')?.closest('li')?.remove();
+  gate(accountErasedPage(receipt, { hadKey }));
+  $('accountErased')?.focus();
+}
+
 export function showView(view, { focus = false } = {}) {
+  // A deletion's receipt is shown once, on the view it lands on.
+  if (view !== 'data') state.erased = null;
   state.view = view;
   for (const [name, id] of Object.entries(VIEWS)) $(id).hidden = name !== view;
   document.querySelectorAll('.side-btn[data-view]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === view)));
   renderQueueList();
-  if (view === 'keys') showKeys();
-  if (view === 'standing') showStanding();
-  if (focus) $(view === 'keys' ? 'keysTitle' : view === 'standing' ? 'standingTitle' : 'queueName')?.focus();
+  SHOW[view]?.();
+  if (focus) $(TITLES[view] || 'queueName')?.focus();
 }
 
 async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {
@@ -147,20 +246,24 @@ async function selectQueue(slug, { focus = false, keepSheets = false } = {}) {
   try {
     await loadOverview(slug);
     renderOverview({ keepSheets: keepSheets && !changed });
+    // The same queue drawn again (after Save settings) keeps its sheets; reload what they show.
+    if (keepSheets && !changed) refreshChecks();
     if (focus) $('queueName').focus();
   } catch (e) {
-    $('queueStatus').textContent = e.message;
+    // When the session ended while this was asked, the gate says why and the console stays empty.
+    if (state.signedIn) $('queueStatus').textContent = e.message;
   }
 }
 
 function startPolling() {
   setInterval(() => {
     if (document.visibilityState !== 'visible' || !state.signedIn) return;
-    refreshOverview();
+    refreshOverview({ poll: true });
     reloadItem({ quiet: true });
+    refreshData({ poll: true });
   }, POLL_MS);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.signedIn) refreshOverview();
+    if (document.visibilityState === 'visible' && state.signedIn) refreshOverview({ poll: true });
   });
   setInterval(tickLeases, 1000);
   setInterval(tickTimes, 30000);
