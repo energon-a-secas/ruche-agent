@@ -10,7 +10,7 @@
 // from every other tool, without the service being asked. This endpoint never answers 401, so
 // a client is never sent looking for an authorization server that does not exist.
 
-import { createRucheMcp, createRucheApi, classify, VERSION, PROTOCOL_VERSIONS, MODERN_VERSIONS, META, RPC } from "../../cli/ruche-mcp.mjs";
+import { createRucheMcp, createRucheApi, classify, shown, VERSION, PROTOCOL_VERSIONS, MODERN_VERSIONS, META, RPC } from "../../cli/ruche-mcp.mjs";
 
 // The service takes bodies up to 64 KiB; a tool call wraps one in a JSON-RPC envelope.
 export const MAX_BODY = 128 * 1024;
@@ -163,8 +163,8 @@ export async function answerMcp(request, env, ip) {
   const params = isObject(message.params) ? message.params : {};
   const header = request.headers.get("mcp-protocol-version");
   const inBody = isObject(params._meta) ? params._meta[META.protocolVersion] : undefined;
+  // A value from the body is said back with shown(): it may be any JSON, not only a string.
   const mismatch = (detail) => rpcFail(400, id, RPC.HEADER_MISMATCH, `Header mismatch: ${detail}`, { supported: PROTOCOL_VERSIONS });
-  const shown = (value) => String(value).slice(0, 80);
   let modern = false;
 
   // initialize opens the older handshake and names its version in the body, so it has no header

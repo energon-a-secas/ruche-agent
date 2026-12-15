@@ -212,9 +212,12 @@ serves it.
 - `ruche_me` is the way back after a restart: it lists the claims the key still holds, so an
   agent can heartbeat or release them instead of letting them lapse.
 - `ruche_queues` lists the queues the key can see, each with the slug the other tools take.
-- A missing required argument, an id or slug that holds half a character (a lone surrogate) and,
-  on `ruche_add_item`, `refs` that is not a list are refused before any request is made
-  (`bad_field`).
+- A missing required argument, an argument of the wrong JSON type (a number or an object where
+  the tool takes a string, a string where it takes a whole number, anything but a list where it
+  takes a list), an id or slug that holds half a character (a lone surrogate) and arguments nested
+  too deep to send are refused before any request is made. Each is a tool error the model can
+  read (`bad_field`, naming the argument), never a JSON-RPC error. `null` counts as an argument
+  left out. What a list or an object holds, ranges and closed lists are the service's to check.
 - The harness name sent with a finding is `RUCHE_HARNESS` over stdio when set, else the name the
   client declares, else `mcp`. A `2026-07-28` client declares its name on every request. A client
   of the older revisions declares it once, in `initialize`, which the stateless HTTP endpoint

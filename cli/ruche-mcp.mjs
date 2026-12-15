@@ -53,7 +53,8 @@ const str = (description) => ({ type: "string", description });
 // character (a lone surrogate), which no URL can carry: encodeURIComponent throws on it.
 class BadField extends Error {}
 const enc = (s) => {
-  const segment = String(s ?? "");
+  if (typeof s !== "string") throw new BadField("That is not an id or a slug: it is not a string");
+  const segment = s;
   if (segment === "." || segment === "..") throw new BadField(`"${segment}" is not an id or a slug`);
   try {
     return encodeURIComponent(segment);
@@ -63,6 +64,47 @@ const enc = (s) => {
 };
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 const READ = { readOnlyHint: true };
+
+/**
+ * A value a caller sent, for a sentence that says it back: a string as it is, anything else as
+ * JSON, cut to `max` characters. It never throws, whatever the value: String() does on an object
+ * whose toString is not a function, and on a list nested too deep to walk.
+ */
+export function shown(value, max = 80) {
+  let text;
+  if (typeof value === "string") text = value;
+  else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      // Too deep to write, the one thing JSON.parse reads and JSON.stringify cannot.
+    }
+    text ??= value === undefined ? "undefined" : Array.isArray(value) ? "a list" : typeof value === "object" ? "an object" : typeof value;
+  }
+  return text.slice(0, max);
+}
+
+// What an argument of the wrong JSON type is told it must be, or null when it fits what the
+// tool's schema asks for. Only the argument itself is looked at: what a list or an object holds
+// is the service's to judge, as are ranges and closed lists.
+function mustBe(schema, value) {
+  switch (schema?.type) {
+    case "string":
+      return typeof value === "string" ? null : "a string";
+    case "integer":
+      return Number.isInteger(value) ? null : "a whole number";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value) ? null : "a number";
+    case "boolean":
+      return typeof value === "boolean" ? null : "true or false";
+    case "array":
+      return Array.isArray(value) ? null : schema.items?.type === "string" ? "a list of strings" : "a list";
+    case "object":
+      return isObject(value) ? null : "an object";
+    default:
+      return null;
+  }
+}
 
 // The planner tool, only with RUCHE_MCP_PLANNER=1 and only over stdio: the owner's own agent,
 // holding an owner key with posting, files private items from a plan it made with local access.
@@ -184,7 +226,7 @@ const TOOLS = [
       properties: { queue: str("Queue slug"), after: { type: "integer", description: "The after value from the previous call" } },
       required: ["queue"],
     },
-    run: (a, { api }) => api("GET", `/v1/queues/${enc(a.queue)}/events?${a.after === undefined ? `since=${Date.now() - 60 * 60 * 1000}` : `after=${Number(a.after)}`}`),
+    run: (a, { api }) => api("GET", `/v1/queues/${enc(a.queue)}/events?${a.after === undefined || a.after === null ? `since=${Date.now() - 60 * 60 * 1000}` : `after=${Number(a.after)}`}`),
   },
   {
     name: "ruche_next",
@@ -568,7 +610,7 @@ export function createRucheMcp({ api, planner = false, harness, version = VERSIO
 
   async function call(id, params, features, client, finish) {
     const tool = typeof params.name === "string" ? table.find((t) => t.name === params.name) : undefined;
-    if (!tool) return rpcError(id, RPC.INVALID_PARAMS, `Unknown tool: ${params.name}`);
+    if (!tool) return rpcError(id, RPC.INVALID_PARAMS, `Unknown tool: ${shown(params.name)}`);
     const args = params.arguments ?? {};
     if (!isObject(args)) return rpcError(id, RPC.INVALID_PARAMS, "arguments must be an object");
     const result = await run(tool, args, await features(), client);
@@ -590,6 +632,13 @@ export function createRucheMcp({ api, planner = false, harness, version = VERSIO
     }
     for (const name of tool.inputSchema.required ?? []) {
       if (args[name] === undefined || args[name] === null || args[name] === "") return { ok: false, error: { code: "bad_field", message: `${name} is required` } };
+    }
+    // An argument of the wrong JSON type is refused here, by name, before any request: a tool
+    // builds a path or a body from its arguments, and must not have to survive every shape.
+    for (const [name, schema] of Object.entries(shape(tool, null).inputSchema.properties)) {
+      if (args[name] === undefined || args[name] === null) continue;
+      const word = mustBe(schema, args[name]);
+      if (word) return { ok: false, error: { code: "bad_field", message: `${name} must be ${word}` } };
     }
     let result;
     try {
@@ -625,7 +674,7 @@ export function createRucheMcp({ api, planner = false, harness, version = VERSIO
 
     const rmeta = isObject(params._meta) ? params._meta : {};
     const asked = rmeta[META.protocolVersion];
-    const unsupported = (requested) => rpcError(id, RPC.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", { supported: PROTOCOL_VERSIONS, requested: String(requested) });
+    const unsupported = (requested) => rpcError(id, RPC.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", { supported: PROTOCOL_VERSIONS, requested: shown(requested) });
     let revision;
     let client = session.client;
     if (asked !== undefined) {
@@ -692,7 +741,14 @@ export function createRucheApi({ base, uuid, headers, notConfigured, notRuche, h
   return async function api(method, path, body, { auth = true } = {}) {
     const own = headers(auth);
     if (!own) return { ok: false, error: { code: "not_configured", message: notConfigured } };
-    const payload = body ? JSON.stringify({ requestId: uuid(), ...body }) : undefined;
+    let payload;
+    try {
+      payload = body ? JSON.stringify({ requestId: uuid(), ...body }) : undefined;
+    } catch {
+      // What arrived as JSON can always be written back, unless it nests deeper than the writer
+      // can follow.
+      return { ok: false, error: { code: "bad_field", message: "The arguments nest too deep to send. Nothing was sent." } };
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         const res = await (doFetch ?? fetch)(base + path, { method, headers: { ...own, "content-type": "application/json", "user-agent": userAgent }, body: payload });

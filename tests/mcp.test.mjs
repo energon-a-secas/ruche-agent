@@ -490,6 +490,169 @@ test("an id no URL can carry, or refs that is not a list, is a tool error the mo
   assert.equal(envelope(await callTool(mcp, "ruche_add_item", { queue: "demo", title: "T", refs: ["see /home/me/notes"] })).error.code, "looks_private");
 });
 
+// ── Arguments of any JSON type or shape ───────────────────────────────────────
+// Everything a JSON document can hold where a tool expects something else. None of it may come
+// back as a JSON-RPC internal error (-32603), which tells a model nothing it can act on: a wrong
+// type is a bad_field tool error, made before any request.
+const nest = (depth, wrap) => {
+  let value = wrap === "list" ? [] : { a: 1 };
+  for (let i = 1; i < depth; i++) value = wrap === "list" ? [value] : { a: value };
+  return value;
+};
+const HOSTILE = {
+  null: null,
+  zero: 0,
+  "a whole number": 42,
+  "a fraction": 1.5,
+  "a negative number": -1,
+  "a number too big to hold": JSON.parse("1e400"),
+  true: true,
+  false: false,
+  "an empty string": "",
+  "a dot": ".",
+  "two dots": "..",
+  "a space": " ",
+  "half a character": "\ud800",
+  "half a character inside a string": "a\udfffb",
+  "a long string": "x".repeat(50000),
+  "a NUL": "a\u0000b",
+  "a slash": "a/b",
+  "a query": "a?b=c#d",
+  "a newline": "a\nb",
+  "an empty list": [],
+  "a list of numbers": [1, 2],
+  "nested lists": [[["x"]]],
+  "a list of objects": [{ a: 1 }],
+  "a list of null": [null],
+  "a mixed list": [null, 1, "a", {}, []],
+  "an empty object": {},
+  "a nested object": { a: { b: { c: [1, { d: null }] } } },
+  "an object whose toString is not a function": { toString: 1 },
+  "an object with no way to a primitive": { toString: null, valueOf: null },
+  "an object whose valueOf is not a function": { valueOf: 1, toString: 2 },
+  "a list holding such an object": [{ toString: 1 }],
+  "an object with __proto__ and constructor keys": JSON.parse('{"__proto__":{"x":1},"constructor":{"prototype":1}}'),
+  "an object with a length": { length: 3 },
+  "an object shaped like a list": { 0: "a", length: 1 },
+  "lists 500 deep": nest(500, "list"),
+  // Deeper than JSON.stringify can follow: the body of a request cannot be written at all.
+  "lists 50000 deep": nest(50000, "list"),
+  "objects 50000 deep": nest(50000, "object"),
+};
+// Whether a value is of the JSON type a tool's schema asks for.
+const fits = (type, value) =>
+  ({
+    string: typeof value === "string",
+    integer: Number.isInteger(value),
+    number: typeof value === "number" && Number.isFinite(value),
+    boolean: typeof value === "boolean",
+    array: Array.isArray(value),
+    object: value !== null && typeof value === "object" && !Array.isArray(value),
+  })[type];
+const FILLED = { claimId: "c1234567", itemId: "i1234567", queue: "q", taskId: "t1234567", factId: "f1234567", summary: "s", outcome: "answered", verdict: "supported", title: "t", passphrase: "p" };
+
+test("no argument of any tool, of any JSON type or shape, is an internal error; a wrong type is a bad_field tool error", async () => {
+  // The real client of the API, so a body is written as it would be, against a stand-in fetch.
+  let requests = 0;
+  const api = createRucheApi({
+    base: "https://service.example",
+    uuid: () => "00000000-0000-4000-8000-000000000000",
+    headers: () => ({ authorization: "Bearer rk_test" }),
+    notConfigured: "no key",
+    fetch: async () => (requests++, new Response('{"ok":true}', { headers: { "content-type": "application/json" } })),
+  });
+  const mcp = createRucheMcp({ api, planner: true });
+  let calls = 0;
+  let refused = 0;
+  for (const tool of mcp.tools) {
+    const required = Object.fromEntries((tool.inputSchema.required ?? []).map((name) => [name, FILLED[name]]));
+    for (const name of [...Object.keys(tool.inputSchema.properties), "notAnArgument"]) {
+      for (const [what, value] of Object.entries(HOSTILE)) {
+        const label = `${tool.name}: ${name} given ${what}`;
+        const before = requests;
+        const a = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool.name, arguments: { ...required, [name]: value } } });
+        calls++;
+        assert.equal(a.error, undefined, `${label}: JSON-RPC ${a.error?.code} ${a.error?.message}`);
+        const result = JSON.parse(a.result.content[0].text);
+        assert.equal(a.result.isError, result.ok === false, label);
+        const type = tool.inputSchema.properties[name]?.type;
+        if (type && value !== null && !fits(type, value)) {
+          refused++;
+          assert.equal(result.error?.code, "bad_field", `${label}: ${result.error?.code ?? "sent"}`);
+          assert.ok(result.error.message.startsWith(`${name} must be `), `${label}: ${result.error.message}`);
+          assert.equal(requests, before, `${label}: a request was made`);
+        }
+        // An argument the tool takes, of the right type but too deep to write into a request.
+        if (type && what.endsWith("50000 deep")) {
+          assert.equal(result.error?.code, "bad_field", `${label}: ${result.error?.code ?? "sent"}`);
+          assert.equal(requests, before, `${label}: a request was made`);
+        }
+      }
+    }
+  }
+  assert.ok(calls > 2500 && refused > 1500, `${calls} calls, ${refused} of the wrong type`);
+  assert.ok(requests > 300, "and what fits its type still reaches the service");
+  // What a refusal says: the argument, and the type it takes.
+  const said = async (name, args) => JSON.parse((await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).result.content[0].text).error?.message;
+  assert.equal(await said("ruche_overview", { queue: { toString: 1 } }), "queue must be a string");
+  assert.equal(await said("ruche_events", { queue: "demo", after: {} }), "after must be a whole number");
+  assert.equal(await said("ruche_events", { queue: "demo", after: "7" }), "after must be a whole number");
+  assert.equal(await said("ruche_next", { maxUsd: "2" }), "maxUsd must be a number");
+  assert.equal(await said("ruche_next", { requireBudget: "yes" }), "requireBudget must be true or false");
+  assert.equal(await said("ruche_next", { kinds: "research" }), "kinds must be a list of strings");
+  assert.equal(await said("ruche_submit", { claimId: "c1", summary: "s", outcome: "answered", evidence: {} }), "evidence must be a list");
+  assert.equal(await said("ruche_submit", { claimId: "c1", summary: "s", outcome: "answered", spent: [] }), "spent must be an object");
+  assert.equal(await said("ruche_add_item", { queue: "demo", title: "T", refs: 5 }), "refs must be a list of strings");
+  assert.match(await said("ruche_submit", { claimId: "c1", summary: "s", outcome: "answered", evidence: HOSTILE["lists 50000 deep"] }), /nest too deep/);
+  // null is an argument left out, as it is for a required one.
+  requests = 0;
+  assert.equal(await said("ruche_next", { queue: null, kinds: null, leaseMinutes: null, requireBudget: null }), undefined);
+  assert.equal(await said("ruche_events", { queue: "demo", after: null }), undefined);
+  assert.equal(requests, 2);
+});
+
+test("a tools/call, tools/list or handshake whose own fields are the wrong shape is never an internal error", async () => {
+  const { api } = recorder();
+  const mcp = createRucheMcp({ api, planner: true });
+  const odd = { toString: 1 };
+  const deep = HOSTILE["lists 50000 deep"];
+  const shapes = [
+    ["arguments null", { name: "ruche_me", arguments: null }],
+    ["arguments a string", { name: "ruche_me", arguments: "x" }],
+    ["arguments a list", { name: "ruche_me", arguments: [] }],
+    ["name an object", { name: odd, arguments: {} }],
+    ["name a list", { name: ["ruche_me"], arguments: {} }],
+    ["name a deep list", { name: deep, arguments: {} }],
+    ["name null", { name: null }],
+    ["no name", {}],
+    ["_meta version an object", { name: "ruche_me", arguments: {}, _meta: { [META.protocolVersion]: odd } }],
+    ["_meta version a deep list", { name: "ruche_me", arguments: {}, _meta: { [META.protocolVersion]: deep } }],
+    ["_meta version a number", { name: "ruche_me", arguments: {}, _meta: { [META.protocolVersion]: 5 } }],
+    ["_meta client name an object", { name: "ruche_me", arguments: {}, _meta: modernMeta({ [META.clientInfo]: { name: odd } }) }],
+    ["_meta a string", { name: "ruche_me", arguments: {}, _meta: "x" }],
+    ["cursor an object", { cursor: {} }],
+    ["protocolVersion and clientInfo objects", { protocolVersion: odd, clientInfo: { name: odd } }],
+  ];
+  for (const [what, params] of shapes) {
+    for (const method of ["tools/call", "tools/list", "initialize", "server/discover", "ping"]) {
+      for (const meta of [undefined, { protocolVersion: MODERN }, { protocolVersion: odd }]) {
+        const a = await mcp.handle({ jsonrpc: "2.0", id: 1, method, params }, meta);
+        assert.notEqual(a.error?.code, RPC.INTERNAL_ERROR, `${method}, ${what}: ${a.error?.message}`);
+        // Every answer can be written: over stdio and HTTP it is one JSON document.
+        assert.doesNotThrow(() => JSON.stringify(a), `${method}, ${what}`);
+      }
+    }
+  }
+  // The refusals say what was sent, cut short, in a form that can be read.
+  const unknown = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: odd, arguments: {} } });
+  assert.deepEqual(unknown.error, { code: RPC.INVALID_PARAMS, message: 'Unknown tool: {"toString":1}' });
+  assert.equal((await callTool(mcp, "ruche_nope", {})).error.message, "Unknown tool: ruche_nope");
+  assert.ok((await callTool(mcp, "x".repeat(5000), {})).error.message.length < 120);
+  const version = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [META.protocolVersion]: odd } } });
+  assert.equal(version.error.code, RPC.UNSUPPORTED_PROTOCOL_VERSION);
+  assert.equal(version.error.data.requested, '{"toString":1}');
+});
+
 test("every tool that hands back text someone else wrote says it is data, and so do the instructions", async () => {
   const mcp = createRucheMcp({ api: recorder().api, planner: true });
   // By what the route answers. Text of others: briefs, titles, queue names and descriptions,
@@ -767,6 +930,52 @@ test("over stdio the two argument mistakes are tool errors, not internal errors"
     assert.equal(a.error, undefined, JSON.stringify(a.error));
     assert.equal(a.result.isError, true);
     assert.equal(envelope(a).error.code, "bad_field");
+  }
+});
+
+test("over stdio an argument of the wrong type, or too deep to send, is a tool error and the server goes on answering", async () => {
+  const seen = [];
+  const service = createServer((req, res) => {
+    seen.push(`${req.method} ${req.url}`);
+    req.resume();
+    req.on("end", () => res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'));
+  });
+  await new Promise((ok) => service.listen(0, "127.0.0.1", ok));
+  try {
+    const call = (id, name, args) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+    const deep = "[".repeat(50000) + "]".repeat(50000);
+    const input =
+      [
+        call(1, "ruche_overview", { queue: { toString: 1 } }),
+        call(2, "ruche_events", { queue: "demo", after: {} }),
+        call(3, "ruche_show", { itemId: [["x"]] }),
+        call(4, "ruche_heartbeat", { claimId: 42 }),
+        call(5, { toString: 1 }, {}),
+        JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/list", params: { _meta: { [META.protocolVersion]: { toString: 1 } } } }),
+        // Written by hand: a value this deep cannot be passed through JSON.stringify.
+        `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ruche_submit","arguments":{"claimId":"c1","summary":"s","outcome":"answered","evidence":${deep}}}}`,
+        `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":${deep},"arguments":{}}}`,
+        call(9, "ruche_me", {}),
+      ].join("\n") + "\n";
+    const r = await run([file], { input, env: { ...quiet, RUCHE_URL: `http://127.0.0.1:${service.address().port}`, RUCHE_KEY: "rk_test" } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stderr, "");
+    const out = answers(r.stdout);
+    assert.deepEqual(out.map((m) => m.id).sort(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const of = (id) => out.find((m) => m.id === id);
+    for (const m of out) assert.notEqual(m.error?.code, RPC.INTERNAL_ERROR, `${m.id}: ${m.error?.message}`);
+    for (const id of [1, 2, 3, 4, 7]) {
+      assert.equal(of(id).error, undefined, `${id}: ${JSON.stringify(of(id).error)}`);
+      assert.equal(of(id).result.isError, true, String(id));
+      assert.equal(envelope(of(id)).error.code, "bad_field", String(id));
+    }
+    assert.equal(of(5).error.code, RPC.INVALID_PARAMS);
+    assert.equal(of(6).error.code, RPC.UNSUPPORTED_PROTOCOL_VERSION);
+    assert.equal(of(8).error.code, RPC.INVALID_PARAMS);
+    assert.deepEqual(envelope(of(9)), { ok: true });
+    assert.deepEqual(seen, ["GET /v1/me"], "only the well-formed call reached the service");
+  } finally {
+    service.close();
   }
 });
 

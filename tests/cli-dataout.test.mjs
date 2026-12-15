@@ -755,7 +755,9 @@ test("a --request-id already used for another claim files nothing, and the CLI s
   const again = await asAgent(first);
   assert.equal(again.code, 0, again.stderr);
   assert.deepEqual([JSON.parse(again.stdout).finding.id, JSON.parse(again.stdout).replayed], ["finding_1", true]);
-  assert.equal(again.stderr, "");
+  // The claim is no longer held, so the CLI cannot tell this retry from a claim that was let go: one
+  // line says the finding was filed earlier and that this run filed nothing new.
+  assert.equal(again.stderr, "note: the finding shown was filed earlier under --request-id nightly, on item_alpha_1. This run filed nothing new: if claim_aaaaaaaa is not a claim on item_alpha_1, nothing was filed for it.\n");
 
   // The same id on another claim: the service answers with the first finding and files nothing.
   const two = await asAgent(["submit", "claim_bbbbbbbb", "--summary", "Finding for the second item", "--request-id", "nightly"]);

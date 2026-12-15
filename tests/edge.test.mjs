@@ -583,6 +583,178 @@ test("an id that is half a character is a tool error in a 200, with or without a
   assert.deepEqual(upstreamCalls(), [], "nothing was sent to the service");
 });
 
+// Everything a JSON document can hold where a tool expects something else. The endpoint is public:
+// none of it may make the Worker throw or answer 5xx.
+const HOSTILE = {
+  null: null,
+  zero: 0,
+  "a whole number": 42,
+  "a fraction": 1.5,
+  "a negative number": -1,
+  "a number too big to hold": JSON.parse("1e400"),
+  true: true,
+  false: false,
+  "an empty string": "",
+  "a dot": ".",
+  "two dots": "..",
+  "a space": " ",
+  "half a character": "\ud800",
+  "half a character inside a string": "a\udfffb",
+  "a long string": "x".repeat(50000),
+  "a NUL": "a\u0000b",
+  "a slash": "a/b",
+  "a query": "a?b=c#d",
+  "a newline": "a\nb",
+  "an empty list": [],
+  "a list of numbers": [1, 2],
+  "nested lists": [[["x"]]],
+  "a list of objects": [{ a: 1 }],
+  "a list of null": [null],
+  "a mixed list": [null, 1, "a", {}, []],
+  "an empty object": {},
+  "a nested object": { a: { b: { c: [1, { d: null }] } } },
+  "an object whose toString is not a function": { toString: 1 },
+  "an object with no way to a primitive": { toString: null, valueOf: null },
+  "an object whose valueOf is not a function": { valueOf: 1, toString: 2 },
+  "a list holding such an object": [{ toString: 1 }],
+  "an object with __proto__ and constructor keys": JSON.parse('{"__proto__":{"x":1},"constructor":{"prototype":1}}'),
+  "an object with a length": { length: 3 },
+  "an object shaped like a list": { 0: "a", length: 1 },
+  "lists 500 deep": JSON.parse("[".repeat(500) + "]".repeat(500)),
+};
+const fits = (type, value) =>
+  ({
+    string: typeof value === "string",
+    integer: Number.isInteger(value),
+    number: typeof value === "number" && Number.isFinite(value),
+    boolean: typeof value === "boolean",
+    array: Array.isArray(value),
+    object: value !== null && typeof value === "object" && !Array.isArray(value),
+  })[type];
+const FILLED = { claimId: "c1234567", itemId: "i1234567", queue: "q", taskId: "t1234567", factId: "f1234567", summary: "s", outcome: "answered", verdict: "supported", passphrase: "p" };
+// POST to /mcp and read the answer; a throw out of the Worker is reported, not raised.
+async function answered(send) {
+  try {
+    const res = await send();
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  } catch (e) {
+    return { thrown: `${e?.name}: ${e?.message}` };
+  }
+}
+
+test("no argument of any tool, of any JSON type or shape, makes the Worker throw or answer 5xx; a wrong type is a bad_field tool error", async () => {
+  const listed = (await (await post(rpc("tools/list"), { key: BEARER })).json()).result.tools;
+  assert.ok(listed.length >= 15);
+  let sent = 0;
+  let refused = 0;
+  for (const key of [BEARER, undefined]) {
+    for (const tool of listed) {
+      const required = Object.fromEntries((tool.inputSchema.required ?? []).map((name) => [name, FILLED[name]]));
+      for (const name of [...Object.keys(tool.inputSchema.properties), "notAnArgument"]) {
+        for (const [what, written] of Object.entries(HOSTILE)) {
+          const label = `${key ? "with a key" : "without a key"}, ${tool.name}: ${name} given ${what}`;
+          // What arrives is what JSON carries: a number too big to hold is written as null.
+          const value = JSON.parse(JSON.stringify(written));
+          calls.length = 0;
+          // Both eras: the older one names no tool in a header, 2026-07-28 does.
+          const legacy = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool.name, arguments: { ...required, [name]: value } } };
+          for (const send of [() => post(legacy, { key, headers: { "mcp-protocol-version": "2025-11-25" } }), () => callTool(tool.name, { ...required, [name]: value }, { key })]) {
+            const r = await answered(send);
+            sent++;
+            assert.equal(r.thrown, undefined, `${label}: thrown out of the Worker: ${r.thrown}`);
+            assert.equal(r.status, 200, `${label}: HTTP ${r.status} ${JSON.stringify(r.body?.error)}`);
+            assert.equal(r.body.error, undefined, `${label}: JSON-RPC ${r.body.error?.code} ${r.body.error?.message}`);
+            const result = envelope(r.body);
+            const type = tool.inputSchema.properties[name]?.type;
+            if (type && value !== null && !fits(type, value)) {
+              refused++;
+              assert.equal(result.error?.code, "bad_field", `${label}: ${result.error?.code ?? "sent"}`);
+              assert.ok(result.error.message.startsWith(`${name} must be `), `${label}: ${result.error.message}`);
+              assert.deepEqual(upstreamCalls(), [], `${label}: the service was asked`);
+            }
+          }
+          // Without a key nothing but ruche_open reaches the service, whatever the arguments.
+          if (!key && tool.name !== "ruche_open") assert.deepEqual(upstreamCalls(), [], `${label}: the service was asked`);
+        }
+      }
+    }
+  }
+  assert.ok(sent > 8000 && refused > 4000, `${sent} calls, ${refused} of the wrong type`);
+});
+
+test("a value too deep to write is refused as a tool error, and a message whose own fields are the wrong shape is a 4xx or a 200", async () => {
+  // Too deep for JSON.stringify to follow, so each body is written by hand; the headers come from
+  // a message of the same shape.
+  const deep = "[".repeat(50000) + "]".repeat(50000);
+  assert.ok(deep.length + 400 < MAX_BODY);
+  const raw = (name, args) => `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"${name}","arguments":${args},"_meta":${JSON.stringify(modernMeta)}}}`;
+  // name, arguments, then the refusal without a key. A list where a list belongs is only found too
+  // deep when the body is written, which a call without a key never gets to.
+  for (const [name, args, keyless] of [
+    ["ruche_submit", `{"claimId":"c1","summary":"s","outcome":"answered","evidence":${deep}}`, "not_configured"],
+    ["ruche_next", `{"kinds":${deep}}`, "not_configured"],
+    ["ruche_next", `{"tags":[${deep}]}`, "not_configured"],
+    ["ruche_overview", `{"queue":${deep}}`, "bad_field"],
+    ["ruche_heartbeat", `{"claimId":${deep}}`, "bad_field"],
+    // 1e400 is JSON, and no number a program can hold.
+    ["ruche_next", `{"leaseMinutes":1e400}`, "bad_field"],
+    ["ruche_events", `{"queue":"demo","after":1e400}`, "bad_field"],
+  ]) {
+    for (const key of [BEARER, undefined]) {
+      calls.length = 0;
+      const r = await answered(() => post(rpc("tools/call", { name, arguments: {} }), { key, raw: raw(name, args) }));
+      const label = `${name} ${args.slice(0, 30)}, ${key ? "with a key" : "without a key"}`;
+      assert.equal(r.thrown, undefined, `${label}: ${r.thrown}`);
+      assert.equal(r.status, 200, `${label}: HTTP ${r.status} ${JSON.stringify(r.body?.error)}`);
+      assert.equal(r.body.result.isError, true, label);
+      assert.equal(envelope(r.body).error.code, key ? "bad_field" : keyless, label);
+      assert.deepEqual(upstreamCalls(), [], `${label}: the service was asked`);
+    }
+  }
+
+  const odd = { toString: 1 };
+  const modernCall = { "mcp-protocol-version": MODERN, "mcp-method": "tools/call", "mcp-name": "ruche_open" };
+  const legacy = { "mcp-protocol-version": "2025-11-25" };
+  const shapes = [
+    ["the body's version an object", { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [META.protocolVersion]: odd } } }, legacy, 400],
+    ["the body's version a number", { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [META.protocolVersion]: 5 } } }, legacy, 400],
+    ["2026-07-28, name an object", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: odd, arguments: {}, _meta: modernMeta } }, modernCall, 400],
+    ["2026-07-28, name null", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: null, arguments: {}, _meta: modernMeta } }, modernCall, 400],
+    ["2026-07-28, name a list", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: ["ruche_open"], arguments: {}, _meta: modernMeta } }, modernCall, 400],
+    ["2025-11-25, name an object", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: odd, arguments: {} } }, legacy, 200],
+    ["2025-11-25, name a list", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: ["ruche_open"], arguments: {} } }, legacy, 200],
+    ["2025-11-25, arguments a list", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ruche_open", arguments: [] } }, legacy, 200],
+    ["initialize, version and client name objects", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: odd, clientInfo: { name: odd } } }, {}, 200],
+    ["params a string", { jsonrpc: "2.0", id: 1, method: "tools/call", params: "x" }, legacy, 200],
+    ["params a list", { jsonrpc: "2.0", id: 1, method: "tools/call", params: [1] }, legacy, 200],
+    ["id an object", { jsonrpc: "2.0", id: odd, method: "tools/list" }, legacy, 400],
+    ["method an object", { jsonrpc: "2.0", id: 1, method: odd }, legacy, 400],
+  ];
+  for (const [what, message, headers, status] of shapes) {
+    for (const key of [BEARER, undefined]) {
+      const r = await answered(() => post({ method: "x" }, { key, headers, raw: JSON.stringify(message) }));
+      assert.equal(r.thrown, undefined, `${what}: thrown out of the Worker: ${r.thrown}`);
+      assert.equal(r.status, status, `${what}: ${JSON.stringify(r.body)}`);
+    }
+  }
+  // A deep name, or a deep version in the body, written by hand for the same reason.
+  for (const [what, body, headers] of [
+    ["2025-11-25, name a deep list", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":${deep},"arguments":{}}}`, legacy],
+    ["2026-07-28, name a deep list", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":${deep},"arguments":{},"_meta":${JSON.stringify(modernMeta)}}}`, modernCall],
+    ["the body's version a deep list", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"${META.protocolVersion}":${deep}}}}`, legacy],
+  ]) {
+    const r = await answered(() => post({ method: "x" }, { headers, raw: body }));
+    assert.equal(r.thrown, undefined, `${what}: thrown out of the Worker: ${r.thrown}`);
+    assert.ok(r.status === 200 || r.status === 400, `${what}: HTTP ${r.status}`);
+    assert.ok(JSON.stringify(r.body).length < 2000, `${what}: the answer repeats the value`);
+  }
+  // What a mismatch says about a value that is not a string: its JSON, cut short.
+  const said = await answered(() => post({ method: "x" }, { headers: modernCall, raw: JSON.stringify(shapes[2][1]) }));
+  assert.equal(said.body.error.message, `Header mismatch: Mcp-Name header value 'ruche_open' does not match body value '{"toString":1}'`);
+  assert.deepEqual(upstreamCalls(), []);
+});
+
 test("the harness is the calling client's name, and nothing about one request reaches the next", async () => {
   await callTool("ruche_submit", { claimId: "c1", outcome: "answered", summary: "s", model: "m-1" }, { key: BEARER });
   assert.equal(upstreamCalls()[0].body.agent.harness, "edge-test");
