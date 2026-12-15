@@ -541,7 +541,8 @@ test('changelog: the generator stops on a shape it does not know', () => {
     } else {
       broken.push([ok.replace(/^(\|[^|\n]*\| )\d{4}-\d{2}-\d{2}( \|[^|\n]*\|)$/m, '$1Not shipped$2'), /marked "Not shipped" and no entry is upcoming/]);
       // A change that shipped sooner after its notice than the protocol says it would.
-      broken.push([ok.replace(new RegExp(`\\| ${SHIP_DAY} \\| ${NOTICE_DAY} \\|$`, 'm'), `| ${short} | ${NOTICE_DAY} |`), tooSoon]);
+      // The real release-day rows carry their own days, so the row shrinks its own notice to one day short.
+      broken.push([ok.replace(/^(\|[^|\n]*\| )\d{4}-\d{2}-\d{2} \| (\d{4}-\d{2}-\d{2}) \|$/m, (_, row, said) => `${row}${plusDays(said, NOTICE_DAYS - 1)} | ${said} |`), tooSoon]);
     }
     for (const [md, why] of broken) {
       assert.notEqual(md, ok, `${name}: the edit changed the file`);
