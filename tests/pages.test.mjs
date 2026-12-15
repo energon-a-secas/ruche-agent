@@ -440,7 +440,7 @@ test('changelog: the file has the shape the generator reads, and says what the p
     // package gains a command named like itself for the MCP server.
     const added = release.sections.find((x) => x.name === 'Added').items.map((i) => i.md);
     const erase = added.find((i) => i.startsWith('**Erase.**'));
-    assert.match(erase, /leaves a receipt that holds hashes, numbers and dates only\./);
+    assert.match(erase, /leaves a receipt that holds hashes, numbers and dates only, kept with no end date\./);
     assert.match(erase, /lines already in another owner's event log keep the name and any progress note until that owner erases the queue/);
     assert.match(erase, /findings an owner already accepted stay under "erased contributor"/);
     assert.match(erase, /items the identity filed in a team queue stay with their text under no name/);

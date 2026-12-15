@@ -1032,7 +1032,7 @@ test("the account deletion says what stays, and claims nothing that is untrue wh
   // does what the account's keys left with other owners.
   assert.doesNotMatch(zone, /no copy of anything/);
   assert.match(zone, /stop answering at once and their rows are removed in the background\. Ruche keeps no copy of them: export everything first/);
-  assert.match(zone, /What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners\./);
+  assert.match(zone, /What stays is a receipt of hashes, numbers and dates, kept with no end date, and what your keys left with other owners\./);
   assert.match(zone, /Lines already written in another owner's event log keep the name they were written with, and any progress note, until that owner erases the queue\./);
   assert.match(zone, /Findings another owner already accepted stay with that owner under "erased contributor"\./);
   assert.match(zone, /Items your keys filed in another owner's team queue stay with their text under no name\./);
@@ -2461,7 +2461,11 @@ test("Close round sends newRound with the note once, keeps the button off while 
   pressSubmit(send);
   form.dispatchEvent(new Event("submit"));
   await settle();
-  assert.deepEqual(env.calls.slice(before).map((c) => [c.method, c.path, c.body]), [["PATCH", "/v1/owner/items/item1", { newRound: true, roundNote: "Shipped 0.3.0 to production" }]]);
+  // One read, to make sure round 2 is still the open one, and one change.
+  assert.deepEqual(env.calls.slice(before).map((c) => [c.method, c.path, c.body]), [
+    ["GET", "/v1/owner/items/item1", undefined],
+    ["PATCH", "/v1/owner/items/item1", { newRound: true, roundNote: "Shipped 0.3.0 to production" }],
+  ]);
   answer();
   await settle();
   // The panel is drawn again from the service: the next round, and the one just closed kept.
@@ -2507,6 +2511,47 @@ test("a round the service refuses to close keeps the note and says why in the st
   assert.deepEqual(it.patches.at(-1), { newRound: true, roundNote: "A note the service refuses" });
   assert.equal(form.isConnected, false);
   assert.equal(roundButton(panel).textContent, "Close round 3 and start the next");
+  panel.close();
+});
+
+test("a round form left open after another tab closed that round sends nothing, keeps the note and says why", async () => {
+  await loadConsole();
+  resetService();
+  const it = checklistItem();
+  const panel = await openItemPanel();
+  const form = await openRoundForm(panel);
+  type(panelField(form, "roundNote"), "note for round 2");
+  // Another tab closes round 2 while the form is open. The panel is held, so it still says round 2,
+  // and closing again would close round 3 under round 2's name and with round 2's note.
+  it.close({});
+  const before = it.patches.length;
+  pressSubmit(button(form, "Close round 2"));
+  await settle();
+  assert.equal(it.patches.length, before, "nothing was sent");
+  assert.equal(form.isConnected, true);
+  assert.equal(panelField(form, "roundNote").value, "note for round 2", "the note stays as typed");
+  const line = form.closest("section").querySelector(".status-line");
+  assert.equal(line.textContent, "Round 2 is already closed: this item is in round 3 now. Nothing was sent. Show the latest to see it.");
+  assert.equal(line.dataset.tone, "error");
+  // The line in the panel's head offers the latest, and says it clears the note.
+  assert.equal(staleLine().querySelector("button").textContent, "Show the latest (clears what you entered)");
+  panel.close();
+});
+
+test("after a round is closed the keyboard is on the next round's button, and a note keeps its lines", async () => {
+  await loadConsole();
+  resetService();
+  checklistItem();
+  const panel = await openItemPanel();
+  const form = await openRoundForm(panel);
+  type(panelField(form, "roundNote"), "line one\nline two");
+  pressSubmit(button(form, "Close round 2"));
+  await settle();
+  assert.equal(form.isConnected, false);
+  assert.equal(document.activeElement, roundButton(panel), "not a node that is gone");
+  // The note is drawn in its own element, which keeps its line breaks.
+  assert.equal(panel.querySelector(".round__note").textContent, "line one\nline two");
+  assert.match(readFileSync(fileURLToPath(new URL("../css/ruche.css", import.meta.url)), "utf8"), /\.round__note\s*\{[^}]*white-space:\s*pre-line/);
   panel.close();
 });
 

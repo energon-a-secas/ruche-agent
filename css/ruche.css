@@ -313,6 +313,8 @@ dialog.panel {
 .step__text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .step__note { margin: 0; opacity: 0.8; overflow-wrap: anywhere; }
 .round { display: grid; gap: 4px; margin-top: 10px; }
+/* A round's note keeps the lines it was typed with (js/console/item.js). */
+.round__note { white-space: pre-line; }
 
 /* Quorum phase 2: what blind verification decided (js/assertions.js). The label always says the
    state in words; colour only repeats it. */

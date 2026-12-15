@@ -224,7 +224,7 @@ function editDisclosure(i) {
 function checklistSection(i, rounds) {
   if (!i.steps?.length) return null;
   const status = statusLine();
-  const close = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: `Close round ${i.round} and start the next` });
+  const close = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', dataset: { closeRound: '1' }, text: `Close round ${i.round} and start the next` });
   // Hidden while empty: the section is a grid, and an empty row would still take a gap.
   const slot = el('div', { hidden: true });
   close.addEventListener('click', (event) => {
@@ -251,7 +251,8 @@ function checklistSection(i, rounds) {
     rounds.length
       ? el('details', {}, el('summary', { text: `Earlier rounds (${rounds.length})` }),
         rounds.map((r) => el('div', { class: 'round' },
-          el('p', { class: 'small' }, `Round ${r.round}: ${r.progress.done + r.progress.skipped} of ${r.progress.total} ticked, closed `, timeEl(r.closedAt), ` by ${r.closedBy}`, r.note ? `. ${r.note}` : ''),
+          // A note may run over several lines; its own element keeps them (.round__note).
+          el('p', { class: 'small' }, `Round ${r.round}: ${r.progress.done + r.progress.skipped} of ${r.progress.total} ticked, closed `, timeEl(r.closedAt), ` by ${r.closedBy}`, r.note ? ['. ', el('span', { class: 'round__note', text: r.note })] : null),
           stepList({ steps: r.steps, progress: r.progress, round: r.round }, { title: `Round ${r.round}` }))))
       : null);
 }
@@ -296,7 +297,20 @@ function roundForm(i, status, shut) {
     if (sending) return;
     sending = true;
     const text = note.value.trim();
-    const done = await run(form, status, () => mutation('owner:updateItem', { itemId: i.id, fields: { newRound: true, roundNote: text || undefined } }), { done: `Round ${i.round} closed` });
+    const done = await run(form, status, async () => {
+      // The panel is held while this form is open, so the round it names may be over: another tab
+      // or key closed it. newRound closes whatever round is open, so sending now would close the
+      // next one under this one's number and with this one's note. Ask first, and send nothing.
+      const fresh = await query('owner:item', { itemId: i.id });
+      if (fresh?.item?.round !== i.round) {
+        if (state.itemId === i.id) {
+          state.item = fresh;
+          stale(true);
+        }
+        throw new Error(`Round ${i.round} is already closed: this item is in round ${fresh?.item?.round} now. Nothing was sent. Show the latest to see it.`);
+      }
+      return mutation('owner:updateItem', { itemId: i.id, fields: { newRound: true, roundNote: text || undefined } });
+    }, { done: `Round ${i.round} closed` });
     if (!done) {
       // Refused: the message is in the status line, and the note stays as it was typed.
       sending = false;
@@ -304,6 +318,9 @@ function roundForm(i, status, shut) {
     }
     send.disabled = true;
     await afterChange();
+    // The panel was drawn again and this form went with it: the keyboard goes to the next round's
+    // button, not to the top of the page.
+    body().querySelector('[data-close-round]')?.focus();
   });
   return form;
 }

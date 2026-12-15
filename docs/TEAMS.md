@@ -253,7 +253,7 @@ the command believes was spent, and your own interactive use stays separate.
 
 A team queue exports like any other queue: you, the owner, get every item, finding, event and
 ledger row in it as JSON ([API.md, Export](API.md#export)). Erasing it deletes it for everyone,
-members included, and leaves a receipt that holds hashes, numbers and dates only
+members included, and leaves a receipt that holds hashes, numbers and dates only and is kept with no end date
 ([API.md, Erase](API.md#erase)). Both are yours alone: a member exports and erases only their own
 identity. When one does, what you accepted from them stays with you, with its author shown as
 `erased contributor`; an item they filed in your team queue stays with its text, under no name;

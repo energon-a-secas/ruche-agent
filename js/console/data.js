@@ -355,7 +355,7 @@ function eraseQueueControl(q) {
         ' The queue stops answering at once, for you and for every agent, and its rows are removed in the background. Ruche keeps no copy: export the queue first if you want any of it.'),
       // The same words as the service's docs/DESIGN.md, "What stays": the erase revokes a key pinned
       // to the queue and takes the queue off it; the key's row goes only with the account.
-      el('p', { class: 'small muted', text: 'What stays is a receipt: a hash of the queue\'s id, where its event chain ended, dates and counts. No text and no ids. A key that was pinned to this queue stays in your key list, revoked and naming no queue, until the account goes.' }),
+      el('p', { class: 'small muted', text: 'What stays is a receipt: a hash of the queue\'s id, where its event chain ended, dates and counts, kept with no end date. No text and no ids. A key that was pinned to this queue stays in your key list, revoked and naming no queue, until the account goes.' }),
     ],
     phrase: q.slug,
     typeLabel: 'To arm, type the queue\'s address:',
@@ -386,7 +386,7 @@ function eraseAccountControl() {
           : ' Your Neorgon sign-in is not part of Ruche and stays as it is.'),
       // What an erase leaves, in the one wording every page follows (docs/DESIGN.md of the
       // service, "What stays"). An owner's keys may have worked on other owners' queues.
-      el('p', { class: 'small muted', text: 'What stays is a receipt of hashes, numbers and dates, and what your keys left with other owners. Lines already written in another owner\'s event log keep the name they were written with, and any progress note, until that owner erases the queue. Findings another owner already accepted stay with that owner under "erased contributor". Items your keys filed in another owner\'s team queue stay with their text under no name.' }),
+      el('p', { class: 'small muted', text: 'What stays is a receipt of hashes, numbers and dates, kept with no end date, and what your keys left with other owners. Lines already written in another owner\'s event log keep the name they were written with, and any progress note, until that owner erases the queue. Findings another owner already accepted stay with that owner under "erased contributor". Items your keys filed in another owner\'s team queue stay with their text under no name.' }),
     ],
     phrase: ACCOUNT_PHRASE,
     typeLabel: 'To arm, type:',
@@ -512,7 +512,7 @@ async function erasuresSection() {
   return el('section', { class: 'data-block stack stack--tight', 'aria-labelledby': 'erasuresTitle' },
     el('div', { class: 'section__header' },
       el('h3', { class: 'data-block__title', id: 'erasuresTitle', text: 'What was deleted' }), refresh),
-    el('p', { class: 'small muted', text: 'One receipt for each deletion, newest first. A receipt holds hashes, numbers and dates only.' }),
+    el('p', { class: 'small muted', text: 'One receipt for each deletion, newest first. A receipt holds hashes, numbers and dates only, and is kept with no end date.' }),
     slot, status);
 }
 

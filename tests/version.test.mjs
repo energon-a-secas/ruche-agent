@@ -404,6 +404,14 @@ test("the reference says how long an erase's receipt is kept, in the Erase secti
   assert.ok(stays.includes(RECEIPT_KEPT), "docs/API.md, What stays, does not say how long the receipt is kept");
 });
 
+// The console mirrors the service's limit on a round's note as the field's maxlength, by hand.
+test("the console's limit on a round's note is the service's", { skip: noService }, () => {
+  const console_ = /\bconst ROUND_NOTE_MAX = (\d+);/.exec(read("js/console/item.js"))?.[1];
+  const limits = /\bnote:\s*(\d+)/.exec(read("convex/lib/validate.ts", service) ?? "")?.[1];
+  assert.ok(console_ && limits, "ROUND_NOTE_MAX in js/console/item.js and LIMITS.note in the service's convex/lib/validate.ts");
+  assert.equal(console_, limits);
+});
+
 test("the service's README and DESIGN say the same about the receipt", { skip: noService }, () => {
   const readme = /\*\*Erasure\*\*: (.*?) - \*\*Agent skill/.exec(flat(read("README.md", service)))?.[1] ?? "";
   assert.ok(readme, "the service's README has no Erasure line");
