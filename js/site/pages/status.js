@@ -3,7 +3,7 @@
 // deployment does not serve yet is said to be "not served by this deployment yet", which is a
 // different thing from failing.
 import { $, el, copyText, showToast } from '../../utils.js';
-import { API, SITE_VERSION, FEATURES, NOT_SERVED, ask, summarise, publish, compareVersions, seconds } from './shell.js';
+import { API, SITE_VERSION, FEATURES, NOT_SERVED, ask, summarise, publish, compareVersions, seconds, holdAnchor } from './shell.js';
 
 const NOT_YET = `${NOT_SERVED.charAt(0).toUpperCase()}${NOT_SERVED.slice(1)}`;
 const num = (v) => (Number.isFinite(v) ? String(v) : 'not sent');
@@ -230,6 +230,8 @@ export function run() {
 
 /** Wire the page and run the first check. */
 export function start() {
+  // The cards grow when their answers arrive: a reader sent to one of them stays on it.
+  const anchor = holdAnchor();
   for (const b of document.querySelectorAll('[data-copy]')) b.hidden = false;
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-copy]');
@@ -239,7 +241,7 @@ export function start() {
   });
   const again = $('recheck');
   again.addEventListener('click', () => { if (again.getAttribute('aria-disabled') !== 'true') run(); });
-  return run();
+  return run().finally(anchor.release);
 }
 
 if ($('verdict')) start();

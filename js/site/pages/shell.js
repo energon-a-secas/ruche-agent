@@ -133,6 +133,54 @@ export async function readDeployment() {
   return { health, edge, detail: publish(summarise(health, edge)) };
 }
 
+/**
+ * Keep the place the address names under the header while a page is still writing itself.
+ *
+ * A browser scrolls to #id once, when the page loads. These pages go on writing after that: the
+ * protocol page draws most of its sections, so a link to #routes found nothing to scroll to, and
+ * an answer that arrives later changes the height of what is above the place. Until the page
+ * says it is done, or the reader touches it, every change of the body's height brings the place
+ * back to the top (the landing page does the same in js/site/main.js).
+ *
+ * Returns { land, release }. land() scrolls to the place now, for the moment a page has just
+ * drawn it; release() does that one last time and lets go. With no fragment in the address both
+ * do nothing.
+ */
+export function holdAnchor() {
+  let id = '';
+  // A fragment that is not valid percent-encoding names nothing.
+  try { id = decodeURIComponent((globalThis.location?.hash || '').slice(1)); } catch { id = ''; }
+  const place = () => (id ? document.getElementById(id) : null);
+  // A place that is in the HTML was scrolled to and focused by the browser itself. One a page
+  // draws later was not, so the first landing on it gives it the keyboard as well.
+  let late = Boolean(id) && !place();
+  let holding = Boolean(id);
+  let observer = null;
+  const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+  const quit = () => {
+    holding = false;
+    observer?.disconnect();
+    for (const type of inputs) document.removeEventListener(type, quit);
+  };
+  const land = () => {
+    const target = holding ? place() : null;
+    if (!target) return;
+    try { target.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch { target.scrollIntoView(); }
+    if (late) {
+      late = false;
+      target.focus({ preventScroll: true });
+    }
+  };
+  if (holding) {
+    for (const type of inputs) document.addEventListener(type, quit, { passive: true });
+    if ('ResizeObserver' in globalThis) {
+      observer = new ResizeObserver(land);
+      observer.observe(document.body);
+    }
+  }
+  return { land, release() { land(); quit(); } };
+}
+
 /** -1, 0 or 1 for two x.y.z versions; null when either is not one. */
 export function compareVersions(a, b) {
   if (!VERSION.test(String(a)) || !VERSION.test(String(b))) return null;

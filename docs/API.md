@@ -1286,10 +1286,17 @@ These are not breaking, and a client must tolerate them:
 
 ### The notice
 
-**No breaking change ships without a notice in the changelog first.** The notice is a dated entry
-in [CHANGELOG.md](../CHANGELOG.md), shown on the site at `https://ruche.neorgon.org/changelog/`
-from 0.3.0. It says what changes, who is affected, what to do about it, and the earliest date the
-change can ship.
+**No breaking change ships without a notice in the changelog first, and from 0.3.0 on the notice
+comes at least 30 days ahead.** The notice is an entry in [CHANGELOG.md](../CHANGELOG.md), shown
+on the site at `https://ruche.neorgon.org/changelog/` from 0.3.0. It says what changes, who is
+affected and what to do about it. From the day the site carries it, its row in the table under
+"Breaking changes and notice" names that day and the earliest day the change can ship, which is
+at least 30 days later.
+
+The 30 is one number, kept in one place: `changes.noticeDays` in `cli/ruche-conformance.mjs`.
+[PROTOCOL.md](PROTOCOL.md#changes) publishes it, and the script that writes the changelog page
+stops on a row whose days are closer together. A release that has to ship sooner changes that
+number first, so that what is published stays true.
 
 One exception, said here so that it is not a surprise: a fix for a security hole that cannot wait
 ships first, and its entry goes into the changelog the same day, marked as shipped without

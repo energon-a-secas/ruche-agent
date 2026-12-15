@@ -272,6 +272,47 @@ test("the day the thirty days are complete is written in the changelog only", ()
   assert.ok(/^## Breaking changes and notice$/m.test(read("CHANGELOG.md") ?? ""), "CHANGELOG.md has no section of that name for them to point at");
 });
 
+// How long a breaking change is announced before it ships is one number: changes.noticeDays of
+// PROTOCOL in cli/ruche-conformance.mjs. scripts/build-contract.mjs writes it into
+// docs/PROTOCOL.md, which publishes it, and scripts/build-changelog.mjs holds the rows of the
+// notice table to it. The reference and the release runbook state it too, so they are held here:
+// a runbook that left the length open, beside a protocol that promised one, let a release ship
+// inside the period it had published.
+const noticeDays = async () => (await import(new URL("../cli/ruche-conformance.mjs", import.meta.url).href)).PROTOCOL.changes.noticeDays;
+const flat = (text) => (text ?? "").replace(/\s+/g, " ");
+
+test("the notice period is one number, and the reference and the runbook state the same one", async () => {
+  const days = await noticeDays();
+  assert.ok(Number.isInteger(days) && days > 0, "changes.noticeDays is a whole number of days");
+  assert.ok(flat(read("docs/PROTOCOL.md")).includes(`A breaking change is announced at least **${days} days** before it takes effect.`), "docs/PROTOCOL.md publishes another number: run node scripts/build-contract.mjs --write");
+
+  // The reference: the notice comes that many days ahead, and says where the number lives.
+  const api = flat(read("docs/API.md"));
+  const notice = /### The notice (.*?) ### The record/.exec(api)?.[1] ?? "";
+  assert.ok(notice, "docs/API.md has no section called The notice");
+  assert.ok(notice.includes(`at least ${days} days`), `docs/API.md, The notice, does not say at least ${days} days`);
+  assert.ok(notice.includes("`changes.noticeDays`") && notice.includes("`cli/ruche-conformance.mjs`") && notice.includes("(PROTOCOL.md#changes)"), "docs/API.md, The notice, does not name where the number lives and where it is published");
+  assert.match(notice, /the earliest day the change can ship/);
+
+  // The runbook: step 3 is that long, and shipping sooner starts with the number.
+  const launch = read("docs/LAUNCH.md") ?? "";
+  const step3 = /^\| 3 \| The notice period \| (.+) \|$/m.exec(launch)?.[1] ?? "";
+  assert.ok(step3, "docs/LAUNCH.md has no step 3 called The notice period");
+  assert.ok(step3.includes(`At least ${days} days`), `docs/LAUNCH.md step 3 does not say at least ${days} days`);
+  assert.ok(step3.includes("`noticeDays`") && step3.includes("`cli/ruche-conformance.mjs`") && step3.includes("(PROTOCOL.md#changes)"), "docs/LAUNCH.md step 3 does not name where the number lives and where it is published");
+  assert.match(step3, /Shipping sooner means the owner changes `noticeDays` first/);
+  assert.doesNotMatch(flat(launch), /The owner chooses how long/, "docs/LAUNCH.md still leaves the length open");
+
+  // What is written into the notice table, and when: the day the site goes live (step 2) each
+  // row gets the day it was announced and the earliest day it can ship; the day the service is
+  // out (step 5) the day it shipped. The words are the ones scripts/build-changelog.mjs reads.
+  const text = flat(launch);
+  assert.match(/^\| 2 \| (.+?) \|/m.exec(launch)?.[1] ?? "", /^Give the notice its day \(below\), then deploy the site from `main`/);
+  assert.ok(text.includes("`Here, from the day this page goes live`") && text.includes("`Not shipped; earliest YYYY-MM-DD`"), "docs/LAUNCH.md does not say what to write in the two cells the day the site goes live");
+  assert.ok(text.includes(`the announced day plus ${days} days`), "docs/LAUNCH.md does not say how the earliest day is counted");
+  assert.doesNotMatch(text, /gets its two dates/, "docs/LAUNCH.md still dates both cells on release day; the announced day is written on the day the site goes live");
+});
+
 // A registry client starts an npm entry of server.json with `npx <identifier>`. With several
 // bins, npx runs the one named after the package and stops with "could not determine executable
 // to run" when there is none (docs.npmjs.com/cli/v11/commands/npx, read 2026-12-14). So the
@@ -325,4 +366,25 @@ test("the service's VERSION constant is the same number", { skip: noService }, (
 
 test("the service's package.json carries the same number", { skip: noService }, () => {
   assert.equal(json("package.json", service)?.version, VERSION, `${basename(service)}/package.json version`);
+});
+
+// The service's release checklist is worked step by step by an agent, so it has to say the same
+// length as the runbook, and to give the notice its day before the site goes out.
+test("the service's release checklist keeps the same notice period", { skip: noService }, async () => {
+  const days = await noticeDays();
+  const steps = json("docs/release-plan.json", service)?.items?.[0]?.steps ?? [];
+  const ids = steps.map((x) => x.id);
+  const of = (id) => steps.find((x) => x.id === id)?.text ?? "";
+  assert.ok(of("notice").includes(`at least ${days} days`), `the notice step does not say at least ${days} days`);
+  assert.ok(of("notice").includes("noticeDays"), "the notice step does not name the number");
+  assert.match(of("notice"), /To ship sooner the owner changes noticeDays first/);
+  assert.doesNotMatch(steps.map((x) => x.text).join(" "), /as long as the owner chose|The length is the owner's decision/, "the checklist still leaves the length open");
+  // The rows get their day before the site that shows them is deployed, and the service is merged
+  // only after the period.
+  assert.ok(ids.includes("notice-day"), "the checklist has no step that gives the notice its day");
+  assert.ok(ids.indexOf("merge-public") < ids.indexOf("notice-day") && ids.indexOf("notice-day") < ids.indexOf("deploy-site"), "the notice gets its day after the merge and before the site is deployed");
+  assert.ok(ids.indexOf("deploy-site") < ids.indexOf("notice") && ids.indexOf("notice") < ids.indexOf("merge"), "the notice period sits between the site and the service");
+  assert.ok(of("notice-day").includes("Not shipped; earliest YYYY-MM-DD") && of("notice-day").includes("Announced"), "the step does not say what to write");
+  assert.match(of("changelog-date"), /Shipped cell becomes the day it shipped/);
+  assert.doesNotMatch(of("changelog-date"), /gets its two dates/);
 });

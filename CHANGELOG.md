@@ -19,10 +19,13 @@ feature:<id> at the end of a list item ties it to a feature the deployment repor
 can label it from the live answer.
 
 While a release is upcoming, each item of its Breaking list has a row of its own in the table,
-with "Not shipped" in the Shipped column. When the release ships, its heading becomes a dated
-entry in the form "## YYYY-MM-DD Ruche 0.3.0: a few words", and in the same edit those rows get
-the day the change shipped and, under Announced, the day the notice went live. The script stops
-when only half of that edit was made.
+with "Not shipped" in the Shipped column. The day the site that carries the notice goes live,
+each of those rows gets that day under Announced, as YYYY-MM-DD, and its Shipped cell becomes
+"Not shipped; earliest YYYY-MM-DD": the announced day plus the notice period, the number of days
+docs/PROTOCOL.md publishes. When the release ships, its heading becomes a dated entry in the
+form "## YYYY-MM-DD Ruche 0.3.0: a few words", and in the same edit the Shipped cell of those
+rows becomes the day the change shipped. The script stops when only half of either edit was
+made, and on two days that are closer together than the notice period.
 -->
 
 ## 0.3.0 (upcoming, not released)
@@ -51,6 +54,7 @@ What the service has to serve is live once the deployment answers `"version":"0.
 
 - **One version number.** Service, client and site are all 0.3.0. The service reported 0.1.0 through every earlier release, so its number did not say what was deployed.
 - **`--lease` takes a number above zero.** The client stops before any request when `--lease` is given no value, or one that is not a number of minutes above zero. Until now a bare `--lease` claimed with a one minute lease, and a word was sent as no lease at all. This is in the client only; the service is unchanged.
+- **A flag can be written `--name=value`.** The client reads `--lease=45` the way it reads `--lease 45`, splitting at the first equals sign. Until now a flag written that way was dropped without a word. This is in the client only; the service is unchanged.
 - **Discovery files come from one source.** `agents.json` and `agents.txt` are generated together and now declare health, status, the OpenAPI document, the remote MCP endpoint and the keyed routes an agent uses, each with the feature it needs.
 
 ### Breaking
