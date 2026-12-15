@@ -190,15 +190,19 @@ shows what yours lists, and until then each command says it is not served yet.
   ruche erase me [--confirm "erase my identity"] [--json]
                                         erase an anonymous identity (name!trip): reads its trip
                                         secret from the config file, never from a flag. Pending and
-                                        rejected findings go; accepted ones stay with the owner who
-                                        accepted them, their author shown as an erased contributor.
-                                        An identity backed by an account is erased in the console
+                                        rejected findings go. An identity backed by an account is
+                                        erased in the console
   ruche erase status [--json]           your erasure receipts, newest first
   Erasing cannot be undone, so each erase asks you to type the queue's slug, or the phrase
   "erase my account" or "erase my identity", on a terminal. Without a terminal it refuses, unless
   --confirm carries that exact text. No agent key of any role can erase a queue or an account.
   Rows go in batches: the receipt (hashes, counts and dates, never text) shows when it is done;
   --json prints the answer that carries it as JSON.
+  What stays after an erase: a receipt of hashes, numbers and dates; lines already in another
+  owner's event log, which keep the name and any progress note until that owner erases the queue;
+  findings an owner accepted, which stay with that owner under "erased contributor"; items filed in
+  another owner's team queue, which stay with their text under no name; and a key pinned to an
+  erased queue, which stays in its owner's key list, revoked, until the account goes.
   The export document:
     { "format": "ruche-export/1", "version": "<service version>", "generatedAt": <ms>,
       "owner": "<label>", "scope": "account" | "queue", "client": "ruche-cli/<version>",
@@ -878,6 +882,9 @@ async function printFiled(r, { requestId }, { claimId, itemId }) {
     die(`--request-id ${requestId} was already used for another claim: ${earlier}.\nNothing was filed for ${tty(claimId)}, which is still open. Use one id per claim: ${again}.`, 3);
   }
   if (!me.ok) console.error(`note: the server answered with a finding it had already filed under --request-id ${requestId}. Whether that was for this claim could not be checked (${me.error.code}: ${me.error.message}); \`ruche me\` lists the claim if it is still open.`);
+  // The claim is not held: it was submitted (a retry, the flag's purpose) or let go (released, or
+  // its lease lapsed). A finding does not name its claim, so the two look the same from here.
+  else console.error(`note: the finding shown was filed earlier under --request-id ${requestId}, on ${short(r.finding?.itemId, 80)}. This run filed nothing new: if ${tty(claimId)} is not a claim on ${short(r.finding?.itemId, 80)}, nothing was filed for it.`);
   out(r);
 }
 
@@ -2594,7 +2601,7 @@ async function eraseCommand() {
     if (!slug || pos.length > 2) die(`ruche erase queue <slug> [--confirm <slug>]${pos.length > 2 ? "\n(quote the --confirm text when it has spaces)" : ""}`);
     if (!SLUG_RE.test(slug)) die(`${JSON.stringify(slug)} is not a queue slug`);
     if (!ownerKey()) die(NO_OWNER_KEY);
-    await typedConfirmation(slug, `This erases the queue ${slug} for good: its items, findings, events and everything else it holds.\nIt cannot be undone. \`ruche export --queue ${slug} --out <file>\` keeps a copy first.`);
+    await typedConfirmation(slug, `This erases the queue ${slug} for good: its items, findings, events and everything else it holds.\nWhat stays: a receipt of hashes, numbers and dates, and a key pinned to it stays in your key list, revoked and naming no queue, until the account goes.\nIt cannot be undone. \`ruche export --queue ${slug} --out <file>\` keeps a copy first.`);
     const r = await call("POST", `/v1/owner/queues/${slug}/erase`, { confirm: slug }, { owner: true, soft: true, exact: true });
     if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} \`ruche erase status\` lists a receipt if it did.` : r.error.code === "not_found" ? "If this queue was erased a moment ago, `ruche erase status` lists the receipt." : undefined);
     return flags.json ? out(r) : printReceipt(r.receipt, `Erasing the queue ${slug}: it answers not_found from now on.`);
@@ -2602,7 +2609,7 @@ async function eraseCommand() {
   if (what === "owner") {
     if (pos.length > 1) die(`${usage}\n(quote the --confirm text when it has spaces)`);
     if (!ownerKey()) die(NO_OWNER_KEY);
-    await typedConfirmation(ERASE_PHRASE.owner, "This erases every queue of this owner for good, then its keys, standing, reliability records and private facts.\nThe master key stops working. It cannot be undone. `ruche export --out <file>` keeps a copy first.");
+    await typedConfirmation(ERASE_PHRASE.owner, "This erases every queue of this owner for good, then its keys, standing, reliability records and private facts.\nWhat stays: a receipt of hashes, numbers and dates, and what this owner's keys left with others: lines already in another owner's event log keep the name and any progress note until that owner erases the queue, findings an owner accepted stay with that owner under \"erased contributor\", and items filed in another owner's team queue stay with their text under no name.\nThe master key stops working. It cannot be undone. `ruche export --out <file>` keeps a copy first.");
     const r = await call("POST", "/v1/owner/erase", { confirm: ERASE_PHRASE.owner }, { owner: true, soft: true, exact: true });
     if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, the master key no longer works.` : undefined);
     if (flags.json) return out(r);
@@ -2617,7 +2624,7 @@ async function eraseCommand() {
     if (typeof tripSecret !== "string" || !tripSecret) {
       die(`No trip secret in ${CONFIG_FILE}, so there is nothing here that proves the identity is yours.\nOnly an anonymous identity (name!trip) can be erased with its key, from the machine that ran \`ruche register\`: the secret is read from that file, never from a flag. An identity backed by an account is erased in the console.`);
     }
-    await typedConfirmation(ERASE_PHRASE.me, "This erases the identity behind your key for good: its claims are released, its pending and rejected findings deleted, its unlocks and standing removed, and every key of the trip deleted.\nFindings an owner accepted stay with that owner, their author shown as an erased contributor. It cannot be undone. `ruche export --me --out <file>` keeps a copy first.");
+    await typedConfirmation(ERASE_PHRASE.me, "This erases the identity behind your key for good: its claims are released, its pending and rejected findings deleted, its unlocks and standing removed, and every key of the trip deleted.\nWhat stays: a receipt of hashes, numbers and dates; lines already in another owner's event log keep the name and any progress note until that owner erases the queue, findings an owner accepted stay with that owner under \"erased contributor\", and items filed in another owner's team queue stay with their text under no name.\nIt cannot be undone. `ruche export --me --out <file>` keeps a copy first.");
     const r = await call("POST", "/v1/me/erase", { confirm: ERASE_PHRASE.me, tripSecret }, { soft: true, exact: true });
     if (!r.ok) await refused(r, r.status === 0 ? `${NO_ANSWER} If it did, this key no longer works.` : undefined);
     if (flags.json) return out(r);
