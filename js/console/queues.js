@@ -7,9 +7,14 @@ import { queueData } from './data.js';
 
 let onSelect = () => {};
 
+/** The New queue form as a new one, with nothing typed in it: at the start, and when a session ends. */
+export function resetNewQueue() {
+  $('newQueueSlot').replaceChildren(newQueueForm());
+}
+
 export function initQueues({ select }) {
   onSelect = select;
-  $('newQueueSlot').replaceChildren(newQueueForm());
+  resetNewQueue();
   $('queueList').addEventListener('click', (event) => {
     const btn = event.target.closest('[data-slug]');
     if (btn) onSelect(btn.dataset.slug, { focus: true });

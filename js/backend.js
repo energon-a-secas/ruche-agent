@@ -192,6 +192,10 @@ async function ownerHttp(name, args) {
     if (e?.code === 'unauthorized' && key === masterKey()) keyRejected(e);
     throw e;
   }
+  // What a read answered for a key the tab no longer holds is not handed on: the session it was
+  // asked in is over, and nothing of it is drawn or kept. The answer to a change is, because the
+  // owner asked for the change and its receipt is theirs.
+  if (method === 'GET' && key !== masterKey()) throw new RuchError('stale', 'That answer was for a key this tab no longer holds.');
   delete r.ok;
   return pick(r);
 }

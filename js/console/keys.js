@@ -1,9 +1,10 @@
 // Keys: list, mint (shown once), revoke. And the contributors' standing.
-import { mutation, query } from '../backend.js';
+import { keyMode, masterKey, mutation, query } from '../backend.js';
 import { $, el, say, timeEl, copyText, showToast } from '../utils.js';
 import { identityMark } from '../board.js';
 import { field, run, statusLine } from './ui.js';
 import { state } from './state.js';
+import { ignoreRepeats, twoStep } from './twostep.js';
 
 export async function showKeys() {
   const slot = $('keysSlot');
@@ -63,7 +64,8 @@ function createForm() {
     if (owner) args.canPost = form.elements.canPost.checked;
     if (!owner && form.elements.name.value.trim()) args.name = form.elements.name.value.trim();
     const out = await run(form, status, () => mutation('owner:createKey', args));
-    if (!out) return;
+    // A key minted as the session ended is not kept for the next one to show.
+    if (!out || !state.signedIn) return;
     state.newKey = out;
     await showKeys();
     $('newKeyValue')?.focus();
@@ -94,38 +96,48 @@ function keyTable(keys) {
 // How long an armed Revoke waits for its second press before it goes back.
 export const arming = { ms: 10000 };
 
+// Whether a row is the master key this tab is running on. A key's prefix is how it starts, and an
+// owner may hold more than one master key (a recovery that kept the others), so the role alone
+// does not say which one is here.
+const ownKey = (k) => keyMode() && k.master === true && typeof k.prefix === 'string' && k.prefix.length > 3 && masterKey().startsWith(k.prefix);
+
 function revokeButton(k, status) {
   const b = el('button', { type: 'button', class: 'btn btn--secondary btn--sm key-revoke', text: 'Revoke', 'aria-label': `Revoke ${k.label}` });
+  const gate = twoStep(b);
   let timer = null;
   // True from the second press until the service has answered.
   let sent = false;
   const disarm = (why) => {
     clearTimeout(timer);
     timer = null;
-    if (b.dataset.armed !== '1' || sent) return;
-    delete b.dataset.armed;
+    if (!gate.armed || sent) return;
+    gate.disarm();
     b.className = 'btn btn--secondary btn--sm key-revoke';
     b.textContent = 'Revoke';
     b.setAttribute('aria-label', `Revoke ${k.label}`);
     if (why) say(status, why);
   };
-  // Two presses means two decisions: a held Enter key repeats, and the second click of a double
-  // click arrives on its own. Neither counts as the second press.
-  b.addEventListener('keydown', (event) => { if (event.repeat) event.preventDefault(); });
+  // Two presses means two decisions. A held key that repeats, the later clicks of a double click
+  // and any press that comes straight after the arming one are not the second (twostep.js).
+  ignoreRepeats(b);
   // An armed button nobody presses again goes back: when focus leaves it, or after a while.
   b.addEventListener('blur', () => disarm('Disarmed. Nothing was revoked.'));
   b.addEventListener('click', async (event) => {
     // The first press arms, the second revokes.
-    if (b.dataset.armed !== '1') {
-      b.dataset.armed = '1';
+    if (!gate.armed) {
+      gate.arm();
       b.className = 'btn btn--danger btn--sm key-revoke';
       b.textContent = 'Confirm revoke';
       b.setAttribute('aria-label', `Confirm: revoke ${k.label}`);
-      say(status, `Press again within ${Math.round(arming.ms / 1000)} seconds to revoke ${k.label}. Agents using it stop at once.`);
+      const own = ownKey(k);
+      // A master key is only ever made from the recovery secret (POST /v1/owners/register), and
+      // the console goes back to its gate the moment the key in the tab stops working.
+      say(status, `Press again within ${Math.round(arming.ms / 1000)} seconds to revoke ${k.label}. Agents using it stop at once.${own
+        ? ' This is the key this tab is using: the console here closes when it is revoked, and only your recovery secret gives you a new master key.' : ''}`, own ? 'warn' : 'info');
       timer = setTimeout(() => disarm('Disarmed: it was not pressed again. Nothing was revoked.'), arming.ms);
       return;
     }
-    if (event.detail > 1 || sent) return;
+    if (!gate.confirms(event) || sent) return;
     sent = true;
     clearTimeout(timer);
     const out = await run(b, status, () => mutation('owner:revokeKey', { keyId: k.id }), { done: 'Key revoked' });

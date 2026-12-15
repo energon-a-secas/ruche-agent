@@ -11,17 +11,39 @@ import { state } from './state.js';
 import { refreshOverview } from './overview.js';
 
 const panel = () => $('itemPanel');
+const body = () => $('itemPanelBody');
+const staleLine = () => $('itemPanelStale');
 // Which item the panel was opened on, and from what: read when it closes.
 let opened = null;
+// The answer the panel's body was last drawn from, as text: what a later answer is compared with.
+let drawn = null;
 const there = (node) => Boolean(node?.isConnected && node.getClientRects().length);
+const within = (node, root) => {
+  for (let n = node; n; n = n.parentNode) if (n === root) return true;
+  return false;
+};
 
 export function initItemPanel() {
   bindDialog(panel(), $('itemsSlot'));
+  // The line that says the panel is behind: its one button draws what the timer last fetched.
+  staleLine().addEventListener('click', (event) => {
+    if (!event.target.closest('button') || !state.item) return;
+    renderItem();
+    // The button is gone with the line. The keyboard goes to the panel's title, not to the page.
+    const title = $('itemPanelTitle');
+    title.setAttribute('tabindex', '-1');
+    title.focus();
+  });
+  $('itemPanelTitle').addEventListener('blur', (event) => event.currentTarget.removeAttribute('tabindex'));
+  // What the button would clear changes as the owner types.
+  for (const type of ['input', 'change']) body().addEventListener(type, () => stale(Boolean(staleLine().firstChild)));
   panel().addEventListener('close', () => {
     const was = opened;
     opened = null;
     state.itemId = null;
     state.item = null;
+    drawn = null;
+    stale(false);
     // The dialog gives focus back to the button it came from. Every action in the panel, and the
     // console's timer, draw the list behind it again, and then that button is gone and the focus
     // is at the top of the page. Go to the same item's row, or to the queue's heading.
@@ -45,28 +67,73 @@ export async function openItem(id, opener, { findingId = null } = {}) {
   card?.focus({ preventScroll: true });
 }
 
-// What the timer's reload must not draw over: an open edit form, a field that has the keyboard,
-// and words typed into a field and not yet sent. Every field in the panel is made by field() in
-// ui.js, which records what it was drawn with as its default.
-function inUse() {
-  const p = panel();
-  if (p.querySelector('[data-editing]')) return true;
+// The timer's reload has two duties. It never draws over what the owner is in the middle of, and
+// it never leaves the panel silently behind the service.
+
+// Whether a field holds something other than what it was drawn with: words typed, a box ticked,
+// another choice in a list. Every field here is made by field() in ui.js, which records what it
+// was drawn with as its default; a list with no choice marked shows its first.
+function changed(f) {
+  if (f.localName === 'select') {
+    const options = [...f.querySelectorAll('option')];
+    const marked = options.filter((o) => o.defaultSelected);
+    return options.find((o) => o.selected) !== (marked.length ? marked[marked.length - 1] : options[0]);
+  }
+  const type = f.getAttribute('type');
+  if (type === 'checkbox' || type === 'radio') return f.checked !== f.defaultChecked;
+  return String(f.value) !== String(f.defaultValue);
+}
+const fields = () => [...body().querySelectorAll('input, textarea, select')];
+// A field in a closed disclosure is not on the screen.
+function onScreen(node) {
+  for (let n = node.parentNode; n && n !== body(); n = n.parentNode) {
+    if (n.localName === 'details' && !n.open) return false;
+  }
+  return true;
+}
+// What the timer must not draw over: an open edit form, an open warning or an armed confirmation,
+// whatever in the panel's body has the keyboard (and the button of the line below, which a redraw
+// takes away), and a field on the screen that was changed and not yet sent. The panel's head is
+// not drawn again, so the keyboard on Close holds nothing.
+function held() {
+  if (body().querySelector('[data-editing], [data-armed]')) return true;
   const at = document.activeElement;
-  let inside = false;
-  for (let n = at; n && !inside; n = n.parentNode) inside = n === p;
-  if (inside && ['input', 'textarea', 'select'].includes(at.localName)) return true;
-  return [...p.querySelectorAll('input, textarea')].some((f) => f.type !== 'checkbox' && String(f.value) !== String(f.defaultValue));
+  if (within(at, body()) || within(at, staleLine())) return true;
+  return fields().some((f) => onScreen(f) && changed(f));
 }
 
-/** Fetch the open item again and redraw. A quiet reload leaves a panel that is in use as it is. */
+// The line in the panel's head that says the panel is behind, with the one button that draws the
+// latest. The button says so when pressing it clears something, on the screen or in a closed
+// form. A line that is already up keeps its nodes, so the keyboard can rest on the button and
+// nothing is read out twice.
+function stale(on) {
+  const line = staleLine();
+  if (!on) {
+    if (line.firstChild) line.replaceChildren();
+    return;
+  }
+  const label = fields().some(changed) ? 'Show the latest (clears what you entered)' : 'Show the latest';
+  const button = line.querySelector('button');
+  if (!button) line.replaceChildren('This item has changed since it was drawn here. ', el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: label }));
+  else if (button.textContent !== label) button.textContent = label;
+}
+
+/**
+ * Fetch the open item again and redraw. A quiet reload (the timer's) leaves a panel that is held
+ * as it is, and says so when what the service answered is not what the panel shows.
+ */
 export async function reloadItem({ quiet = false } = {}) {
-  if (!state.itemId) return;
+  const id = state.itemId;
+  if (!id) return;
   try {
-    state.item = await query('owner:item', { itemId: state.itemId });
-    if (quiet && inUse()) return;
-    renderItem();
+    const fresh = await query('owner:item', { itemId: id });
+    // The panel was closed, or opened on another item, while the answer was on its way.
+    if (state.itemId !== id) return;
+    state.item = fresh;
+    if (quiet && held()) stale(JSON.stringify(fresh) !== drawn);
+    else renderItem();
   } catch (e) {
-    if (!quiet) $('itemPanelBody').replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
+    if (!quiet && state.itemId === id) body().replaceChildren(el('div', { class: 'notice notice--error', text: e.message }));
   }
 }
 
@@ -78,6 +145,8 @@ async function afterChange() {
 function renderItem() {
   const d = state.item;
   const i = d.item;
+  drawn = JSON.stringify(d);
+  stale(false);
   $('itemPanelTitle').textContent = `${i.ref}: ${i.title}`;
   const status = statusLine();
   $('itemPanelBody').replaceChildren(

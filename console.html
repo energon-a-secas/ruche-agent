@@ -201,6 +201,9 @@
     <div class="panel__head">
       <h2 id="itemPanelTitle">Item</h2>
       <button type="button" class="btn btn--secondary btn--sm" data-dialog-close>Close</button>
+      <!-- Filled by js/console/item.js when the timer held the panel back and the item has changed
+           since. It is in the head, which stays in view, and is empty the rest of the time. -->
+      <p class="panel__stale" id="itemPanelStale" role="status"></p>
     </div>
     <div class="panel__body" id="itemPanelBody"></div>
   </dialog>
