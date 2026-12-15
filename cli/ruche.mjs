@@ -2831,15 +2831,16 @@ switch (cmd) {
       });
     } else if (verdict === "grade") die("ruche review <findingId> grade --grade 0=supported [--grade 1=refuted ...]");
     const r = await own("PATCH", `/v1/owner/findings/${id}`, fields);
-    if (verdict === "publish" && !r.published) {
-      // Older services answered published: false for a finding that was already public, with no warnings.
-      if (r.finding?.visibility === "public") {
-        console.error("Already public: nothing to do.");
-      } else {
-        const why = r.warnings?.length ? `It may leak ${r.warnings.join(", ")}` : "The service did not say why";
-        console.error(`Not published. ${why}. Run again with --confirm to publish anyway.`);
-        process.exit(5);
-      }
+    // published says whether the finding is public after the call, and alreadyPublic that it was
+    // public before it too, so the publish had nothing to do. A service before 0.3.0 sends no
+    // alreadyPublic and answers published: false for that finding, with no warnings: there the
+    // finding's own visibility tells the two apart.
+    if (verdict === "publish" && (r.alreadyPublic || (!r.published && r.finding?.visibility === "public"))) {
+      console.error("Already public: nothing to do.");
+    } else if (verdict === "publish" && !r.published) {
+      const why = r.warnings?.length ? `It may leak ${r.warnings.join(", ")}` : "The service did not say why";
+      console.error(`Not published. ${why}. Run again with --confirm to publish anyway.`);
+      process.exit(5);
     }
     out(r);
     break;
