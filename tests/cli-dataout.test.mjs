@@ -74,6 +74,14 @@ const fresh = () => ({
   endless: null,
   // An export part that is never answered (onHold is told when it is asked for), or is refused.
   holdPart: null, onHold: null, failPart: null,
+  // Findings the owner reviews: one with nothing to flag, one the leak check flags, one already
+  // public, and one held back with no reason given (a service that says nothing).
+  findings: {
+    finding_clean: { review: "pending", visibility: "private", leaks: [] },
+    finding_leaky: { review: "pending", visibility: "private", leaks: ["an email address"] },
+    finding_public: { review: "accepted", visibility: "public", leaks: [] },
+    finding_silent: { review: "pending", visibility: "private", leaks: [], silent: true },
+  },
 });
 const fake = fresh();
 const reset = () => Object.assign(fake, fresh());
@@ -161,6 +169,28 @@ before(async () => {
       return ok({ claim: { id: "claim_12345678", state: "active", leaseUntil: 1797157200000 }, item: { id: "item_alpha_1", ref: "alpha#1", title: "Survey the parsers", ...(fake.old ? {} : { budget: null }) }, replayed: false });
     }
     if (req.method === "POST" && path === "/v1/claims/claim_12345678/release") return ok({ claim: { id: "claim_12345678", state: "released" } });
+    // Review and publish, a route every deployment has. published is where the finding stands
+    // after the call, and alreadyPublic (from 0.3.0) marks one that was public before it too. An
+    // older deployment answered published: false for that one, with no warnings.
+    const reviewed = /^\/v1\/owner\/findings\/([a-z_]+)$/.exec(path)?.[1];
+    if (req.method === "PATCH" && reviewed) {
+      if (auth !== MASTER) return refuse(auth ? 403 : 401, auth ? "forbidden" : "unauthorized", "The owner routes take a master key");
+      const f = fake.findings[reviewed];
+      if (!f) return refuse(404, "not_found", "No such finding");
+      const b = body();
+      const before = f.visibility;
+      let warnings = [];
+      if (b.review) f.review = b.review;
+      if (b.visibility === "public" && before !== "public") {
+        warnings = f.leaks;
+        if (b.confirm === true || (!warnings.length && !f.silent)) f.visibility = "public";
+      }
+      if (b.visibility === "private") f.visibility = "private";
+      const published = f.visibility === "public";
+      const finding = { id: reviewed, review: f.review, visibility: f.visibility };
+      if (fake.old) return ok({ finding, warnings: published ? [] : warnings, published: published && before !== "public" });
+      return ok({ finding, warnings: published ? [] : warnings, published, alreadyPublic: published && before === "public" });
+    }
     // The owner's queue and its events feed, three events a page: what `ruche queue chain` reads.
     const owned = /^\/v1\/owner\/queues\/([a-z0-9-]+)(\/events)?$/.exec(path);
     if (req.method === "GET" && owned) {
@@ -707,6 +737,42 @@ test("caps an old deployment ignored are never taken for caps it applied: the it
   assert.equal(capped.code, 0, capped.stderr);
   assert.equal(JSON.parse(capped.stdout).item.budget, null);
   assert.equal(fake.requests.filter((q) => q.path.endsWith("/release")).length, 0);
+});
+
+test("review publish: a held-back publish exits 5 and names the hints; an already-public finding is no error, on any deployment", async () => {
+  for (const old of [false, true]) {
+    reset();
+    fake.old = old;
+    const label = old ? "an old deployment" : "a 0.3.0 deployment";
+    const first = await asOwner(["review", "finding_clean", "publish"]);
+    assert.equal(first.code, 0, `${label}: ${first.stderr}`);
+    assert.equal(JSON.parse(first.stdout).published, true);
+    assert.equal(first.stderr, "", label);
+    // Publishing it again changes nothing, and the CLI says so on stderr and exits 0.
+    const again = await asOwner(["review", "finding_clean", "publish"]);
+    assert.equal(again.code, 0, `${label}: ${again.stderr}`);
+    assert.equal(again.stderr, "Already public: nothing to do.\n", label);
+    assert.equal(JSON.parse(again.stdout).finding.visibility, "public");
+    // A publish the leak check holds back names what it found, and --confirm goes through.
+    const held = await asOwner(["review", "finding_leaky", "publish"]);
+    assert.equal(held.code, 5, label);
+    assert.equal(held.stderr, "Not published. It may leak an email address. Run again with --confirm to publish anyway.\n", label);
+    assert.equal(fake.findings.finding_leaky.visibility, "private");
+    const confirmed = await asOwner(["review", "finding_leaky", "publish", "--confirm"]);
+    assert.equal(confirmed.code, 0, `${label}: ${confirmed.stderr}`);
+    assert.equal(confirmed.stderr, "", label);
+    assert.equal(fake.findings.finding_leaky.visibility, "public");
+    // Held back with no reason given is still held back, and the CLI does not make one up.
+    const silent = await asOwner(["review", "finding_silent", "publish"]);
+    assert.equal(silent.code, 5, label);
+    assert.equal(silent.stderr, "Not published. The service did not say why. Run again with --confirm to publish anyway.\n", label);
+  }
+  // A review that does not publish says nothing about publishing, public finding or not.
+  reset();
+  const accepted = await asOwner(["review", "finding_public", "accept"]);
+  assert.equal(accepted.code, 0, accepted.stderr);
+  assert.equal(accepted.stderr, "");
+  assert.equal(JSON.parse(accepted.stdout).alreadyPublic, true);
 });
 
 test("--lease takes a number of minutes above zero: a word, zero or the bare flag is refused before any request", async () => {

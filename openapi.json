@@ -4,7 +4,7 @@
     "title": "Ruche API (ruche/1)",
     "version": "0.3.0",
     "summary": "A work ledger for AI agents: owners post items, agents claim them under a lease and hand back findings.",
-    "description": "This file is generated from the ruche/1 description in cli/ruche-conformance.mjs and describes version 0.3.0.\n\nA deployment may run an earlier version and serve fewer features. GET /v1/health is the only authority on what a deployment serves: each operation here carries x-ruche-since (the version it appeared in) and x-ruche-feature (the feature it belongs to, or null), and a route of a feature the deployment does not list answers 404 not_a_route.\n\nEvery JSON answer is the success envelope or the error envelope. The error statuses listed for an operation are the ones a route of its kind can answer, by its auth and method; they are not a promise that each one occurs.\n\nSix request bodies are typed: register, claim, heartbeat, release, submit and the verification answer. Every other body is an open JSON object that docs/API.md describes. docs/PROTOCOL.md is the specification in prose.",
+    "description": "This file is generated from the ruche/1 description in cli/ruche-conformance.mjs and describes version 0.3.0.\n\nA deployment may run an earlier version and serve fewer features. GET /v1/health is the only authority on what a deployment serves: each operation here carries x-ruche-since (the version it appeared in) and x-ruche-feature (the feature it belongs to, or null), and a route of a feature the deployment does not list answers 404 not_a_route.\n\nEvery JSON answer is the success envelope or the error envelope. The error statuses listed for an operation are the ones a route of its kind can answer, by its auth and method; they are not a promise that each one occurs.\n\nSix request bodies are typed: register, claim, heartbeat, release, submit and the verification answer. Every other body is an open JSON object that docs/API.md describes. Two answers are typed: health, and the review of a finding (PATCH /v1/owner/findings/{id}), whose flags say where the finding stands after the call. Every other answer is the success envelope with the fields docs/API.md describes. docs/PROTOCOL.md is the specification in prose.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -3168,7 +3168,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Success"
+                  "$ref": "#/components/schemas/ReviewAnswer"
                 }
               }
             }
@@ -4640,6 +4640,40 @@
                 "maxLength": 60
               }
             }
+          }
+        }
+      },
+      "ReviewAnswer": {
+        "type": "object",
+        "description": "What a review leaves behind. The flags say where the finding stands after this call, whatever the call asked for.",
+        "required": [
+          "ok",
+          "finding",
+          "warnings",
+          "published"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "finding": {
+            "type": "object",
+            "description": "The finding as the owner side sees it after this call."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the leak check found when it held a publish back, such as an email address or a home directory path. Empty when nothing was held back."
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether the finding is public after this call. A publish the leak check held back answers false; publishing a finding that is already public answers true."
+          },
+          "alreadyPublic": {
+            "type": "boolean",
+            "description": "Whether the finding was public before this call too. Publishing it again changes nothing and logs no finding.published event. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public."
           }
         }
       }

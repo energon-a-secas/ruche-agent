@@ -451,6 +451,34 @@ test("openapi.json types the six bodies, the envelope and the errors, and leaves
   assert.match(doc.info.description, /only authority on what a deployment serves/);
 });
 
+test("openapi.json types the answer of PATCH /v1/owner/findings/{id}: published, alreadyPublic and warnings", () => {
+  const doc = JSON.parse(read("openapi.json"));
+  const answer = (method, path) => doc.paths[path][method].responses["200"].content["application/json"].schema.$ref;
+  assert.equal(answer("patch", "/v1/owner/findings/{id}"), "#/components/schemas/ReviewAnswer");
+  const s = doc.components.schemas.ReviewAnswer;
+  assert.deepEqual(s, JSON.parse(JSON.stringify(PROTOCOL.answers.review)));
+  assert.deepEqual(keys(s.properties), ["alreadyPublic", "finding", "ok", "published", "warnings"]);
+  assert.deepEqual(s.properties.ok, { const: true });
+  assert.equal(s.properties.published.type, "boolean");
+  assert.equal(s.properties.alreadyPublic.type, "boolean");
+  assert.deepEqual(s.properties.warnings, { ...s.properties.warnings, type: "array", items: { type: "string" } });
+  // published is the finding's state after the call, so a repeat publish answers true.
+  assert.match(s.properties.published.description, /after this call/);
+  assert.match(s.properties.alreadyPublic.description, /before this call/);
+  // A deployment before 0.3.0 sends no alreadyPublic: it is not required.
+  assert.deepEqual(s.required, ["ok", "finding", "warnings", "published"]);
+  assert.match(s.properties.alreadyPublic.description, /0\.3\.0/);
+  // Every route a typed answer belongs to exists, and every other JSON answer stays the open envelope.
+  assert.deepEqual(keys(PROTOCOL.answers), ["review"]);
+  for (const r of PROTOCOL.routes) {
+    if (r.answer) assert.ok(r.answer in PROTOCOL.answers, `${routeKey(r)}: no answer called ${r.answer}`);
+    if (r.markdown || r.path === "/v1/health") continue;
+    const ref = answer(r.method.toLowerCase(), openApiPath(r.path));
+    assert.equal(ref, r.answer ? "#/components/schemas/ReviewAnswer" : "#/components/schemas/Success", routeKey(r));
+  }
+  assert.deepEqual(PROTOCOL.routes.filter((r) => r.answer).map(routeKey), ["PATCH /v1/owner/findings/:x"]);
+});
+
 test("protocol-data.js is exactly the shape the site contract names", () => {
   assert.deepEqual(SITE, buildProtocolData());
   assert.deepEqual(keys(SITE), ["errors", "hash", "limits", "machines", "name", "reserved", "routes", "version"]);

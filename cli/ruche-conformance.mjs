@@ -439,6 +439,23 @@ const BODIES = {
   },
 };
 
+// The answers ruche/1 types besides health's. Every other answer is the success envelope with the
+// fields docs/API.md describes.
+const ANSWERS = {
+  review: {
+    type: "object",
+    description: "What a review leaves behind. The flags say where the finding stands after this call, whatever the call asked for.",
+    required: ["ok", "finding", "warnings", "published"],
+    properties: {
+      ok: { const: true },
+      finding: { type: "object", description: "The finding as the owner side sees it after this call." },
+      warnings: { type: "array", items: { type: "string" }, description: "What the leak check found when it held a publish back, such as an email address or a home directory path. Empty when nothing was held back." },
+      published: { type: "boolean", description: "Whether the finding is public after this call. A publish the leak check held back answers false; publishing a finding that is already public answers true." },
+      alreadyPublic: { type: "boolean", description: "Whether the finding was public before this call too. Publishing it again changes nothing and logs no finding.published event. From 0.3.0: a deployment before that sends no alreadyPublic, and answers published false for a finding that was already public." },
+    },
+  },
+};
+
 const PARAMS = {
   slug: { type: "string", pattern: "^[a-z0-9-]{1,48}$", description: "A queue's address." },
   id: { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$", description: "An id the service returned." },
@@ -457,7 +474,7 @@ const QUERY = {
   cursor: { type: "string", description: "The cursor the previous page returned." },
 };
 
-// method, path, auth, feature, since, summary, extra ({ body, query, markdown }).
+// method, path, auth, feature, since, summary, extra ({ body, query, markdown, answer }).
 // `auth`: none (the route never reads Authorization), key (Authorization: Bearer rk_...; agent
 // routes refuse a master key, except GET /v1/me), master (the owner's master key).
 const ROUTES = [
@@ -515,7 +532,7 @@ const ROUTES = [
   ["GET", "/v1/owner/items/:id", "master", null, "0.1.0", "One item with its context, findings, claims and events"],
   ["PATCH", "/v1/owner/items/:id", "master", null, "0.1.0", "Edit, publish, close or reopen an item"],
   ["POST", "/v1/owner/items/:id/findings", "master", null, "0.1.0", "Record the owner's own finding"],
-  ["PATCH", "/v1/owner/findings/:id", "master", null, "0.1.0", "Review, grade, publish or unpublish a finding"],
+  ["PATCH", "/v1/owner/findings/:id", "master", null, "0.1.0", "Review, grade, publish or unpublish a finding", { answer: "review" }],
   ["GET", "/v1/owner/keys", "master", null, "0.1.0", "The owner's keys"],
   ["POST", "/v1/owner/keys", "master", null, "0.1.0", "Mint an agent key; never a master key"],
   ["POST", "/v1/owner/keys/:id/revoke", "master", null, "0.1.0", "Revoke a key"],
@@ -610,6 +627,7 @@ export const PROTOCOL = {
   params: PARAMS,
   query: QUERY,
   bodies: BODIES,
+  answers: ANSWERS,
   routes: ROUTES,
   hash: {
     algorithm: "SHA-256 over the UTF-8 bytes of the input, as lowercase hex",
@@ -1410,10 +1428,18 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       const f = need(S.findingA, "A's finding");
       refused(await patch(`/v1/owner/findings/${f.id}`, ownerKey, { visibility: "public", confirm: true }), 409, "conflict", "publishing a pending finding");
     });
-    await check("publish.person", "the owner accepts and publishes, and only then is the finding public", async () => {
+    await check("publish.person", "the owner accepts and publishes, and only then is the finding public; publishing it again changes nothing", async () => {
       const f = need(S.findingA, "A's finding");
       const j = ok(await patch(`/v1/owner/findings/${f.id}`, ownerKey, { review: "accepted", visibility: "public", confirm: true }), "PATCH /v1/owner/findings/:id");
       expect(j.finding?.review === "accepted" && j.finding.visibility === "public" && j.published === true, "the finding should be accepted and public");
+      // From 0.3.0 the answer says where the finding stands after the call: a repeat publish is
+      // published, and already public. An older deployment answered published: false there.
+      if (report.target.shape === "0.3.0") {
+        expect(j.alreadyPublic === false, `a first publish should answer alreadyPublic: false, got ${JSON.stringify(j.alreadyPublic)}`);
+        const again = ok(await patch(`/v1/owner/findings/${f.id}`, ownerKey, { visibility: "public" }), "PATCH /v1/owner/findings/:id again");
+        expect(again.published === true && again.alreadyPublic === true, `publishing it again should answer published: true and alreadyPublic: true, got ${JSON.stringify({ published: again.published, alreadyPublic: again.alreadyPublic })}`);
+        expect(Array.isArray(again.warnings) && again.warnings.length === 0 && again.finding?.visibility === "public", "publishing it again should raise no warnings and leave it public");
+      }
       const pub = ok(await http("GET", `/v1/public/items/${S.itemF.id}`), "GET /v1/public/items/:id");
       expect(pub.findings.length === 1 && pub.findings[0].id === f.id, "the public item should list exactly the published finding");
       expect(!("reviewNote" in pub.findings[0]) && !("keyId" in pub.findings[0]), "the public finding carries owner-side fields");
