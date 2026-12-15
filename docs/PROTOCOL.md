@@ -487,6 +487,20 @@ A checklist step is not a state machine. A step is `todo`, `done`, `skipped` or 
 tick in a finding, or an edit by the owner side, may set any of the four from any other. Rejecting
 a finding takes its ticks back, and a new round sets every step to `todo`.
 
+### Publishing
+
+Publishing a finding that is already public is not a move: it stays public, and no
+`finding.published` event is logged. The answer of `PATCH /v1/owner/findings/:id` says where the
+finding stands after the call, whatever the call asked for:
+
+- `published`: the finding is public after the call.
+- `alreadyPublic`: it was public before the call and still is. A publish had nothing to do.
+- `warnings`: what the leak check found when it held a publish back. Empty when nothing was held
+  back, so always empty when `published` is true.
+
+A deployment before 0.3.0 sends no `alreadyPublic`, and answers `published: false` with no
+warnings for a finding that was already public.
+
 ## Leases
 
 A claim is a lease on one slot of an item. The claim id is the fence: only the key that holds it
@@ -748,7 +762,9 @@ numbers belong to that deployment, not to ruche/1.
 
 No route uses `DELETE`. Six request bodies are typed in [`openapi.json`](../openapi.json):
 register, claim, heartbeat, release, submit and the verification answer. Every other body is an
-open JSON object, described in API.md.
+open JSON object, described in API.md. Two answers are typed there as well: health, and the
+review of a finding (`PATCH /v1/owner/findings/:id`, see [Publishing](#publishing)). Every other
+answer is the success envelope with the fields API.md describes.
 
 ## Changes
 
@@ -861,7 +877,8 @@ It checks:
 - a field that looks like a credential is refused with `422` and nothing is written,
 - `context` reaches the owner side and nobody else,
 - a finding is private to its author and the owner until a person publishes it, no key can
-  publish, and nothing is published before it is accepted,
+  publish, and nothing is published before it is accepted; on a deployment that answers the 0.3.0
+  health shape, publishing it again answers `published: true` and `alreadyPublic: true`,
 - a master key is refused on the agent routes and an agent key on the owner routes,
 - a public route gives the master key, the owner's agent key and a contributor key exactly the
   answer it gives a caller with no key, a private item's `404` included,

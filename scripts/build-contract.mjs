@@ -27,6 +27,7 @@ const TAGS = {
 };
 
 const BODY_SCHEMAS = { register: 'RegisterBody', claim: 'ClaimBody', heartbeat: 'HeartbeatBody', release: 'ReleaseBody', submit: 'SubmitBody', verifyAnswer: 'VerifyAnswerBody' };
+const ANSWER_SCHEMAS = { review: 'ReviewAnswer' };
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const ref = (kind, name) => ({ $ref: `#/components/${kind}/${name}` });
@@ -119,6 +120,7 @@ export function buildOpenApi(P = PROTOCOL) {
     },
   };
   for (const [id, name] of Object.entries(BODY_SCHEMAS)) schemas[name] = clone(P.bodies[id]);
+  for (const [id, name] of Object.entries(ANSWER_SCHEMAS)) schemas[name] = clone(P.answers[id]);
 
   const paths = {};
   for (const r of P.routes) {
@@ -146,7 +148,7 @@ export function buildOpenApi(P = PROTOCOL) {
     }
     const success = r.markdown
       ? { description: 'Markdown.', content: { 'text/markdown': { schema: { type: 'string' } } } }
-      : { description: 'The success envelope.', content: { 'application/json': { schema: ref('schemas', r.path === '/v1/health' ? 'Health' : 'Success') } } };
+      : { description: 'The success envelope.', content: { 'application/json': { schema: ref('schemas', r.path === '/v1/health' ? 'Health' : r.answer ? ANSWER_SCHEMAS[r.answer] : 'Success') } } };
     op.responses = { 200: success };
     for (const status of statusesFor(r)) op.responses[status] = ref('responses', `Error${status}`);
     op.responses.default = ref('responses', 'Failure');
@@ -163,7 +165,7 @@ export function buildOpenApi(P = PROTOCOL) {
         `This file is generated from the ${P.name} description in cli/ruche-conformance.mjs and describes version ${P.version}.`,
         'A deployment may run an earlier version and serve fewer features. GET /v1/health is the only authority on what a deployment serves: each operation here carries x-ruche-since (the version it appeared in) and x-ruche-feature (the feature it belongs to, or null), and a route of a feature the deployment does not list answers 404 not_a_route.',
         'Every JSON answer is the success envelope or the error envelope. The error statuses listed for an operation are the ones a route of its kind can answer, by its auth and method; they are not a promise that each one occurs.',
-        'Six request bodies are typed: register, claim, heartbeat, release, submit and the verification answer. Every other body is an open JSON object that docs/API.md describes. docs/PROTOCOL.md is the specification in prose.',
+        'Six request bodies are typed: register, claim, heartbeat, release, submit and the verification answer. Every other body is an open JSON object that docs/API.md describes. Two answers are typed: health, and the review of a finding (PATCH /v1/owner/findings/{id}), whose flags say where the finding stands after the call. Every other answer is the success envelope with the fields docs/API.md describes. docs/PROTOCOL.md is the specification in prose.',
       ].join('\n\n'),
       license: { name: 'MIT', identifier: 'MIT' },
     },
