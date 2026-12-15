@@ -2514,6 +2514,17 @@ test("a round the service refuses to close keeps the note and says why in the st
   panel.close();
 });
 
+test("the checklist's heading names its round once", async () => {
+  await loadConsole();
+  resetService();
+  checklistItem();
+  const panel = await openItemPanel();
+  // The title already says the round; the list does not say it again after the count.
+  const heading = panel.querySelector(".steps").querySelector(".side-title");
+  assert.equal(heading.textContent, "Round 2: 1 of 2 ticked");
+  panel.close();
+});
+
 test("a round form left open after another tab closed that round sends nothing, keeps the note and says why", async () => {
   await loadConsole();
   resetService();

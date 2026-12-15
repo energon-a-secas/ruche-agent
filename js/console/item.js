@@ -244,7 +244,7 @@ function checklistSection(i, rounds) {
   });
   return el('section', { class: 'panel__section', 'aria-labelledby': 'stepsTitle' },
     el('h3', { id: 'stepsTitle', text: 'Checklist' }),
-    stepList(i, { title: `Round ${i.round}` }),
+    stepList(i, { title: `Round ${i.round}`, round: false }),
     el('div', { class: 'toolbar' }, close),
     slot,
     status,
@@ -253,7 +253,7 @@ function checklistSection(i, rounds) {
         rounds.map((r) => el('div', { class: 'round' },
           // A note may run over several lines; its own element keeps them (.round__note).
           el('p', { class: 'small' }, `Round ${r.round}: ${r.progress.done + r.progress.skipped} of ${r.progress.total} ticked, closed `, timeEl(r.closedAt), ` by ${r.closedBy}`, r.note ? ['. ', el('span', { class: 'round__note', text: r.note })] : null),
-          stepList({ steps: r.steps, progress: r.progress, round: r.round }, { title: `Round ${r.round}` }))))
+          stepList({ steps: r.steps, progress: r.progress, round: r.round }, { title: `Round ${r.round}`, round: false }))))
       : null);
 }
 

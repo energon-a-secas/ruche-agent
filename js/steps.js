@@ -9,13 +9,15 @@ const STATE = {
   todo: ['review', 'To do'],
 };
 
-export function stepList(item, { title = 'Checklist' } = {}) {
+// `round: false` when the title already names the round (the console's "Round N"), so the
+// heading does not say it twice.
+export function stepList(item, { title = 'Checklist', round = true } = {}) {
   const steps = item?.steps;
   if (!steps?.length) return null;
   const p = item.progress || {};
   const ticked = (p.done || 0) + (p.skipped || 0);
   return el('div', { class: 'steps' },
-    el('span', { class: 'side-title', text: `${title}: ${ticked} of ${steps.length} ticked${item.round > 1 ? `, round ${item.round}` : ''}${p.blocked ? `, ${p.blocked} blocked` : ''}` }),
+    el('span', { class: 'side-title', text: `${title}: ${ticked} of ${steps.length} ticked${round && item.round > 1 ? `, round ${item.round}` : ''}${p.blocked ? `, ${p.blocked} blocked` : ''}` }),
     el('ol', { class: 'steps__list' }, steps.map((s) => {
       const [chip, label] = STATE[s.state] || ['review', s.state];
       return el('li', { class: 'step', dataset: { state: s.state } },
