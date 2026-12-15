@@ -1043,6 +1043,9 @@ test("the account deletion says what stays, and claims nothing that is untrue wh
   const queueZone = $("settingsSlot").querySelector(".danger-zone").textContent;
   assert.match(queueZone, /its rows are removed in the background\. Ruche keeps no copy: export the queue first/);
   assert.match(queueZone, /What stays is a receipt: a hash of the queue's id/);
+  // A key pinned to the queue is not deleted with it: the block says where it is left, in the
+  // words every page uses (docs/DESIGN.md of the service, "What stays").
+  assert.match(queueZone, /No text and no ids\. A key that was pinned to this queue stays in your key list, revoked and naming no queue, until the account goes\.To arm, type the queue's address/);
 
   // The page a signed-in owner lands on: the rows are still going, and the receipt stays.
   const signedIn = data.accountErasedPage({ ...RECEIPT, id: "er_3", kind: "owner" }, { hadKey: false }).textContent;
@@ -1866,6 +1869,143 @@ test("once the console opens, the gate keeps nothing: no revealed master key, no
   assert.equal(sessionStorage.getItem("ruche:master"), `rk_${"n".repeat(32)}`);
 });
 
+test("when the master key stops working nothing of the session stays in the page: the hidden console is emptied", async () => {
+  await loadConsole();
+  resetService();
+  const MARK = "CONTEXT-MARK the private angle";
+  const MINTED = `rk_${"k".repeat(32)}`;
+  const PASSPHRASE = "granite harbour lantern";
+  const itemAnswer = () => ({
+    ok: true, item: { ...svc.items[0], brief: "", doneWhen: "", boundaries: "", context: MARK, refs: [], tags: [], steps: [], round: null, createdAt: 1 },
+    claims: [], findings: [structuredClone(svc.finding)], rounds: [], events: [],
+  });
+  svc.more = (path, init) => {
+    if (path === "/v1/owner/keys" && init.method === "POST") return { ok: true, id: "key7", key: MINTED, prefix: "rk_kkkkkk" };
+    if (path === "/v1/owner/items/item1" && (init.method || "GET") === "GET") return itemAnswer();
+    return undefined;
+  };
+  // What a session leaves around: a key just minted and still on show, every account view drawn,
+  // a passphrase half typed for a new queue, the queue's sheets, and an item open with its context.
+  sideButton("Keys").click();
+  await settle();
+  const mint = $("keysSlot").querySelector("form");
+  mint.elements.label.value = "second laptop";
+  mint.dispatchEvent(new Event("submit"));
+  await settle();
+  assert.equal($("newKeyValue").value, MINTED);
+  for (const view of ["Standing", "Reliability", "Your data", "Known facts"]) {
+    sideButton(view).click();
+    await settle();
+  }
+  const lookup = $("knownSlot").querySelector("form");
+  type(lookup.elements.q, "words looked up");
+  lookup.dispatchEvent(new Event("submit"));
+  await settle();
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  $("activitySheet").open = true;
+  $("activitySheet").dispatchEvent(new Event("toggle"));
+  await settle();
+  assert.ok($("activitySlot").childNodes.length > 0);
+  const newQueue = $("newQueueSlot").querySelector("form");
+  type(newQueue.elements.name, "A queue being made");
+  type(newQueue.elements.passphrase, PASSPHRASE);
+  const panel = await openItemPanel();
+  assert.match(panel.textContent, new RegExp(MARK));
+  type(panelField(panel, "summary"), "Words the owner had typed");
+  keyboardOff();
+  svc.items[0].title = "Renamed while typing";
+  await poll();
+  assert.match(staleLine().textContent, /^This item has changed/);
+
+  // The key is retired from another device. The timer's next calls are answered 401.
+  svc.dead = true;
+  await poll();
+  assert.equal($("console").hidden, true);
+  assert.equal($("gate").hidden, false);
+  const slots = document.querySelectorAll("[id]").filter((n) => /Slot$/.test(n.id));
+  assert.ok(slots.length >= 15, "every slot console.html has");
+  for (const slot of slots.filter((n) => n.id !== "newQueueSlot")) assert.equal(slot.childNodes.length, 0, `#${slot.id} is empty`);
+  for (const id of ["queueList", "queueMeta", "itemPanelBody", "factPanelBody"]) assert.equal($(id).childNodes.length, 0, `#${id} is empty`);
+  for (const id of ["queueName", "queueStatus", "itemPanelTitle", "factPanelTitle", "itemPanelStale", "checksBadge"]) assert.equal($(id).textContent, "", `#${id} says nothing`);
+  for (const sheet of $("console").querySelectorAll("details")) assert.equal(Boolean(sheet.open), false, `the ${sheet.id || "sheet"} is closed`);
+  // The form for a new queue is a new one: nothing typed into the old one is kept.
+  const again = $("newQueueSlot").querySelector("form");
+  assert.notEqual(again, newQueue);
+  assert.equal(again.elements.name.value, "");
+  assert.equal(again.elements.passphrase.value, "");
+  // Nothing of the session is left in any field, in the hidden console's text, or in what the
+  // console remembers.
+  assert.equal($("newKeyValue"), null);
+  const fields = document.querySelectorAll("input, textarea").map((n) => String(n.value)).join("\n");
+  const text = `${$("console").textContent}\n${$("itemPanel").textContent}\n${$("factPanel").textContent}`;
+  for (const needle of [MINTED, MARK, PASSPHRASE, "Check the flag", "Renamed while typing", "It reads the flag", "second laptop", "outside scout", "Words the owner had typed", "A queue being made", "words looked up", "Q1"]) {
+    assert.equal(fields.includes(needle), false, `no field holds "${needle}"`);
+    assert.equal(text.includes(needle), false, `the hidden console does not read "${needle}"`);
+  }
+  for (const key of ["me", "slug", "overview", "itemId", "item", "newKey", "erased", "filter"]) assert.equal(state[key], null, `state.${key}`);
+
+  // Opened again with a key that works, the console is drawn from what the service says now.
+  svc.dead = false;
+  await openWithKey(OTHER_MASTER);
+  assert.equal($("console").hidden, false);
+  assert.equal($("queueName").textContent, "Q1");
+  assert.match($("itemsSlot").textContent, /Renamed while typing/);
+  assert.equal($("newKeyValue"), null);
+  // The words last looked up under Known facts were the last session's: the form starts empty.
+  sideButton("Known facts").click();
+  await settle();
+  assert.equal($("knownSlot").querySelector("form").elements.q.value, "");
+
+  // A read that was on its way when the key died, and a key being minted at that moment: their
+  // answers come after the console was emptied, and draw and keep nothing.
+  sideButton("Keys").click();
+  await settle();
+  const late = {};
+  svc.more = (path, init) => {
+    if (path === "/v1/owner/keys" && init.method === "POST") return new Promise((resolve) => { late.minted = () => resolve({ ok: true, id: "key7", key: MINTED, prefix: "rk_kkkkkk" }); });
+    if (path === "/v1/owner/queues/q1" && !late.overview) return new Promise((resolve) => { late.overview = () => resolve(consoleRoutes(path, init)); });
+    return undefined;
+  };
+  const form = $("keysSlot").querySelector("form");
+  form.elements.label.value = "second laptop";
+  form.dispatchEvent(new Event("submit"));
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  assert.ok(late.minted && late.overview, "both requests are on their way");
+  svc.dead = true;
+  await poll();
+  assert.equal($("gate").hidden, false);
+  svc.more = () => undefined;
+  svc.dead = false;
+  late.overview();
+  late.minted();
+  await settle();
+  assert.equal(state.overview, null, "the late overview is not kept");
+  assert.equal(state.newKey, null, "the key minted as the session ended is not kept");
+  assert.equal($("itemsSlot").querySelector("table"), null, "the late overview is not drawn");
+  assert.equal($("newKeyValue"), null);
+  const after = `${$("console").textContent}\n${document.querySelectorAll("input, textarea").map((n) => String(n.value)).join("\n")}`;
+  for (const needle of [MINTED, "Check the flag", "Renamed while typing", "Q1"]) assert.equal(after.includes(needle), false, `after the late answers the page does not hold "${needle}"`);
+
+  // The key stops as a queue is being opened: the same, and no line is left under the queue's name.
+  await openWithKey(OTHER_MASTER);
+  svc.dead = true;
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+  assert.equal($("gate").hidden, false);
+  assert.equal($("queueStatus").textContent, "");
+  assert.equal($("queueName").textContent, "");
+  svc.dead = false;
+
+  // The next session starts from a console with nothing in it, not from a line the last one left.
+  await openWithKey(OTHER_MASTER);
+  assert.equal($("console").hidden, false);
+  assert.equal($("queueStatus").textContent, "");
+  assert.equal($("queueName").textContent, "Q1");
+  assert.equal(state.keyMode, true);
+});
+
 // Where the keyboard is after a dialog closes. The list behind an open dialog is drawn again by
 // every action in it and by the console's timer, which replaces the button the dialog came from.
 const rowFor = (id) => $("itemsSlot").querySelectorAll("button").find((b) => b.dataset.item === id);
@@ -1980,6 +2120,185 @@ test("a turn of the timer leaves a half-written finding, and the field with the 
   panel.close();
 });
 
+// The timer's reload has two duties: it never draws over what the owner is in the middle of, and
+// it is never silently stale. What "drawn again" looks like here: the panel's title follows the
+// item's, and a node that was in the panel's body is no longer on the page.
+const staleLine = () => $("itemPanelStale");
+const panelField = (panel, name) => panel.querySelectorAll("input, textarea, select").find((n) => n.getAttribute("name") === name);
+const editForm = (panel) => panel.querySelectorAll("details").find((d) => d.querySelector("summary")?.textContent === "Edit item");
+const toggle = (details, open) => {
+  details.open = open;
+  details.dispatchEvent(new Event("toggle"));
+};
+// Where a browser leaves the keyboard after a click on plain text in the dialog, or when the
+// element that had it is removed: on nothing in the panel's body.
+const keyboardOff = () => { document.activeElement = document.body; };
+
+test("a turn of the timer leaves the leak warning up, with the keyboard where it was", async () => {
+  await loadConsole();
+  resetService();
+  const confirmed = () => reviews().filter((body) => body.confirm === true).length;
+  const before = confirmed();
+  const panel = await openItemPanel();
+  button(panel, "Publish").focus();
+  pressEnter();
+  await settle();
+  const warning = panel.querySelector(".notice--warn");
+  assert.equal(document.activeElement, warning);
+  // The owner reads it for longer than the time left to the next poll.
+  await poll();
+  assert.equal(warning.isConnected, true, "the warning the owner is reading is still up");
+  assert.equal(document.activeElement, warning);
+  // The keyboard moved on to Publish anyway: the same.
+  const anyway = button(panel, "Publish anyway");
+  anyway.focus();
+  await poll();
+  assert.equal(anyway.isConnected, true);
+  assert.equal(document.activeElement, anyway);
+  // The keyboard out of the panel's body, the warning still open: it stays until it is answered.
+  keyboardOff();
+  await poll();
+  assert.equal(warning.isConnected, true);
+  assert.equal(svc.finding.visibility, "private");
+  assert.equal(confirmed(), before, "nothing was published by waiting");
+  // Answered: the warning is put away and the panel follows the service again.
+  button(panel, "Keep it private").click();
+  keyboardOff();
+  svc.items[0].title = "Check the flag, renamed";
+  await poll();
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Check the flag, renamed");
+  assert.equal(staleLine().textContent, "");
+  panel.close();
+});
+
+test("a changed choice holds the timer off, and an edit form closed with unsaved words does not", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  // Outcome set to another choice, the keyboard elsewhere: the choice is not put back.
+  const outcome = panelField(panel, "outcome");
+  outcome.value = "blocked";
+  keyboardOff();
+  await poll();
+  assert.equal(outcome.isConnected, true, "the list the owner changed is still the one on the page");
+  assert.equal(panelField(panel, "outcome").value, "blocked");
+  // Back on the choice it was drawn with: nothing is held, and the panel is drawn again.
+  outcome.value = "answered";
+  await poll();
+  assert.equal(outcome.isConnected, false, "an untouched form holds nothing");
+
+  // Edit item open: not drawn over, typed in or not.
+  const edit = editForm(panel);
+  toggle(edit, true);
+  keyboardOff();
+  await poll();
+  assert.equal(edit.isConnected, true, "an open edit form is not drawn over");
+  // One character typed in Title, a box ticked, and the form closed without saving. Its fields
+  // are off the screen: they hold nothing, and the panel goes on following the service.
+  const title = panelField(edit, "title");
+  title.value = `${title.value} x`;
+  panelField(edit, "needsAccess").checked = true;
+  toggle(edit, false);
+  keyboardOff();
+  svc.items[0].title = "Renamed from another tab";
+  await poll();
+  assert.equal(edit.isConnected, false, "a closed edit form holds nothing");
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Renamed from another tab");
+  assert.equal(staleLine().textContent, "", "and nothing is said, because nothing is stale");
+  panel.close();
+});
+
+test("a panel the timer held back says the item has changed, and one button draws the latest", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  const line = staleLine();
+  assert.equal(line.getAttribute("role"), "status");
+  assert.equal(line.closest(".panel__head") !== null, true, "the line sits in the panel's head, which stays in view");
+  assert.equal(line.textContent, "");
+
+  // Held, and the service has nothing new: nothing is said.
+  const summary = panelField(panel, "summary");
+  type(summary, "Half a sentence");
+  keyboardOff();
+  await poll();
+  assert.equal(summary.isConnected, true);
+  assert.equal(line.textContent, "");
+
+  // The item changes at the service while the panel is held: one plain line, and one button.
+  svc.items[0].title = "Renamed while typing";
+  await poll();
+  assert.equal(summary.isConnected, true, "what the owner typed is still there");
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Check the flag");
+  const show = line.querySelector("button");
+  assert.equal(line.textContent, "This item has changed since it was drawn here. Show the latest (clears what you entered)");
+  assert.equal(line.querySelectorAll("button").length, 1);
+  // The next turn leaves the line as it is: the same button, so the keyboard can rest on it.
+  show.focus();
+  await poll();
+  assert.equal(line.querySelector("button"), show);
+  assert.equal(document.activeElement, show);
+  // The button says what it clears as things are now, not as they were when the line came up.
+  type(summary, "");
+  assert.equal(show.textContent, "Show the latest");
+  type(summary, "Half a sentence, again");
+  assert.equal(show.textContent, "Show the latest (clears what you entered)");
+  // Pressed: what the timer already fetched is drawn, the line is put away, the keyboard is on the title.
+  const asked = env.calls.length;
+  show.click();
+  assert.equal(env.calls.length, asked, "no new request: it draws the answer the panel was holding");
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Renamed while typing");
+  assert.equal(summary.isConnected, false);
+  assert.equal(line.textContent, "");
+  assert.equal(document.activeElement, $("itemPanelTitle"));
+
+  // The keyboard on a control in the panel's body and nothing typed: held, and nothing would be lost.
+  const done = button(panel, "Mark done");
+  done.focus();
+  svc.items[0].title = "Renamed twice";
+  await poll();
+  assert.equal(done.isConnected, true, "the button under the keyboard is not taken away");
+  assert.equal(line.querySelector("button").textContent, "Show the latest");
+  // Words left in the closed Edit form, or a box ticked there, would go with a redraw: it says so.
+  const edit = editForm(panel);
+  panelField(edit, "needsAccess").checked = true;
+  panelField(edit, "needsAccess").dispatchEvent(new Event("change", { bubbles: true }));
+  assert.equal(line.querySelector("button").textContent, "Show the latest (clears what you entered)");
+  panelField(edit, "needsAccess").checked = false;
+  type(panelField(edit, "title"), "Check the flag x");
+  assert.equal(line.querySelector("button").textContent, "Show the latest (clears what you entered)");
+
+  // The keyboard on Close, in the panel's head, which a redraw leaves alone: nothing is held,
+  // and the panel follows the service by itself, as an idle panel always did.
+  panel.querySelector("[data-dialog-close]").focus();
+  await poll();
+  assert.equal(done.isConnected, false);
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Renamed twice");
+  assert.equal(line.textContent, "");
+  svc.items[0].title = "Renamed a third time";
+  await poll();
+  assert.equal($("itemPanelTitle").textContent, "q1#3: Renamed a third time");
+
+  // An action in the panel draws it again and puts the line away; so does closing the panel.
+  const hold = () => {
+    type(panelField(panel, "body"), " ");
+    keyboardOff();
+  };
+  hold();
+  svc.items[0].title = "Renamed a fourth time";
+  await poll();
+  assert.match(line.textContent, /^This item has changed/);
+  mouseClick(button(panel, "Mark done"));
+  await settle();
+  assert.equal(line.textContent, "");
+  hold();
+  svc.items[0].title = "Renamed a fifth time";
+  await poll();
+  assert.match(line.textContent, /^This item has changed/);
+  panel.close();
+  assert.equal(line.textContent, "");
+});
+
 test("the second click of a double click on a status button sets nothing", async () => {
   await loadConsole();
   resetService();
@@ -2048,6 +2367,8 @@ test("closing the fact panel puts the keyboard back on what opened it, even afte
   from.click();
   await settle();
   assert.equal(panel.open, true);
+  // A browser moves the keyboard into the dialog that opens, off the button under it.
+  panel.querySelector("[data-dialog-close]").focus();
   // One turn of the timer draws the item panel again, and the button under the fact panel is new.
   await poll();
   assert.equal(from.isConnected, false);

@@ -353,7 +353,9 @@ function eraseQueueControl(q) {
         ', with every finding and assertion on them, their claims, checklist rounds and ledger rows, and the queue\'s event log.'),
       el('p', { class: 'small' }, el('strong', { text: 'This cannot be undone.' }),
         ' The queue stops answering at once, for you and for every agent, and its rows are removed in the background. Ruche keeps no copy: export the queue first if you want any of it.'),
-      el('p', { class: 'small muted', text: 'What stays is a receipt: a hash of the queue\'s id, where its event chain ended, dates and counts. No text and no ids.' }),
+      // The same words as the service's docs/DESIGN.md, "What stays": the erase revokes a key pinned
+      // to the queue and takes the queue off it; the key's row goes only with the account.
+      el('p', { class: 'small muted', text: 'What stays is a receipt: a hash of the queue\'s id, where its event chain ended, dates and counts. No text and no ids. A key that was pinned to this queue stays in your key list, revoked and naming no queue, until the account goes.' }),
     ],
     phrase: q.slug,
     typeLabel: 'To arm, type the queue\'s address:',
