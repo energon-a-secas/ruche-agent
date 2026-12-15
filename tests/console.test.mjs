@@ -1346,10 +1346,14 @@ function consoleRoutes(path, init = {}) {
     return { ok: true, item: { ...svc.items[0], brief: "", doneWhen: "", boundaries: "", context: "", refs: [], tags: [], steps: [], round: null, createdAt: 1 }, claims: [], findings: [structuredClone(svc.finding)], rounds: [], events: [] };
   }
   if (path === "/v1/owner/findings/finding1" && method === "PATCH") {
-    if (body.visibility === "public" && !body.confirm) return { ok: true, published: false, warnings: ["a home directory path", "localhost"] };
+    // As the service answers: published is where the finding stands after the call, alreadyPublic
+    // that it was public before it too, and the leak check runs only on a finding not yet public.
+    const before = svc.finding.visibility;
+    if (body.visibility === "public" && before !== "public" && !body.confirm) return { ok: true, published: false, alreadyPublic: false, warnings: ["a home directory path", "localhost"] };
     if (body.review) svc.finding.review = body.review;
     if (body.visibility) svc.finding.visibility = body.visibility;
-    return { ok: true, published: svc.finding.visibility === "public" };
+    const published = svc.finding.visibility === "public";
+    return { ok: true, published, alreadyPublic: published && before === "public", warnings: [] };
   }
   if (path === "/v1/owner/keys") return { ok: true, keys: svc.keys.map((k) => ({ ...k })) };
   const revoke = /^\/v1\/owner\/keys\/(\w+)\/revoke$/.exec(path);
@@ -1549,6 +1553,26 @@ test("a held Enter or a double click on Publish never carries through the leak w
   await secondClick(button(panel, "Publish"));
   assert.deepEqual(reviews().slice(sent), [{ visibility: "private" }]);
   assert.equal(svc.finding.visibility, "private");
+  panel.close();
+});
+
+test("Publish on a finding made public since the panel was drawn raises no leak warning and draws Unpublish", async () => {
+  await loadConsole();
+  resetService();
+  const panel = await openItemPanel();
+  // Another tab accepted and published it after this panel was drawn: the panel still offers Publish.
+  svc.finding.review = "accepted";
+  svc.finding.visibility = "public";
+  const before = reviews().length;
+  button(panel, "Publish").click();
+  await settle();
+  // One request. The service answers published: true and alreadyPublic: true, with no warnings:
+  // nothing was held back, so there is nothing to confirm.
+  assert.deepEqual(reviews().slice(before), [{ review: "accepted", visibility: "public" }]);
+  assert.equal(panel.querySelector(".notice--warn"), null);
+  assert.doesNotMatch(panel.textContent, /Not published yet/);
+  assert.ok(button(panel, "Unpublish"), "the panel is drawn again from the finding as it stands");
+  assert.equal(svc.finding.visibility, "public");
   panel.close();
 });
 
