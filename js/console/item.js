@@ -149,7 +149,9 @@ function renderItem() {
   stale(false);
   $('itemPanelTitle').textContent = `${i.ref}: ${i.title}`;
   const status = statusLine();
-  $('itemPanelBody').replaceChildren(
+  // A section that does not apply comes back null and is left out: replaceChildren would draw it
+  // as the word "null".
+  $('itemPanelBody').replaceChildren(...[
     el('div', { class: 'meta' }, statusChip(i.status), el('span', { class: 'tag', text: i.kind }),
       el('span', { text: priorityText(i.priority) }),
       el('span', { text: i.visibility === 'public' ? 'Public item' : 'Private item' }),
@@ -176,7 +178,7 @@ function renderItem() {
       el('h3', { id: 'recordTitle', text: 'Record a finding' }),
       recordForm(i, { onDone: afterChange })),
     timeline(d.events || []),
-  );
+  ].filter(Boolean));
 }
 
 function statusButtons(i, status) {

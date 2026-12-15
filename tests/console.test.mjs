@@ -1492,6 +1492,16 @@ async function openItemPanel() {
 }
 const reviews = () => callsTo("/v1/owner/findings/finding1").map((c) => c.body);
 
+test("an item with no checklist draws no stray text where the checklist would be", async () => {
+  await loadConsole();
+  resetService();
+  await openItemPanel();
+  // A section that is not there is left out, not drawn as the word "null".
+  const body = $("itemPanelBody");
+  assert.equal(body.childNodes.filter((n) => !(n instanceof Element)).map((n) => n.textContent).join(""), "");
+  assert.doesNotMatch(body.textContent, /null/);
+});
+
 test("a held Enter or a double click on Publish never carries through the leak warning", async () => {
   await loadConsole();
   resetService();

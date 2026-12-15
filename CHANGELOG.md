@@ -55,6 +55,7 @@ What the service has to serve is live once the deployment answers `"version":"0.
 - **One version number.** Service, client and site are all 0.3.0. The service reported 0.1.0 through every earlier release, so its number did not say what was deployed.
 - **`--lease` takes a number above zero.** The client stops before any request when `--lease` is given no value, or one that is not a number of minutes above zero. Until now a bare `--lease` claimed with a one minute lease, and a word was sent as no lease at all. This is in the client only; the service is unchanged.
 - **A flag can be written `--name=value`.** The client reads `--lease=45` the way it reads `--lease 45`, splitting at the first equals sign. Until now a flag written that way was dropped without a word. This is in the client only; the service is unchanged.
+- **The console no longer prints "null" on an item without a checklist.** Since standing checklists arrived on 2026-12-06, the item panel showed the word under Edit item for every item that has no steps. A section that does not apply is now left out.
 - **Discovery files come from one source.** `agents.json` and `agents.txt` are generated together and now declare health, status, the OpenAPI document, the remote MCP endpoint and the keyed routes an agent uses, each with the feature it needs.
 
 ### Breaking
