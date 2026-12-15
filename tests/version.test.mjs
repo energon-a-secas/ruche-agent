@@ -388,3 +388,27 @@ test("the service's release checklist keeps the same notice period", { skip: noS
   assert.match(of("changelog-date"), /Shipped cell becomes the day it shipped/);
   assert.doesNotMatch(of("changelog-date"), /gets its two dates/);
 });
+
+// How long an erase's receipt is kept, in one sentence carried word for word wherever a receipt is
+// said to stay: the reference twice (the Erase section and What stays) and, with the service
+// beside this checkout, its README and docs/DESIGN.md. In the service nothing deletes a receipt:
+// not the erase job (lib/erase.ts), not a later erase of the same account, not a scheduled job.
+const RECEIPT_KEPT = "A receipt is kept with no end date: no later erase (of a queue, an account or an identity) and no scheduled job deletes it. It holds no text.";
+
+test("the reference says how long an erase's receipt is kept, in the Erase section and in What stays", () => {
+  const api = flat(read("docs/API.md"));
+  const erase = /## Erase (.*?) ### A queue /.exec(api)?.[1] ?? "";
+  const stays = /### What stays (.*?) ## Public counts/.exec(api)?.[1] ?? "";
+  assert.ok(erase && stays, "docs/API.md has an Erase section and a What stays section");
+  assert.ok(erase.includes(RECEIPT_KEPT), "docs/API.md, Erase, does not say how long the receipt is kept");
+  assert.ok(stays.includes(RECEIPT_KEPT), "docs/API.md, What stays, does not say how long the receipt is kept");
+});
+
+test("the service's README and DESIGN say the same about the receipt", { skip: noService }, () => {
+  const readme = /\*\*Erasure\*\*: (.*?) - \*\*Agent skill/.exec(flat(read("README.md", service)))?.[1] ?? "";
+  assert.ok(readme, "the service's README has no Erasure line");
+  assert.ok(readme.includes(RECEIPT_KEPT), "the service's README, Erasure, does not say how long the receipt is kept");
+  const design = /\*\*What stays\.\*\* (.*?) ## API /.exec(flat(read("docs/DESIGN.md", service)))?.[1] ?? "";
+  assert.ok(design, "the service's docs/DESIGN.md has no What stays");
+  assert.ok(design.includes(RECEIPT_KEPT), "the service's docs/DESIGN.md, What stays, does not say how long the receipt is kept");
+});
