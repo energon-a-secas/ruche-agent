@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { installDom, settle } from "./dom-shim.mjs";
 
@@ -17,6 +18,9 @@ const env = installDom({ meta: { "ruche-api-url": "https://api.ruche.test", "ruc
 sessionStorage.setItem("ruche:master", `rk_${"a".repeat(24)}`);
 
 // What the shared shim does not have, patched here and only here (tests/dom-shim.mjs is frozen).
+// crypto: every browser has it, and Node has it as a global only from 19. Getting an owner key
+// makes its recovery secret in the page (js/ownerkey.js), so on Node 18 it threw without this.
+globalThis.crypto ??= webcrypto;
 // prepend: the Activity sheet puts new events on top without moving the rows already drawn.
 Element.prototype.prepend = function prepend(...nodes) {
   const rest = [...this.childNodes];
