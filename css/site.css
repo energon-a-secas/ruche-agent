@@ -898,3 +898,42 @@ body:not(:has(> .sky)) { background: url("../assets/stars.svg") center top / 160
 .keeps__card h3 { font-family: var(--display); font-weight: 400; font-size: 22px; letter-spacing: 0; }
 .keeps__promise { border-left: 0; padding-left: 0; font-weight: 500; color: var(--honey-2); }
 .section h2 .feature-badge { font-size: 12px; vertical-align: 0.5em; }
+
+/* ── Neorgon family layer (22 Dec 2026) ───────────────────────────────────
+   One window, many tools: night ground, no stars or planet, one accent per product (Ruche
+   amber), tinted buttons, readable secondary text. Family rules: DESIGN.md in the
+   neorgon-org folder. Later rules here win over the older world above. */
+:root {
+  --bg: #0b0a12; --bg-2: #0f0d17; --planet: #0b0a12;
+  --surface: #13111d; --surface-2: #191624; --surface-3: #221f2e;
+  --text-2: #c9c4d6; --muted: #a9a3bf;
+  --amber: #f2a93b;
+  --brand: #f2a93b; --brand-deep: #f2a93b;
+  --radius: 8px; --radius-sm: 6px;
+  --font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
+}
+body, body:not(:has(> .sky)) { background: var(--bg); }
+.sky { display: none; }
+.surface { margin-top: 0; padding-top: 24px; }
+.surface::before { display: none; }
+.btn { border-radius: 4px; }
+.btn--primary, .btn--primary:hover, .quest .btn--primary {
+  background: rgba(242, 169, 59, 0.22); border-color: rgba(242, 169, 59, 0.6); color: var(--text); box-shadow: none;
+}
+.btn--primary:hover { background: rgba(242, 169, 59, 0.32); color: #fff; }
+.brand__mark { filter: none; }
+.brand__family { font-size: 12.5px; color: var(--muted); text-decoration: none; white-space: nowrap; margin-left: -14px; }
+.brand__family:hover { color: var(--text); }
+@media (max-width: 860px) { .brand__family { display: none; } }
+.hero h1 em { font-style: normal; color: inherit; }
+.nav a { font-size: 15px; }
+.loop__runner { fill: var(--amber); filter: none; }
+.loop__hex--lit { filter: none; }
+.loop__example { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 4px; font-size: 15px; color: var(--text-2); }
+.loop__tag { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 4px; background: rgba(242, 166, 243, 0.12); box-shadow: inset 0 0 0 1px rgba(242, 166, 243, 0.3); color: #f1d4f2; font-size: 12.5px; font-weight: 600; }
+.loop__stations p { font-size: 15.5px; }
+.loop__stations dfn { font-style: normal; font-weight: 600; color: var(--text); }
+.ticket { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 22em; margin: 2px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line-2); font: 12.5px/1.4 var(--mono); color: var(--text-2); text-align: left; }
+.ticket__st { flex: none; padding: 1px 6px; border-radius: 3px; background: rgba(232, 222, 255, 0.08); color: var(--text); font-size: 12px; }
+.ticket--done .ticket__st { background: rgba(127, 220, 162, 0.14); color: #a8ecc3; }
+@media (max-width: 860px) { .loop__example { justify-content: flex-start; } }
