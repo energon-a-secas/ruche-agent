@@ -1,8 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <path d="M32 2 58 17v30L32 62 6 47V17Z" fill="#1a1206"/>
-  <g fill="#f2a93b">
-    <path d="M32 12 40 16.6v9.2L32 30.4l-8-4.6v-9.2Z"/>
-    <path d="M22.5 29 30.5 33.6v9.2l-8 4.6-8-4.6v-9.2Z"/>
-    <path d="M41.5 29 49.5 33.6v9.2l-8 4.6-8-4.6v-9.2Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ruche">
+  <!-- Neorgon icon family v2: a hive of three cells, work shared out. Tile: the Energon hexagon, rounded; one glyph in the product colour. -->
+  <path d="M32 5 55.4 18.5v27L32 59 8.6 45.5v-27Z" fill="#17110a" stroke="#17110a" stroke-width="6" stroke-linejoin="round"/>
+  <g transform="translate(32 32) scale(1.22) translate(-32 -32)">
+  <g fill="#f2a93b" stroke="#f2a93b" stroke-width="2" stroke-linejoin="round">
+    <path d="M32 15.5l7 4v8l-7 4-7-4v-8Z"/>
+    <path d="M23.5 30.5l7 4v8l-7 4-7-4v-8Z"/>
+    <path d="M40.5 30.5l7 4v8l-7 4-7-4v-8Z"/>
+  </g>
   </g>
 </svg>
