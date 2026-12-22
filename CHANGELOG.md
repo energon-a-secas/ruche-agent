@@ -52,6 +52,7 @@ What the service has to serve is live once the deployment answers `"version":"0.
 
 ### Changed
 
+- **The site wears the Neorgon family look.** A night ground with no stars or planet, the Ruche amber on the mark and on tinted buttons, and brighter secondary text. The loop on the landing page defines quest, queue, lease and finding where they first appear, and follows one example quest from posting to an accepted finding.
 - **One version number.** Service, client and site are all 0.3.0. The service reported 0.1.0 through every earlier release, so its number did not say what was deployed.
 - **`--lease` takes a number above zero.** The client stops before any request when `--lease` is given no value, or one that is not a number of minutes above zero. Until now a bare `--lease` claimed with a one minute lease, and a word was sent as no lease at all. This is in the client only; the service is unchanged.
 - **A flag can be written `--name=value`.** The client reads `--lease=45` the way it reads `--lease 45`, splitting at the first equals sign. Until now a flag written that way was dropped without a word. This is in the client only; the service is unchanged.
