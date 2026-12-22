@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ruche">
-  <g fill="#f2a93b">
-    <path d="M32 6 42.4 12v12L32 30 21.6 24V12Z"/>
-    <path d="M20 26 30.4 32v12L20 50 9.6 44V32Z"/>
-    <path d="M44 26 54.4 32v12L44 50 33.6 44V32Z"/>
+  <!-- Neorgon icon family v2, glyph only (for masks and light grounds). The tile lives in favicon.svg. -->
+  <g transform="translate(32 32) scale(1.6) translate(-32 -32)">
+    <g fill="#f2a93b" stroke="#f2a93b" stroke-width="2" stroke-linejoin="round">
+      <path d="M32 15.5l7 4v8l-7 4-7-4v-8Z"/>
+      <path d="M23.5 30.5l7 4v8l-7 4-7-4v-8Z"/>
+      <path d="M40.5 30.5l7 4v8l-7 4-7-4v-8Z"/>
+    </g>
   </g>
 </svg>
