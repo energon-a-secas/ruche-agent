@@ -148,6 +148,8 @@ export function brokenAdoptPanel({ onSkip }) {
 // press: the queues belong to nobody under this link, or to somebody else.
 const SETTLED = ['not_found', 'conflict'];
 const REFUSED = [...SETTLED, 'not_a_route', 'rate_limited', 'busy', 'bad_field', 'bad_request', 'forbidden', 'not_configured'];
+// When to press again, from the wait the refusal itself names: a minute, or most of an hour.
+const later = ({ code, retryAfter }) => (code !== 'rate_limited' || !retryAfter ? '' : retryAfter <= 60 ? ' in a minute' : ` in ${Math.ceil(retryAfter / 60)} minutes`);
 const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 // True while a press is under way, or ended without an answer: the recovery secret on the page may
@@ -211,7 +213,7 @@ export function adoptPanel({ secret, onOpen, onSkip }) {
       const told = notServed(e) ? 'This deployment does not serve this yet.'
         : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again, and copy all of it: ruche register --owner --agent --link prints it.'
           : sentence(e.message);
-      say(status, maybe ? `${told} The queues may be yours already. Press again${e.code === 'rate_limited' ? ' in a minute' : ''} to find out; if this page is gone, use Recover in the console with the recovery secret above.` : told, 'error');
+      say(status, maybe ? `${told} The queues may be yours already. Press again${later(e)} to find out; if this page is gone, use Recover in the console with the recovery secret above.` : told, 'error');
       go.disabled = skip.disabled = false;
     }
   });

@@ -1318,11 +1318,13 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
     assert.ok(!button("Not now").disabled && !button("Make these queues mine").disabled);
     assert.equal(pasted(), 0, "after the answer was lost");
     // A refusal of the next press says nothing about the one before it.
-    for (const [code, message, said] of [
-      ["rate_limited", "Registration is limited to 3 a minute per address", /per address\. The queues may be yours already\. Press again in a minute/],
-      ["busy", "The queue is busy; nothing was written. Retry in a moment", /in a moment\. The queues may be yours already/],
+    for (const [code, message, said, wait] of [
+      ["rate_limited", "Registration is limited to 3 a minute per address", /per address\. The queues may be yours already\. Press again in a minute to/, "60"],
+      ["rate_limited", "Limited to 10 an hour; try again after the hour turns", /hour turns\. The queues may be yours already\. Press again in 41 minutes to/, "2431"],
+      ["rate_limited", "Limited", /Limited\. The queues may be yours already\. Press again to/],
+      ["busy", "The queue is busy; nothing was written. Retry in a moment", /in a moment\. The queues may be yours already/, "1"],
     ]) {
-      env.routes = (path) => (path === "/v1/owners/adopt" ? { ok: false, error: { code, message } } : undefined);
+      env.routes = (path) => (path === "/v1/owners/adopt" ? { ok: false, error: { code, message }, headers: { "retry-after": wait } } : undefined);
       button("Make these queues mine").dispatchEvent(new Event("click"));
       await settle();
       assert.match(panel.textContent, said);

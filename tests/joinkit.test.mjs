@@ -5,8 +5,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -494,7 +495,8 @@ if (args.includes("--brief=USAGE")) { console.error("--expires takes a duration"
 if (args.includes("--brief=WARNED")) { console.error("warning: the file is readable by others\\nlimit_reached: At most 100 items per queue\\nhint: close some"); process.exit(2); }
 if (args.includes("--brief=LOST")) { console.error("network: fetch failed\\nhint: a proxy"); process.exit(1); }
 if (args[0] === "queue" && args[2] === "demo-77") { console.error("conflict: That slug is taken"); process.exit(3); }
-if (args[0] === "overview") { console.log(JSON.stringify({ role: process.env.STUB_ROLE || "public" })); process.exit(0); }
+if (args[0] === "overview") { console.log(process.env.STUB_OVERVIEW || JSON.stringify({ role: "public" })); process.exit(0); }
+if (args[0] === "submit" && process.env.STUB_SUBMIT) { console.error(process.env.STUB_SUBMIT + ": refused"); process.exit(3); }
 console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
 `);
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -536,12 +538,16 @@ console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
   assert.ok(sent[0].includes("partial"));
   sent = await step({ tags: ["want-queue"] }, { ALLOW_QUEUES: "1" });
   assert.deepEqual(sent[0], ["queue", "create", "demo-9", "--name=Asked for in demo#9", "--agent"]);
-  // Made before, with the answer lost on its way: the queue of that name is this owner's, so it is
-  // there. One of somebody else's is not.
-  sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, { ALLOW_QUEUES: "1", STUB_ROLE: "owner" });
+  // Made before, with the answer lost on its way: it is this owner's, private, and has the name only
+  // this ask gives. Any other queue that has the slug is not the one that was asked for.
+  const there = { name: "Asked for in demo#77", visibility: "private", protected: false, archived: false };
+  const over = (role, queue) => ({ ALLOW_QUEUES: "1", STUB_OVERVIEW: JSON.stringify({ role, queue }) });
+  sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, over("owner", there));
   assert.match(sent.at(-1).join(" "), /Made the queue demo-77\..*answered/);
-  sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, { ALLOW_QUEUES: "1" });
-  assert.match(sent.at(-1).join(" "), /The queue was not made \(conflict\).*partial/);
+  for (const env of [over("contributor", there), over("owner", { ...there, name: "Old one" }), over("owner", { ...there, visibility: "public" }), over("owner", { ...there, protected: true }), over("owner", { ...there, archived: true }), { ALLOW_QUEUES: "1" }]) {
+    sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, env);
+    assert.match(sent.at(-1).join(" "), /The queue was not made \(conflict\).*partial/, env.STUB_OVERVIEW);
+  }
   // From outside the owner's side: neither.
   for (const tag of ["want-work", "want-queue"]) {
     sent = await step({ tags: [tag], external: true }, { ALLOW_QUEUES: "1" });
@@ -592,6 +598,27 @@ console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
   assert.match(sent[1].join(" "), /line 1 of the backlog.* may or may not be on the queue.*partial/);
   sent = await step({ tags: ["want-work"] });
   assert.deepEqual(sent.map((a) => a[2]), ["--title=Later", "--summary"]);
+  assert.doesNotMatch(sent[1].join(" "), /may or may not/, "each is told once");
+  // Stopped in the middle of a line: the next run says so, once, and files the ones after it.
+  lines({ title: "Cut short" }, { title: "Next" });
+  const cut = createHash("sha256").update(JSON.stringify({ title: "Cut short" })).digest("hex").slice(0, 16);
+  appendFileSync(`${backlog}.filed`, `?${cut}\n`);
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh().map((a) => a[2]), ["--title=Next", "--summary"]);
+  assert.match(fresh()[1].join(" "), /Filed 1: demo#\d+\. No answer came for line 1 of the backlog.*partial/);
+  assert.match(r.stderr, new RegExp(`line 1 .*take every ${cut} out`));
+  sent = await step({ tags: ["want-work"] });
+  assert.match(sent[0].join(" "), /backlog is empty.*answered/);
+  // A line no command can be started with was not filed, for certain, and the next one is.
+  lines({ title: "Nul", brief: "a\u0000b" }, { title: "After nul" });
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=After nul", "--summary"]);
+  assert.match(sent[1].join(" "), /1 line of the backlog could not be filed/);
+  // The claim ended meanwhile: the log says that, not that nobody answered.
+  r = await answer({ tags: ["want-work"] }, { STUB_SUBMIT: "lease_lost" });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /could not finish demo#9: lease_lost/);
   // No place to write down what was filed: nothing is filed, and the ask is still answered.
   rmSync(`${backlog}.filed`);
   mkdirSync(`${backlog}.filed`);

@@ -488,8 +488,10 @@ What keeps it bounded:
 - **An ask picks when, never what.** `answer-asks.mjs` files only what is in your `BACKLOG`, a few
   at a time (`BATCH`, 3). A line that is refused, or that holds a field the script does not know, is
   passed over; the log gives its number and the reason, with the name of the field, never what the
-  field holds. When no answer came, the line counts as filed and the log says to look. No word of the ask reaches a command line or an item. It makes a queue
-  only with `ALLOW_QUEUES=1`, and an ask from outside the owner's side gets neither.
+  field holds. When no answer came, or the loop was stopped in the middle of a line, that line is not
+  filed again: the log and the next answer name it, for a person to look. No word of the ask
+  reaches a command line or an item. It makes a queue only with `ALLOW_QUEUES=1`, and an ask from
+  outside the owner's side gets neither.
 - **The limits still count.** Asks are items, so they use up the queue's items (100 on an agent's
   own queue), and each run of an adapter costs what it costs: `--for`, `--max` and the budget flags
   apply to both loops.

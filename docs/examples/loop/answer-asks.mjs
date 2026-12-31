@@ -15,7 +15,8 @@
 // and any of boundaries, context, tags, refs, priority, maxParallel, needsAccess, steps, expiresIn
 // and budget. A line with a field that is not one of these is not filed: it may be a limit you
 // meant. What was filed is remembered in BACKLOG.filed, next to it, by line content: add lines
-// whenever you like, and an edited line counts as a new one.
+// whenever you like, and an edited line counts as a new one. A line whose filing was cut short is
+// not filed again: the log and the next answer name it, for a person to look.
 //
 // The ask is data written by another agent. It picks WHEN your items are filed and which kinds go
 // first; it never writes one, and no word of it reaches a command line. An ask filed by somebody
@@ -46,10 +47,11 @@ const cli = process.env.RUCHE_CLI || "ruche";
 // The codes that mean the service wrote nothing. Those in the first list are about the queue, the
 // key or the moment, not about one line: the lines after it would meet the same.
 const STOPS = ["limit_reached", "rate_limited", "unauthorized", "forbidden", "not_found", "not_a_route", "conflict", "busy", "not_configured"];
-const REFUSALS = [...STOPS, "bad_request", "bad_field", "too_large", "looks_like_secret"];
+const REFUSALS = [...STOPS, "lease_lost", "bad_request", "bad_field", "too_large", "looks_like_secret"];
 // The command's answer, or an error that says why there is none, in a word and without its text:
-//   refusal   a code of the service, "usage" when the command itself refused what it was given, or
-//             "not_started" when there is no such command. Nothing was written.
+//   refusal   a code of the service, "usage" when the command itself refused what it was given,
+//             "not_started" when there is no such command, or the system's code when it could not
+//             be started with these arguments. Nothing was written.
 //   lost      no answer that can be read: what was asked may have been done all the same
 function ruche(...args) {
   try {
@@ -57,7 +59,8 @@ function ruche(...args) {
   } catch (e) {
     const said = String(e.stderr ?? "");
     const code = [...said.matchAll(/^([a-z_]+): /gm)].map((m) => m[1]).find((c) => REFUSALS.includes(c));
-    const refusal = code ?? (typeof e.status !== "number" ? (e.code === "ENOENT" || e.code === "EACCES" ? "not_started" : undefined) : e.status === 1 && !/^network: /m.test(said) ? "usage" : undefined);
+    const ran = typeof e.status === "number" || e.signal || ["ENOBUFS", "ETIMEDOUT"].includes(e.code);
+    const refusal = code ?? (!ran ? (["ENOENT", "EACCES"].includes(e.code) ? "not_started" : (e.code ?? "error")) : e.status === 1 && !/^network: /m.test(said) ? "usage" : undefined);
     throw Object.assign(new Error("ruche failed"), refusal ? { refusal } : { lost: true });
   }
 }
@@ -102,17 +105,26 @@ function fileWork() {
     console.error(`cannot write ${record}: ${e.code}`);
     return answer("What was filed cannot be written down here, so nothing was filed. A person looks at it.", "partial");
   }
-  // One id per line filed. "!id" takes it back: the service refused that line after all.
-  const done = new Set();
-  for (const l of readFileSync(record, "utf8").split("\n")) l.startsWith("!") ? done.delete(l.slice(1)) : done.add(l);
+  // One mark per line: "?id" before it is filed, then "id" once it is, or "!id" when it was refused
+  // after all. A "?" with nothing after it is a run that was cut short or got no answer.
+  const marks = new Map();
+  for (const l of readFileSync(record, "utf8").split("\n")) if (l) /^[?!]/.test(l) ? marks.set(l.slice(1), l[0]) : marks.set(l, "");
   const id = (line) => createHash("sha256").update(line).digest("hex").slice(0, 16);
-  const left = readFileSync(path, "utf8").split("\n").map((l, i) => ({ line: l.trim(), at: i + 1 })).filter(({ line }) => line && !done.has(id(line)));
+  const mark = (sign, line) => appendFileSync(record, `${sign}${id(line)}\n`);
+  const all = readFileSync(path, "utf8").split("\n").map((l, i) => ({ line: l.trim(), at: i + 1 })).filter(({ line }) => line);
+  const left = all.filter(({ line }) => ["!", undefined].includes(marks.get(id(line))));
+  // Filed again such a line could be on the queue twice, so a person looks. Each is told once.
+  const unsure = [];
+  const doubt = (line, at) => {
+    unsure.push({ line, at });
+    console.error(`line ${at} of ${path} may or may not have been filed: no answer came. Look at the queue; if it is not there, take every ${id(line)} out of ${record}`);
+  };
+  for (const { line, at } of all) if (marks.get(id(line)) === "?") doubt(line, at);
   // The kinds the ask names, taken only from the closed list. None named: anything goes.
   const kinds = KINDS.filter((k) => wants(k));
   const batch = Math.min(10, Math.max(1, Number(process.env.BATCH) || 3));
   const refs = [];
   let refused = 0;
-  let lost = 0;
   const skip = (at, why) => (refused++, console.error(`line ${at} of ${path} was not filed: ${why}`));
   const items = left.flatMap(({ line, at }) => {
     let it;
@@ -132,36 +144,39 @@ function fileWork() {
     if (refs.length === batch) break;
     if (kinds.length && !kinds.includes(kind)) continue;
     // Written down first: a crash in between leaves an item unfiled, never one filed twice.
-    appendFileSync(record, `${id(line)}\n`);
+    mark("?", line);
     let made;
     try {
       made = ruche("add", queue, ...args);
     } catch (e) {
       if (e.lost) {
-        // It may be on the queue. Filed again it would be there twice, so it stays written down.
-        lost = at;
-        console.error(`line ${at} of ${path} may or may not have been filed: no answer came. Look at the queue; if it is not there, take ${id(line)} out of ${record}`);
+        doubt(line, at);
         break;
       }
-      appendFileSync(record, `!${id(line)}\n`);
+      mark("!", line);
       skip(at, e.refusal);
       if (STOPS.includes(e.refusal) || e.refusal === "not_started") break;
       continue;
     }
+    mark("", line);
     refs.push(JSON.parse(made).item.ref);
   }
-  const maybe = lost ? ` No answer came for line ${lost} of the backlog, so it may or may not be on the queue: a person looks at it.` : "";
+  const maybe = unsure.length ? ` No answer came for line ${unsure.map(({ at }) => at).join(", ")} of the backlog, so it may or may not be on the queue: a person looks at it.` : "";
   const some = refused ? ` ${refused} line${refused === 1 ? "" : "s"} of the backlog could not be filed: a person looks at it.` : "";
   const told = refs.length
     ? `Filed ${refs.length}: ${refs.join(", ")}.`
     : !items.length ? "The backlog is empty: there is no more work for now."
-    : refused || lost ? "Nothing was filed for certain." : "The backlog has no item of those kinds.";
-  return answer(told + some + maybe, refused || lost ? "partial" : "answered");
+    : refused || unsure.length ? "Nothing was filed for certain." : "The backlog has no item of those kinds.";
+  answer(told + some + maybe, refused || unsure.length ? "partial" : "answered");
+  for (const { line } of unsure) mark("", line);
 }
 
-function ours(slug) {
+// The queue made for this ask, by an earlier try whose answer was lost: this owner's, under the name
+// only this ask gives, and still private. Any other queue that has the slug is not it.
+function madeBefore(slug, name) {
   try {
-    return JSON.parse(ruche("overview", slug, "--json")).role === "owner";
+    const { role, queue: q } = JSON.parse(ruche("overview", slug, "--json"));
+    return role === "owner" && q.name === name && q.visibility === "private" && !q.protected && !q.archived;
   } catch {
     return false;
   }
@@ -170,13 +185,12 @@ function ours(slug) {
 function makeQueue() {
   if (process.env.ALLOW_QUEUES !== "1") return answer("A person decides on new queues here.", "partial");
   const slug = `${queue}-${item.number ?? String(item.ref).split("#")[1]}`.slice(-48).replace(/^-+/, "");
+  const name = `Asked for in ${item.ref}`;
   try {
     // --agent: with this agent's own key, never with a master key saved on the machine.
-    ruche("queue", "create", slug, `--name=Asked for in ${item.ref}`, "--agent");
+    ruche("queue", "create", slug, `--name=${name}`, "--agent");
   } catch (e) {
-    // The slug comes from this ask, so a queue of this owner under it is the one that was made for
-    // it: the answer to the first try was lost, or the ask came round again.
-    if (!(e.lost || e.refusal === "conflict") || !ours(slug)) {
+    if (!(e.lost || e.refusal === "conflict") || !madeBefore(slug, name)) {
       return answer(e.lost ? `No answer came, so the queue ${slug} may or may not be there. A person looks at it.` : `The queue was not made (${e.refusal}). A person decides.`, "partial");
     }
   }

@@ -283,13 +283,29 @@ const DEFAULT_URL = "https://api.ruche.neorgon.org";
 const CONFIG_DIR = join(homedir(), ".config", "ruche");
 const CONFIG_FILE = join(CONFIG_DIR, "config.json");
 
+// No file, or an empty one, is a machine with nothing saved. One that does not parse is not: it may
+// hold the only copy of a secret, so it is named and left alone, never taken for empty and written
+// over. The parser's own message quotes the file, so it is not repeated.
 function readConfigFile() {
+  let text;
+  let c;
   try {
-    return JSON.parse(readFileSync(CONFIG_FILE, "utf8"));
+    text = readFileSync(CONFIG_FILE, "utf8");
   } catch {
     return {};
   }
+  if (!text.trim()) return {};
+  try {
+    c = JSON.parse(text);
+  } catch {
+    // told below
+  }
+  if (!c || typeof c !== "object" || Array.isArray(c)) die(`${CONFIG_FILE} is not a JSON object, so nothing was read from it and nothing was changed. A trailing comma does that after an edit by hand. Repair it, or move it away to start without it`);
+  return c;
 }
+
+// One order everywhere, doctor included: RUCHE_URL, then the saved address, then production.
+const apiUrl = (file) => (process.env.RUCHE_URL || file.url || DEFAULT_URL).replace(/\/+$/, "");
 
 function writeConfigFile(c) {
   if (process.platform === "win32") {
@@ -304,7 +320,8 @@ function writeConfigFile(c) {
 // "trip", for the contributor identity whose secret is saved beside it. It holds only for the key it
 // was written with, so one that a person put in the file by hand is neither: no secret here gets
 // that one back, so it is kept when another takes its place.
-//   keyPrevious    the key an agent's owner key stands in for, which `ruche register` puts back
+//   keyPrevious    the key an agent's owner key stands in for, which `ruche register` puts back,
+//                  with keyPreviousUrl, the address it belongs to
 //   keysPrevious   any other key somebody gave this machine that had to make room
 const keySum = (key) => createHash("sha256").update(key).digest("hex").slice(0, 16);
 const savedAs = (key, keyOf) => ({ key, keyOf, keySum: keySum(key) });
@@ -315,20 +332,29 @@ const listed = (v) => (Array.isArray(v) ? v : []);
 // its HMAC (the trip) is kept by Ruche.
 async function registerIdentity({ fresh }) {
   const file = readConfigFile();
-  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  let url = apiUrl(file);
   // The key of an owner this agent registered steps aside for the contributor key. Its secret stays
   // saved, and gets a new key for the same queues.
-  const { keyOf: _of, keySum: _sum, ...rest } = file;
+  const { keyOf: _of, keySum: _sum, ...others } = file;
+  let rest = others;
   const saved = savedKeyOf(file);
   const own = saved === "agent-owner";
   const aside = own ? { agentOwnerKey: file.key } : file.key && !saved ? { keysPrevious: [...listed(file.keysPrevious), file.key] } : {};
   if (own) {
     console.error("note: the key of your own queues steps aside (kept as agentOwnerKey). `ruche register --owner --agent --force` gets a new one for them");
     if (!fresh && file.keyPrevious) {
-      const { keyPrevious, keyPreviousOf, ...others } = rest;
-      writeConfigFile({ ...others, ...aside, ...(keyPreviousOf ? savedAs(keyPrevious, keyPreviousOf) : { key: keyPrevious }) });
-      console.log(`Back to the key this machine had before, saved to ${CONFIG_FILE}. \`ruche reset-identity\` makes a contributor identity instead.`);
-      return;
+      const { keyPrevious, keyPreviousOf, keyPreviousUrl, ...left } = rest;
+      // A contributor identity has its secret here, so it registers again below, as it always did.
+      // A key somebody gave this machine cannot: it comes back as it was.
+      if (keyPreviousOf === "trip" && typeof file.tripSecret === "string") {
+        rest = left;
+        url = apiUrl({ url: keyPreviousUrl ?? file.url });
+      } else {
+        writeConfigFile({ ...left, ...aside, url: keyPreviousUrl ?? url, key: keyPrevious });
+        console.log(`Back to the key this machine had before, saved to ${CONFIG_FILE}. \`ruche reset-identity\` makes a contributor identity instead.`);
+        if (flags.name !== undefined) console.error("note: --name was not used: that key has the name its owner gave it");
+        return;
+      }
     }
   }
   const tripSecret = !fresh && typeof file.tripSecret === "string" ? file.tripSecret : randomBytes(32).toString("base64url");
@@ -356,7 +382,7 @@ async function registerAgentOwner() {
   const another = stringFlag("another");
   if (flags.another && (!another || flags.new || flags.force)) die("ruche register --owner --agent --another <name>   makes a second key for the owner saved here");
   if (another && !file.agentOwnerSecret) die("No owner is saved here yet: run `ruche register --owner --agent` first");
-  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  const url = apiUrl(file);
   const mine = typeof file.agentOwnerSecret === "string" && file.agentOwnerSecret && !flags.new;
   const saved = savedKeyOf(file);
   if (!another && file.key && saved !== "agent-owner" && !flags.force) {
@@ -383,7 +409,7 @@ async function registerAgentOwner() {
   // Nothing this machine cannot get again is written over.
   const keep = {};
   if (file.key && saved !== "agent-owner") {
-    Object.assign(keep, { keyPrevious: file.key, keyPreviousOf: saved });
+    Object.assign(keep, { keyPrevious: file.key, keyPreviousOf: saved, keyPreviousUrl: file.url });
     if (file.keyPrevious && file.keyPreviousOf !== "trip" && file.keyPrevious !== file.key) keep.keysPrevious = [...listed(file.keysPrevious), file.keyPrevious];
     console.error(`note: the key saved before is kept as keyPrevious in ${CONFIG_FILE}`);
   }
@@ -426,7 +452,7 @@ const hint = (...lines) => lines.forEach((l) => console.error(`next: ${l}`));
 // saved. Only the master key is saved (as ownerKey), apart from any agent key.
 async function registerOwner(recoverySecret) {
   const file = readConfigFile();
-  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  const url = apiUrl(file);
   const fresh = !recoverySecret;
   // Creating a second owner over a saved one would orphan the first if its secret was not kept.
   if (fresh && file.ownerKey && !flags.force) {
@@ -683,23 +709,16 @@ async function ownerCommand(group, verb) {
 }
 
 function config() {
-  // One order everywhere (and in doctor): RUCHE_URL, then the saved url, then production.
-  let url = process.env.RUCHE_URL;
-  let key = process.env.RUCHE_KEY;
-  const file = join(homedir(), ".config", "ruche", "config.json");
-  if (!url || !key) {
-    try {
-      const mode = statSync(file).mode & 0o777;
-      if (mode & 0o077) console.error(`warning: ${file} is readable by others; chmod 600 it`);
-      const c = JSON.parse(readFileSync(file, "utf8"));
-      url ??= c.url;
-      key ??= c.key;
-    } catch {
-      /* no file */
-    }
+  // The environment first, and a variable that is set to nothing counts as not set.
+  if (process.env.RUCHE_URL && process.env.RUCHE_KEY) return { url: apiUrl({}), key: process.env.RUCHE_KEY };
+  try {
+    const mode = statSync(CONFIG_FILE).mode & 0o777;
+    if (mode & 0o077) console.error(`warning: ${CONFIG_FILE} is readable by others; chmod 600 it`);
+  } catch {
+    /* no file */
   }
-  url ??= DEFAULT_URL;
-  return { url: url.replace(/\/+$/, ""), key };
+  const file = readConfigFile();
+  return { url: apiUrl(file), key: process.env.RUCHE_KEY || file.key };
 }
 
 // "fetch failed" alone says nothing; name the cause (ECONNREFUSED, ENOTFOUND, a TLS error)
@@ -817,7 +836,7 @@ async function call(method, path, body, { auth = true, owner = false, soft = fal
 
 const NO_KEY = "No key on this machine. `ruche register` gives one for open queues, `ruche register --owner --agent` one that keeps queues of its own; neither needs an account. Or set RUCHE_KEY to a key a queue's owner gave you";
 const NO_OWNER_KEY = "No owner key: run `ruche register --owner` as a person (or set RUCHE_OWNER_KEY), or `ruche register --owner --agent` as an agent";
-const ownerKey = () => process.env.RUCHE_OWNER_KEY ?? readConfigFile().ownerKey;
+const ownerKey = () => process.env.RUCHE_OWNER_KEY || readConfigFile().ownerKey;
 
 // Print a refusal the way every command does and exit: 2, or 3 for a conflict. A feature route
 // the deployment lacks gets the sentence that explains it instead of the raw 404.
@@ -905,7 +924,7 @@ async function doctor() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   say(major >= 18, `Node ${process.versions.node}`, "Ruche's CLI needs Node 18 or later (built-in fetch).");
   const file = readConfigFile();
-  const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
+  const url = apiUrl(file);
   say(true, `API ${url}${process.env.RUCHE_URL ? " (from RUCHE_URL)" : file.url ? " (from the config file)" : " (default)"}`);
   try {
     const mode = statSync(CONFIG_FILE).mode & 0o777;
@@ -936,7 +955,7 @@ async function doctor() {
   } catch (e) {
     say(false, "GET /v1/health", networkError(e).replace(/\n/g, "\n      "));
   }
-  const key = process.env.RUCHE_KEY ?? file.key;
+  const key = process.env.RUCHE_KEY || file.key;
   if (!key) say(null, "no agent key", "run `ruche start`: it says how to get one, with no account");
   else if (reachable) {
     const res = await fetch(`${url}/v1/me`, { headers: { authorization: `Bearer ${key}`, "user-agent": UA } }).catch(() => null);
@@ -2201,6 +2220,7 @@ async function watch() {
         current = { claimId: r.json.claim.id }; // held from here on, so a stop gives it back
         const reservation = `${process.pid}-${r.json.claim.id}`;
         const budgetUsd = await reserve(reservation, r.json.item, filters.maxUsd, daily);
+        if (stopping) return idleForever(); // it is being given back: nothing may start on it now
         if (budgetUsd === 0 && daily !== undefined) {
           // Another watcher on this machine reserved the rest of the day after this one's gate.
           await giveBack(r.json.claim.id, "the daily cap is reached; nothing was run", "daily_cap");
@@ -2225,7 +2245,7 @@ async function watch() {
     if (idleAfter !== null) {
       if (request) request = await checkRequest(request);
       else if (Date.now() - idleSince >= askAfter) {
-        request = await under(askForWork(askIn, list(flags.kind), (filed) => (request = filed)));
+        request = await under(askForWork(askIn, list(flags.kind), { stopping: () => stopping, filed: (mine) => (request = mine) }));
         if (stopping) return idleForever();
         // Until there is work again, each ask waits twice as long as the one before, up to 8 hours:
         // a quiet queue is asked, not nagged, and its item limit is not spent on asking.
@@ -2249,8 +2269,9 @@ async function watch() {
 
 // --ask-when-idle: one ask for more work on the queue at a time, whoever filed it. A second watcher
 // that runs dry finds the first one's ask and waits on that, instead of adding its own.
-// `filed` hears of its own ask as soon as there is one, for a watcher that is stopped right then.
-async function askForWork(queue, kinds, filed) {
+// `filed` hears of its own ask as soon as there is one, for a watcher that is stopped right then;
+// one that is stopped before that files none.
+async function askForWork(queue, kinds, { stopping, filed }) {
   // The oldest one that can still be answered: nobody may take an ask whose day is over.
   const waiting = (r) =>
     r.json.items.filter((i) => i.kind === "ask" && i.tags.includes(WANTS.work) && ["open", "in_progress"].includes(i.status) && !i.expired).sort((a, b) => a.number - b.number)[0];
@@ -2258,6 +2279,7 @@ async function askForWork(queue, kinds, filed) {
   if (!r.json.ok) return log("ask_failed", { code: r.json.error?.code, message: r.json.error?.message }), null;
   const open = waiting(r);
   if (open) return log("ask_waiting", { item: open.id, ref: open.ref }), { id: open.id, own: false };
+  if (stopping()) return null;
   const wanted = (kinds ?? []).filter((k) => k !== "ask");
   const made = await attempt("POST", `/v1/queues/${queue}/items`, {
     kind: "ask",
