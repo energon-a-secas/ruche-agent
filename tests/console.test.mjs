@@ -1298,10 +1298,43 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
   };
   button("Make these queues mine").dispatchEvent(new Event("click"));
   assert.ok(button("Not now").disabled && button("Make these queues mine").disabled);
-  await settle();
-  assert.match(panel.textContent, /The queues may be yours already\. Press again to find out/);
-  assert.equal(panel.querySelector("#adoptRecovery").value, own);
-  assert.ok(!button("Not now").disabled && !button("Make these queues mine").disabled);
+  // The same link pasted again does not take the page, and the only copy of that secret, away.
+  const { adoptLinkPasted } = await import("../js/console/main.js");
+  const held = [globalThis.history, location.reload];
+  let left = 0;
+  const pasted = () => {
+    location.hash = `#adopt=${secret}`;
+    adoptLinkPasted();
+    assert.equal(location.hash, "");
+    return left;
+  };
+  globalThis.history = { replaceState() { location.hash = ""; } };
+  location.reload = () => { left += 1; location.hash = ""; };
+  try {
+    assert.equal(pasted(), 0, "while it is under way");
+    await settle();
+    assert.match(panel.textContent, /The queues may be yours already\. Press again to find out/);
+    assert.equal(panel.querySelector("#adoptRecovery").value, own);
+    assert.ok(!button("Not now").disabled && !button("Make these queues mine").disabled);
+    assert.equal(pasted(), 0, "after the answer was lost");
+    // A refusal of the next press says nothing about the one before it.
+    for (const [code, message, said] of [
+      ["rate_limited", "Registration is limited to 3 a minute per address", /per address\. The queues may be yours already\. Press again in a minute/],
+      ["busy", "The queue is busy; nothing was written. Retry in a moment", /in a moment\. The queues may be yours already/],
+    ]) {
+      env.routes = (path) => (path === "/v1/owners/adopt" ? { ok: false, error: { code, message } } : undefined);
+      button("Make these queues mine").dispatchEvent(new Event("click"));
+      await settle();
+      assert.match(panel.textContent, said);
+    }
+    // Leaving takes a second press, after a word on what would be lost.
+    button("Not now").dispatchEvent(new Event("click"));
+    assert.equal(skipped, 1);
+    assert.match(panel.textContent, /the only way back to them\. Store it, and press Not now again/);
+    assert.equal(pasted(), 0);
+  } finally {
+    [globalThis.history, location.reload] = held;
+  }
 
   const key = `rk_${"c".repeat(32)}`;
   env.routes = (path) => (path === "/v1/owners/adopt"
@@ -1317,6 +1350,18 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
   assert.match(panel.textContent, /revoke its key in the console, under Keys/);
   button("Open the console with this key").dispatchEvent(new Event("click"));
   assert.deepEqual(opens, [key]);
+  assert.equal(ownerkey.adoptUnsettled(), false);
+
+  // A plain refusal leaves nothing open: no word of queues that may be yours, and one press leaves.
+  const other = ownerkey.adoptPanel({ secret, onOpen() {}, onSkip: () => { skipped += 1; } });
+  document.body.replaceChildren(other);
+  const press = (text) => other.querySelectorAll("button").find((b) => b.textContent === text).dispatchEvent(new Event("click"));
+  env.routes = (path) => (path === "/v1/owners/adopt" ? { ok: false, error: { code: "busy", message: "Nothing was written. Retry in a moment" } } : undefined);
+  press("Make these queues mine");
+  await settle();
+  assert.doesNotMatch(other.textContent, /may be yours/);
+  press("Not now");
+  assert.equal(skipped, 2);
   env.routes = undefined;
 });
 

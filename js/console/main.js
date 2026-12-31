@@ -1,7 +1,7 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
 import { configured, forgetMaster, getClient, keyMode, onKeyRejected, rememberMaster } from '../backend.js';
 import { isAdoptLink, takeAdoptSecret } from '../adopt-link.js';
-import { adoptPanel, brokenAdoptPanel, getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
+import { adoptPanel, adoptUnsettled, brokenAdoptPanel, getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el, showToast } from '../utils.js';
 import { state, rememberQueue } from './state.js';
@@ -61,8 +61,9 @@ export async function startConsole() {
 // Loading the page again opens the link, unless a key is on screen for the only time: that one stays.
 export function adoptLinkPasted() {
   if (!isAdoptLink()) return;
-  if (!$('ownerMasterKey') && !state.newKey) return location.reload();
+  if (!$('ownerMasterKey') && !state.newKey && !adoptUnsettled()) return location.reload();
   takeAdoptSecret();
+  if (adoptUnsettled()) return showToast('This page may hold the only way back to queues that are yours already. Store the recovery secret and press the button here again.');
   // A key just minted waits under Keys, which may not be the view in front.
   if (state.newKey) showView('keys', { focus: true });
   showToast('Store the keys on this page first, then open that link again.');

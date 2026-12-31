@@ -302,7 +302,7 @@ An adapter is one executable:
 | stderr | anything a person should read |
 | environment | `RULES` (the rules file for the model), `SCHEMA` (the finding schema), `BUDGET_USD`, `MAX_TURNS`, `MODEL` (may be empty), and `AI_CMD` to name the runtime's binary. The rest is the worker's own environment, `RUCHE_BUDGET_USD` included, without the four variables named in the last row |
 | signals | on `SIGTERM`, stop the runtime and exit |
-| not its job | talking to Ruche. `watch-exec.sh` takes `RUCHE_KEY`, `RUCHE_OWNER_KEY`, `RUCHE_PASSPHRASE` and `RUCHE_CLAIM_ID` out of the adapter's environment, so the runtime it starts inherits no key, no passphrase and no claim id |
+| not its job | talking to Ruche. `watch-exec.sh` takes `RUCHE_KEY`, `RUCHE_OWNER_KEY`, `RUCHE_PASSPHRASE`, `RUCHE_CLAIM_ID` and the `PLANNER_KEY` of `pair.sh` out of the adapter's environment, so the runtime it starts inherits no key, no passphrase and no claim id |
 
 `BUDGET_USD` is the tighter of your own `BUDGET_USD` and the run's `RUCHE_BUDGET_USD` (1.00 when
 neither is set). An adapter whose runtime cannot hold a run to a dollar amount must say so rather

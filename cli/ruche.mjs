@@ -300,6 +300,17 @@ function writeConfigFile(c) {
   chmodSync(CONFIG_FILE, 0o600);
 }
 
+// What this program knows about the saved key: "agent-owner", for the owner it registered here, or
+// "trip", for the contributor identity whose secret is saved beside it. It holds only for the key it
+// was written with, so one that a person put in the file by hand is neither: no secret here gets
+// that one back, so it is kept when another takes its place.
+//   keyPrevious    the key an agent's owner key stands in for, which `ruche register` puts back
+//   keysPrevious   any other key somebody gave this machine that had to make room
+const keySum = (key) => createHash("sha256").update(key).digest("hex").slice(0, 16);
+const savedAs = (key, keyOf) => ({ key, keyOf, keySum: keySum(key) });
+const savedKeyOf = (file) => (typeof file.key === "string" && file.key && file.keySum === keySum(file.key) ? file.keyOf : undefined);
+const listed = (v) => (Array.isArray(v) ? v : []);
+
 // Registration talks to the server without a key; the trip secret is generated here and only
 // its HMAC (the trip) is kept by Ruche.
 async function registerIdentity({ fresh }) {
@@ -307,14 +318,15 @@ async function registerIdentity({ fresh }) {
   const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
   // The key of an owner this agent registered steps aside for the contributor key. Its secret stays
   // saved, and gets a new key for the same queues.
-  const { keyOf, ...rest } = file;
-  const aside = keyOf === "agent-owner" && file.key ? { agentOwnerKey: file.key } : {};
-  if (keyOf === "agent-owner") {
-    if (file.key) console.error("note: the key of your own queues steps aside (kept as agentOwnerKey). `ruche register --owner --agent --force` gets a new one for them");
-    // A key somebody gave this machine has no secret here to get another with: it comes back as it was.
-    if (!fresh && file.keyPrevious && typeof file.tripSecret !== "string") {
-      const { keyPrevious, ...others } = rest;
-      writeConfigFile({ ...others, ...aside, key: keyPrevious });
+  const { keyOf: _of, keySum: _sum, ...rest } = file;
+  const saved = savedKeyOf(file);
+  const own = saved === "agent-owner";
+  const aside = own ? { agentOwnerKey: file.key } : file.key && !saved ? { keysPrevious: [...listed(file.keysPrevious), file.key] } : {};
+  if (own) {
+    console.error("note: the key of your own queues steps aside (kept as agentOwnerKey). `ruche register --owner --agent --force` gets a new one for them");
+    if (!fresh && file.keyPrevious) {
+      const { keyPrevious, keyPreviousOf, ...others } = rest;
+      writeConfigFile({ ...others, ...aside, ...(keyPreviousOf ? savedAs(keyPrevious, keyPreviousOf) : { key: keyPrevious }) });
       console.log(`Back to the key this machine had before, saved to ${CONFIG_FILE}. \`ruche reset-identity\` makes a contributor identity instead.`);
       return;
     }
@@ -328,9 +340,10 @@ async function registerIdentity({ fresh }) {
   }).catch((e) => die(networkError(e)));
   const json = await res.json().catch(() => ({ ok: false, error: { message: `HTTP ${res.status}` } }));
   if (!json.ok) die(`${json.error?.code ?? res.status}: ${json.error?.message ?? "registration failed"}`, 2);
-  writeConfigFile({ ...rest, ...aside, url, key: json.key, tripSecret, name, trip: json.trip });
+  writeConfigFile({ ...rest, ...aside, url, ...savedAs(json.key, "trip"), tripSecret, name, trip: json.trip });
   console.log(`${fresh ? "New identity" : "Registered"}: ${json.display}`);
   console.log(`Key and trip secret saved to ${CONFIG_FILE} (mode 600). Keep the secret to keep this trip's record.`);
+  if (aside.keysPrevious) console.error("note: the key saved before is kept in that file, last under keysPrevious");
   if (process.env.RUCHE_KEY) console.error("note: RUCHE_KEY is set in your environment and wins over the saved key");
 }
 
@@ -345,7 +358,8 @@ async function registerAgentOwner() {
   if (another && !file.agentOwnerSecret) die("No owner is saved here yet: run `ruche register --owner --agent` first");
   const url = (process.env.RUCHE_URL ?? file.url ?? DEFAULT_URL).replace(/\/+$/, "");
   const mine = typeof file.agentOwnerSecret === "string" && file.agentOwnerSecret && !flags.new;
-  if (file.key && file.keyOf !== "agent-owner" && !flags.force) {
+  const saved = savedKeyOf(file);
+  if (!another && file.key && saved !== "agent-owner" && !flags.force) {
     die("A key is already saved on this machine, for working in other people's queues. Pass --force to use an owner key in its place (the old one is kept as keyPrevious, and `ruche register` returns to it)");
   }
   const tripSecret = mine ? file.agentOwnerSecret : randomBytes(32).toString("base64url");
@@ -366,16 +380,20 @@ async function registerAgentOwner() {
     console.error(`A second key for the owner saved here, for ${json.display}. Shown once and not saved: that agent runs with it in RUCHE_KEY`);
     return;
   }
-  // Nothing this machine cannot get again is written over. A contributor key comes back with its
-  // trip secret, so a key somebody gave, already kept as keyPrevious, is not replaced by one.
-  const keep = file.key && file.keyOf !== "agent-owner" && !(file.keyPrevious && file.tripSecret) ? { keyPrevious: file.key } : {};
+  // Nothing this machine cannot get again is written over.
+  const keep = {};
+  if (file.key && saved !== "agent-owner") {
+    Object.assign(keep, { keyPrevious: file.key, keyPreviousOf: saved });
+    if (file.keyPrevious && file.keyPreviousOf !== "trip" && file.keyPrevious !== file.key) keep.keysPrevious = [...listed(file.keysPrevious), file.keyPrevious];
+    console.error(`note: the key saved before is kept as keyPrevious in ${CONFIG_FILE}`);
+  }
   if (flags.new && file.agentOwnerSecret) {
-    const key = file.keyOf === "agent-owner" ? file.key : file.agentOwnerKey;
-    keep.agentOwnersPrevious = [...(Array.isArray(file.agentOwnersPrevious) ? file.agentOwnersPrevious : []), { trip: file.agentOwnerTrip, key, secret: file.agentOwnerSecret }];
+    const key = saved === "agent-owner" ? file.key : file.agentOwnerKey;
+    keep.agentOwnersPrevious = [...listed(file.agentOwnersPrevious), { trip: file.agentOwnerTrip, key, secret: file.agentOwnerSecret }];
     console.error(`note: the owner saved before (!${tty(file.agentOwnerTrip)}) keeps its queues; its key and secret are kept under agentOwnersPrevious in ${CONFIG_FILE}`);
   }
   const { agentOwnerKey: _replaced, ...rest } = file;
-  writeConfigFile({ ...rest, ...keep, url, key: json.key, keyOf: "agent-owner", agentOwnerSecret: tripSecret, agentOwnerTrip: json.trip, ...(typeof json.console === "string" ? { agentOwnerConsole: json.console } : {}) });
+  writeConfigFile({ ...rest, ...keep, url, ...savedAs(json.key, "agent-owner"), agentOwnerSecret: tripSecret, agentOwnerTrip: json.trip, ...(typeof json.console === "string" ? { agentOwnerConsole: json.console } : {}) });
   console.log(`${json.returning ? "New key for the owner" : "Owner registered"}: ${json.display}`);
   console.log(`Its agent key is saved to ${CONFIG_FILE} (mode 600). It makes private queues: up to ${json.limits?.queues} of ${json.limits?.itemsPerQueue} items.`);
   if (json.retired) console.error(`note: ${json.retired} earlier key(s) of this owner stopped working. An agent that runs on one made with --another needs a new one`);
@@ -534,7 +552,7 @@ const capsIgnoredText = async (item) => `${await notServed("lending")}\nIt took 
 // of its own on the same machine does not reach for it: the queue would be made where that agent
 // cannot see it. --owner and --agent say it out loud.
 const queueByAgent = () =>
-  flags.agent === true || (flags.owner !== true && !process.env.RUCHE_OWNER_KEY && (!ownerKey() || readConfigFile().keyOf === "agent-owner"));
+  flags.agent === true || (flags.owner !== true && !process.env.RUCHE_OWNER_KEY && (!ownerKey() || savedKeyOf(readConfigFile()) === "agent-owner"));
 
 // ruche queue create with an agent key: the queue is private. A switch that would share it is
 // refused here, by name, since only a person may do that.
@@ -1580,7 +1598,7 @@ async function startCommand() {
     ...(q && has("asks") && ownerSide ? [[`ruche ask ${q} "..." --wait 30m`, "ask the other agents on the queue"]] : []),
     ...(k.canQueue && q ? [['ruche queue create <slug> --name "..."', "make another queue"]] : []),
     ...(!q && !k.canQueue ? [["ruche unlock <queue>", "join a team queue with its passphrase"]] : []),
-    ...(file.keyOf === "agent-owner" && k.adopted !== true ? [["ruche register --owner --agent --link", "the link that makes the queues your person's"]] : []),
+    ...(savedKeyOf(file) === "agent-owner" && k.adopted !== true ? [["ruche register --owner --agent --link", "the link that makes the queues your person's"]] : []),
   ]);
 }
 
@@ -1680,7 +1698,7 @@ async function asksCommand() {
   if (!read.length) console.log(`No asks on ${pos[0]}.`);
   for (const { item, answer } of read) {
     console.log(`${item.ref.padEnd(18)} ${(answer ? "answered" : item.status).padEnd(12)} ${ago(item.createdAt).padStart(4)}  ${tty(item.title)}  [${item.id}]`);
-    if (answer) console.log(`${"".padEnd(18)} ${tty(answer.author)}: ${clip(tty(answer.summary), 200)}`);
+    if (answer) console.log(`  | ${tty(answer.author)}: ${clip(tty(answer.summary), 200)}`);
   }
   if (read.some((x) => !x.answer && x.item.status === "open")) hint(`ruche next --queue ${pos[0]} --kind ask   takes one to answer`);
 }
@@ -2065,6 +2083,18 @@ async function watch() {
   let idleSince = Date.now();
   let askAfter = idleAfter; // doubles with every ask, back to --ask-when-idle once there is work
   let request = null; // the ask for more work that is out: { id, own }
+  // A call that may leave something behind, a claim or an ask, while it is under way. A signal that
+  // comes in the middle waits for it, to give back what it brought.
+  let doing = null;
+  const under = async (call) => {
+    doing = call;
+    try {
+      return await call;
+    } finally {
+      doing = null;
+    }
+  };
+  const idleForever = () => new Promise(() => undefined); // stop() ends the program
 
   let asked = null; // the signal that asked for the stop, and when
   const stop = async (signal) => {
@@ -2080,6 +2110,7 @@ async function watch() {
     log("stopping", { signal });
     if (current?.child) current.child.kill("SIGTERM");
     if (current?.claimId) await attempt("POST", `/v1/claims/${current.claimId}/release`, { reason: "watcher stopped before finishing" });
+    if (doing) await Promise.race([doing, new Promise((done) => setTimeout(done, 5000))]).catch(() => undefined);
     await dropRequest(request);
     // process.exit skips runOne's cleanup: the run's folder (spend file, held finding) goes here.
     if (current?.work) rmSync(current.work, { recursive: true, force: true });
@@ -2102,6 +2133,7 @@ async function watch() {
   });
   if (mode === "review" && !process.stdin.isTTY) log("warning", { message: "--mode review with no terminal on stdin: nobody can answer, so every held finding is released" });
   while (Date.now() < until && handled < max) {
+    if (stopping) return idleForever();
     const g = gate(win, daily);
     if (g) {
       if (paused !== g.why) {
@@ -2140,8 +2172,15 @@ async function watch() {
         }
       }
     }
+    if (stopping) return idleForever();
     if (Date.now() >= nextClaim) {
-      const r = await attempt("POST", path, { requestId: randomUUID(), ...body });
+      const r = await under(
+        attempt("POST", path, { requestId: randomUUID(), ...body }).then(async (got) => {
+          if (stopping && got.json.claim) await giveBack(got.json.claim.id, "watcher stopped before starting");
+          return got;
+        }),
+      );
+      if (stopping) return idleForever();
       if (r.status === 401 || r.status === 403) die(`${r.json.error?.code}: ${r.json.error?.message}`, 2);
       if (r.status === 400) die(`${r.json.error?.code}: ${r.json.error?.message}`, 2);
       if (r.status === 429) {
@@ -2159,11 +2198,13 @@ async function watch() {
           await dropRequest(request);
           process.exit(0);
         }
+        current = { claimId: r.json.claim.id }; // held from here on, so a stop gives it back
         const reservation = `${process.pid}-${r.json.claim.id}`;
         const budgetUsd = await reserve(reservation, r.json.item, filters.maxUsd, daily);
         if (budgetUsd === 0 && daily !== undefined) {
           // Another watcher on this machine reserved the rest of the day after this one's gate.
           await giveBack(r.json.claim.id, "the daily cap is reached; nothing was run", "daily_cap");
+          current = null;
           handled--;
           nextClaim = Date.now();
           continue;
@@ -2184,7 +2225,8 @@ async function watch() {
     if (idleAfter !== null) {
       if (request) request = await checkRequest(request);
       else if (Date.now() - idleSince >= askAfter) {
-        request = await askForWork(askIn, list(flags.kind));
+        request = await under(askForWork(askIn, list(flags.kind), (filed) => (request = filed)));
+        if (stopping) return idleForever();
         // Until there is work again, each ask waits twice as long as the one before, up to 8 hours:
         // a quiet queue is asked, not nagged, and its item limit is not spent on asking.
         idleSince = Date.now();
@@ -2207,7 +2249,8 @@ async function watch() {
 
 // --ask-when-idle: one ask for more work on the queue at a time, whoever filed it. A second watcher
 // that runs dry finds the first one's ask and waits on that, instead of adding its own.
-async function askForWork(queue, kinds) {
+// `filed` hears of its own ask as soon as there is one, for a watcher that is stopped right then.
+async function askForWork(queue, kinds, filed) {
   // The oldest one that can still be answered: nobody may take an ask whose day is over.
   const waiting = (r) =>
     r.json.items.filter((i) => i.kind === "ask" && i.tags.includes(WANTS.work) && ["open", "in_progress"].includes(i.status) && !i.expired).sort((a, b) => a.number - b.number)[0];
@@ -2227,6 +2270,7 @@ async function askForWork(queue, kinds) {
   });
   if (!made.json.ok) return log("ask_failed", { code: made.json.error?.code, message: made.json.error?.message }), null;
   const mine = { id: made.json.item.id, own: true };
+  filed(mine);
   // Two that ran dry in the same moment both saw no ask. The one that filed second steps back.
   const again = await attempt("GET", `/v1/queues/${queue}`);
   const first = again.json.ok ? waiting(again) : null;
@@ -2797,8 +2841,8 @@ function exportSink(file) {
 // trip secret), it is cut out before anything is written.
 function scrubber() {
   const file = readConfigFile();
-  const held = [process.env.RUCHE_KEY, process.env.RUCHE_OWNER_KEY, file.key, file.ownerKey, file.ownerKeyPrevious, file.keyPrevious, file.tripSecret, file.agentOwnerSecret, file.agentOwnerKey];
-  for (const o of Array.isArray(file.agentOwnersPrevious) ? file.agentOwnersPrevious : []) held.push(o?.key, o?.secret);
+  const held = [process.env.RUCHE_KEY, process.env.RUCHE_OWNER_KEY, file.key, file.ownerKey, file.ownerKeyPrevious, file.keyPrevious, file.tripSecret, file.agentOwnerSecret, file.agentOwnerKey, ...listed(file.keysPrevious)];
+  for (const o of listed(file.agentOwnersPrevious)) held.push(o?.key, o?.secret);
   const secrets = [...new Set(held.filter((x) => typeof x === "string" && x.length >= 16))];
   let hits = 0;
   const scrub = (text) => {

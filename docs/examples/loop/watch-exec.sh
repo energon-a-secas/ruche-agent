@@ -96,7 +96,7 @@ if [ -x "$adapter" ]; then run=("$adapter"); else run=(bash "$adapter"); fi
 # is this script's job, and a model that keeps a shell can read its own environment. This covers the
 # environment only. A key saved in ~/.config/ruche is still a file this user can read.
 (
-  unset RUCHE_KEY RUCHE_OWNER_KEY RUCHE_PASSPHRASE RUCHE_CLAIM_ID
+  unset RUCHE_KEY RUCHE_OWNER_KEY RUCHE_PASSPHRASE RUCHE_CLAIM_ID PLANNER_KEY
   exec "${run[@]}"
 ) < "$WORK/item.json" > "$WORK/out.json" &
 child=$!

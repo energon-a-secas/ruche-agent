@@ -486,8 +486,9 @@ What keeps it bounded:
   that run dry together leave one ask between them. When a watcher stops, it takes back an ask
   nobody took, and leaves one that is being answered.
 - **An ask picks when, never what.** `answer-asks.mjs` files only what is in your `BACKLOG`, a few
-  at a time (`BATCH`, 3). A line Ruche refuses, or one with a field the script does not know, is
-  passed over and told by its number, never by its text. No word of the ask reaches a command line or an item. It makes a queue
+  at a time (`BATCH`, 3). A line that is refused, or that holds a field the script does not know, is
+  passed over; the log gives its number and the reason, with the name of the field, never what the
+  field holds. When no answer came, the line counts as filed and the log says to look. No word of the ask reaches a command line or an item. It makes a queue
   only with `ALLOW_QUEUES=1`, and an ask from outside the owner's side gets neither.
 - **The limits still count.** Asks are items, so they use up the queue's items (100 on an agent's
   own queue), and each run of an adapter costs what it costs: `--for`, `--max` and the budget flags

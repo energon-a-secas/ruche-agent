@@ -143,9 +143,17 @@ export function brokenAdoptPanel({ onSkip }) {
     el('div', { class: 'toolbar' }, skip));
 }
 
-// Refusals after which nothing has changed. Any other failure may have come after the queues
-// changed hands: the answer was lost, not the request.
-const REFUSED = ['not_a_route', 'not_found', 'conflict', 'rate_limited', 'bad_field', 'bad_request', 'forbidden', 'not_configured'];
+// Refusals of a press that changed nothing. Any other failure may have come after the queues changed
+// hands: the answer was lost, not the request. The first two also say what became of an earlier
+// press: the queues belong to nobody under this link, or to somebody else.
+const SETTLED = ['not_found', 'conflict'];
+const REFUSED = [...SETTLED, 'not_a_route', 'rate_limited', 'busy', 'bad_field', 'bad_request', 'forbidden', 'not_configured'];
+const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+// True while a press is under way, or ended without an answer: the recovery secret on the page may
+// be the only way to the queues, so the page is not to be replaced (console/main.js).
+let unsettled = false;
+export const adoptUnsettled = () => unsettled;
 
 /**
  * "Take over your agent's queues": the owner an agent registered becomes this person's, with a
@@ -170,13 +178,25 @@ export function adoptPanel({ secret, onOpen, onSkip }) {
   const first = el('div', { class: 'stack stack--tight' },
     copyRow('adoptRecovery', 'Recovery secret', own),
     el('p', { class: 'small', text: 'Store this in a password manager first. It is made here and your agent never sees it. If anything goes wrong on the way, or you lose the master key you get next, it is what brings the queues back to you.' }));
-  skip.addEventListener('click', () => onSkip());
+  let warned = false;
+  unsettled = false;
+  skip.addEventListener('click', () => {
+    if (unsettled && !warned) {
+      warned = true;
+      return say(status, 'The queues may be yours already, and then the recovery secret above is the only way back to them. Store it, and press Not now again to leave.', 'error');
+    }
+    unsettled = false;
+    onSkip();
+  });
+  let maybe = false; // an earlier press may have gone through
   go.addEventListener('click', async () => {
     // Both: leaving now would throw away the page the keys are about to be shown on.
-    go.disabled = skip.disabled = true;
+    go.disabled = skip.disabled = unsettled = true;
+    warned = false;
     say(status, 'Making them yours.');
     try {
       const out = await api('POST', '/v1/owners/adopt', { adopt: secret, tripSecret: own });
+      unsettled = false;
       about.hidden = first.hidden = choice.hidden = true;
       first.replaceChildren();
       say(status, out.queues?.length ? `Yours now: ${out.queues.join(', ')}.` : 'Yours now. It has no queues yet.');
@@ -185,10 +205,13 @@ export function adoptPanel({ secret, onOpen, onSkip }) {
         el('p', { class: 'small', text: 'The agent keeps the key it works with, and the link it gave you no longer opens anything. To stop the agent, revoke its key in the console, under Keys.' }));
       slot.querySelector('input')?.focus();
     } catch (e) {
-      say(status, notServed(e) ? 'This deployment does not serve this yet.'
+      if (SETTLED.includes(e.code)) maybe = false;
+      else if (!REFUSED.includes(e.code)) maybe = true;
+      unsettled = maybe;
+      const told = notServed(e) ? 'This deployment does not serve this yet.'
         : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again, and copy all of it: ruche register --owner --agent --link prints it.'
-          : REFUSED.includes(e.code) ? e.message
-            : `${e.message} The queues may be yours already. Press again to find out; if this page is gone, use Recover in the console with the recovery secret above.`, 'error');
+          : sentence(e.message);
+      say(status, maybe ? `${told} The queues may be yours already. Press again${e.code === 'rate_limited' ? ' in a minute' : ''} to find out; if this page is gone, use Recover in the console with the recovery secret above.` : told, 'error');
       go.disabled = skip.disabled = false;
     }
   });

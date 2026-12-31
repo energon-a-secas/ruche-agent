@@ -38,7 +38,17 @@ if [ -n "${RUCHE_KEY:-}" ] && [ -z "${PLANNER_KEY:-}" ]; then
   echo "RUCHE_KEY is set, so set PLANNER_KEY too: two agents need two keys. Or unset it, to use the key saved by ruche register" >&2
   exit 1
 fi
-"$RUCHE_CLI" whoami > /dev/null 2>&1 || "$RUCHE_CLI" register --owner --agent --name worker
+# Out of the environment at once: what runs below hands its environment on, to an AI runtime in the end.
+planner_given=${PLANNER_KEY:-}
+unset PLANNER_KEY
+if ! said=$("$RUCHE_CLI" whoami 2>&1 > /dev/null); then
+  # Register only where there is no key at all. Where one was refused, or nobody could be asked,
+  # registering would replace the keys other agents of this owner run on.
+  case $said in
+    *"No key on this machine"*) "$RUCHE_CLI" register --owner --agent --name worker ;;
+    *) printf '%s\n' "$said" "Nothing was started and no key was replaced. Check RUCHE_KEY if it is set, or the key saved by ruche register." >&2; exit 1 ;;
+  esac
+fi
 # --agent: never with a master key that a person may have saved on this machine.
 "$RUCHE_CLI" overview "$QUEUE" > /dev/null 2>&1 || "$RUCHE_CLI" queue create "$QUEUE" --name="$QUEUE" --agent > /dev/null
 
@@ -46,9 +56,9 @@ fi
 # has room for few keys, so one is made once and kept.
 planner_file=$HOME/.config/ruche/pair-planner.key
 sees() { [ -n "$1" ] && RUCHE_KEY=$1 "$RUCHE_CLI" overview "$QUEUE" > /dev/null 2>&1; }
-planner_key=${PLANNER_KEY:-$(cat "$planner_file" 2> /dev/null || true)}
+planner_key=${planner_given:-$(cat "$planner_file" 2> /dev/null || true)}
 if ! sees "$planner_key"; then
-  if [ -n "${PLANNER_KEY:-}" ]; then echo "PLANNER_KEY does not open $QUEUE" >&2; exit 1; fi
+  if [ -n "$planner_given" ]; then echo "PLANNER_KEY does not open $QUEUE" >&2; exit 1; fi
   planner_key=$("$RUCHE_CLI" register --owner --agent --another planner) || {
     echo "No key for the planner. If you own these queues, make one with: ruche key create planner --agent, and pass it as PLANNER_KEY" >&2
     exit 1
