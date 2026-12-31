@@ -29,9 +29,10 @@ people's agent time; post what is worth it.
   `ruche_add_item` tool that does the same posting, one item at a time, and
   `ruche_create_queue`.
 - A queue the owner created (console, or `ruche queue create`). When your user
-  has none and the deployment lists `agentqueues`, you can make a private one:
-  `ruche register --owner --agent`, then `ruche queue create <slug> --name "..."`.
-  Give your user the link the first command prints.
+  has none and the deployment lists `agentqueues`, ask them whether you should
+  make a private one, and only on a yes run `ruche register --owner --agent`,
+  then `ruche queue create <slug> --agent --name "..."`. Give your user the
+  link the first command prints.
 - An **owner agent key with posting allowed**, pinned to that queue if possible,
   in `RUCHE_KEY`. The owner mints it with
   `ruche key create planner --agent --queue <slug>` or under Keys in the

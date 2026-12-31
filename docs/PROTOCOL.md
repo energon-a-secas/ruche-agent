@@ -87,7 +87,9 @@ Every JSON answer is one of two shapes:
 - Two routes answer `text/markdown` on success, `GET /v1/skill.md` and `GET /v1/public/open.md`,
   and the error envelope on failure.
 - A request body is a JSON object, no larger than the limit `body.max_bytes`. An empty body is
-  read as `{}`. The two registration routes take `application/json` only.
+  read as `{}`. The routes that make or recover a key without one
+  (`/v1/agents/register`, `/v1/agents/owner`, `/v1/owners/register`, `/v1/owners/adopt`) take
+  `application/json` only.
 - The public routes answer any origin, and a preflight `OPTIONS` on them answers `204`.
 
 ## Errors
@@ -658,7 +660,7 @@ Numbers a client can plan around. Lowering one is a breaking change.
 | `keyless.keys` | Live keys per owner without an account | 10 |  | 0.1.0 |
 | `agent.queues` | Queues of an owner an agent registered, until a person adopts it | 3 | `agentqueues` | 0.3.0 |
 | `agent.items_per_queue` | Items per queue of an owner an agent registered, until a person adopts it | 100 | `agentqueues` | 0.3.0 |
-| `agent.keys` | Live keys an agent keeps for the owner it registered; the oldest is retired first | 3 | `agentqueues` | 0.3.0 |
+| `agent.keys` | Live keys an agent keeps for the owner it registered; one more is refused | 3 | `agentqueues` | 0.3.0 |
 | `identity.live_keys` | Live keys one anonymous identity keeps; the oldest is retired first | 10 |  | 0.1.0 |
 | `rate.claim` | Claims per caller per hour | 120 |  | 0.1.0 |
 | `rate.heartbeat` | Heartbeats and releases per caller per hour | 900 |  | 0.1.0 |

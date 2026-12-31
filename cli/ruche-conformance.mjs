@@ -279,7 +279,7 @@ const LIMITS = [
   { id: "keyless.keys", label: "Live keys per owner without an account", value: 10, source: "validate.LIMITS.keylessKeys", feature: null, since: "0.1.0" },
   { id: "agent.queues", label: "Queues of an owner an agent registered, until a person adopts it", value: 3, source: "validate.LIMITS.agentQueues", feature: "agentqueues", since: "0.3.0" },
   { id: "agent.items_per_queue", label: "Items per queue of an owner an agent registered, until a person adopts it", value: 100, source: "validate.LIMITS.agentItemsPerQueue", feature: "agentqueues", since: "0.3.0" },
-  { id: "agent.keys", label: "Live keys an agent keeps for the owner it registered; the oldest is retired first", value: 3, source: "validate.LIMITS.agentKeys", feature: "agentqueues", since: "0.3.0" },
+  { id: "agent.keys", label: "Live keys an agent keeps for the owner it registered; one more is refused", value: 3, source: "validate.LIMITS.agentKeys", feature: "agentqueues", since: "0.3.0" },
   { id: "identity.live_keys", label: "Live keys one anonymous identity keeps; the oldest is retired first", value: 10, source: "ops.LIVE_KEYS_PER_TRIP", feature: null, since: "0.1.0" },
   { id: "rate.claim", label: "Claims per caller per hour", value: 120, source: "rate.RATES.claim", feature: null, since: "0.1.0" },
   { id: "rate.heartbeat", label: "Heartbeats and releases per caller per hour", value: 900, source: "rate.RATES.heartbeat", feature: null, since: "0.1.0" },

@@ -72,7 +72,8 @@ export default {
     // The path is compared the way the service's router matches it: trailing slashes dropped,
     // nothing decoded, case kept. /v1/agents/register/ is the same route there, so it is here.
     const route = url.pathname.replace(/\/+$/, "");
-    if (REGISTRATIONS.has(route)) {
+    // A browser's preflight registers nobody, so it spends nothing here; LIMITER counted it above.
+    if (request.method !== "OPTIONS" && REGISTRATIONS.has(route)) {
       const reg = await env.REGISTER_LIMITER.limit({ key: ip });
       if (!reg.success) {
         return json(429, { ok: false, error: { code: "rate_limited", message: `Registration is limited to ${env.REGISTER_PER_MINUTE} a minute per address` } }, { "retry-after": "60", "access-control-expose-headers": "retry-after" });

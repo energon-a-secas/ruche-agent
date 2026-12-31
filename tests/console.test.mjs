@@ -132,6 +132,7 @@ const overview = await import("../js/console/overview.js");
 const known = await import("../js/console/known.js");
 const data = await import("../js/console/data.js");
 const activity = await import("../js/console/activity.js");
+const adoptlink = await import("../js/adopt-link.js");
 const ownerkey = await import("../js/ownerkey.js");
 const twostep = await import("../js/console/twostep.js");
 
@@ -1204,20 +1205,57 @@ test("an Activity log served without hashes is listed, and nothing is said about
   sheet.open = false;
 });
 
+test("asks are offered as a kind of item only where the service has them", async () => {
+  const { itemFields } = await import("../js/console/ui.js");
+  const health = state.health;
+  const kinds = (item) => {
+    const form = document.createElement("form");
+    form.append(...itemFields(item).filter(Boolean));
+    return form.querySelectorAll("option").map((o) => o.getAttribute("value")).filter((v) => v === "ask" || v === "docs");
+  };
+  try {
+    state.health = { reachable: true, features: ["asks"] };
+    assert.deepEqual(kinds(), ["docs", "ask"]);
+    state.health = { reachable: true, features: [] };
+    assert.deepEqual(kinds(), ["docs"]);
+    state.health = null;
+    assert.deepEqual(kinds(), ["docs"]);
+    assert.deepEqual(kinds({ kind: "ask" }), ["docs", "ask"], "an item that is one keeps its kind");
+  } finally {
+    state.health = health;
+  }
+});
+
 test("a link from an agent is read once, and leaves the address bar", () => {
   const before = globalThis.history;
   const seen = [];
   globalThis.history = { replaceState: (...a) => seen.push(a[2]) };
   location.pathname = "/console.html";
   try {
-    for (const hash of ["", "#ways", "#adopt=", "#adopt=short", "#adopt=has spaces in the secret", "#adopt=<img src=x onerror=alert(1)>"]) {
+    for (const hash of ["", "#ways", "#adoption"]) {
       location.hash = hash;
-      assert.equal(ownerkey.takeAdoptSecret(), "", hash);
+      assert.equal(adoptlink.takeAdoptSecret(), null, hash);
     }
     assert.deepEqual(seen, []);
-    location.hash = `#adopt=${"s".repeat(43)}`;
-    assert.equal(ownerkey.takeAdoptSecret(), "s".repeat(43));
-    assert.deepEqual(seen, ["/console.html"]);
+    // Cut short or too long: no use, and still out of the address, because part of a secret is one.
+    for (const cut of ["", "short", "s".repeat(129)]) {
+      location.hash = `#adopt=${cut}`;
+      assert.equal(adoptlink.takeAdoptSecret(), "", cut);
+    }
+    assert.deepEqual(seen, Array(3).fill("/console.html"));
+    // Whatever the service takes for a secret, encoded or as it is.
+    const odd = "my own secret: 100% & more?";
+    for (const [hash, secret] of [["s".repeat(43), "s".repeat(43)], [encodeURIComponent(odd), odd], ["a-bare-100%-percent-sign", "a-bare-100%-percent-sign"]]) {
+      location.hash = `#adopt=${hash}`;
+      assert.equal(adoptlink.takeAdoptSecret(), secret);
+    }
+    assert.equal(seen.length, 6);
+    // It runs before every other script that could read the address: deferred scripts and modules
+    // run in the order of the page.
+    const scripts = [...PAGE_HTML.matchAll(/<script[^>]*\bsrc="([^"]+)"[^>]*>/g)];
+    assert.equal(scripts[0][1], "js/adopt-link.js");
+    assert.ok(scripts.every((s) => /\bdefer\b|type="module"/.test(s[0])), "none of them runs ahead of its turn");
+    assert.equal(PAGE_HTML.match(/<script(?![^>]*\bsrc=)[^>]*>[^<]*location\.(hash|href)/), null);
   } finally {
     location.hash = "";
     globalThis.history = before;
@@ -1234,6 +1272,10 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
   const button = (text) => panel.querySelectorAll("button").find((b) => b.textContent === text);
   assert.match(panel.textContent, /Go on only if the link came from an agent you run/);
   assert.ok(!panel.textContent.includes(secret), "the agent's secret is not put on the page");
+  // The way back is on the page before anything is sent.
+  const own = panel.querySelector("#adoptRecovery").value;
+  assert.match(own, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(panel.textContent, /Store this in a password manager first/);
   await settle();
   assert.equal(callsTo("/v1/owners/adopt").length, before, "opening the link alone changes nothing");
   button("Not now").dispatchEvent(new Event("click"));
@@ -1246,7 +1288,20 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
   const first = callsTo("/v1/owners/adopt").at(-1).body;
   assert.deepEqual(Object.keys(first).sort(), ["adopt", "tripSecret"]);
   assert.equal(first.adopt, secret);
-  assert.match(first.tripSecret, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(first.tripSecret, own);
+  assert.doesNotMatch(panel.textContent, /may be yours already/, "a refusal changed nothing");
+
+  // The answer is lost on its way: nobody knows whether it went through, and the page says so.
+  // While it is under way there is no leaving.
+  env.routes = (path) => {
+    if (path === "/v1/owners/adopt") throw new TypeError("network");
+  };
+  button("Make these queues mine").dispatchEvent(new Event("click"));
+  assert.ok(button("Not now").disabled && button("Make these queues mine").disabled);
+  await settle();
+  assert.match(panel.textContent, /The queues may be yours already\. Press again to find out/);
+  assert.equal(panel.querySelector("#adoptRecovery").value, own);
+  assert.ok(!button("Not now").disabled && !button("Make these queues mine").disabled);
 
   const key = `rk_${"c".repeat(32)}`;
   env.routes = (path) => (path === "/v1/owners/adopt"
@@ -1256,7 +1311,8 @@ test("taking over an agent's queues asks first, sends one new recovery secret, a
   await settle();
   assert.equal(callsTo("/v1/owners/adopt").at(-1).body.tripSecret, first.tripSecret, "a second press is a retry, not a second person");
   assert.equal(panel.querySelector("#ownerMasterKey").value, key);
-  assert.equal(panel.querySelector("#ownerRecovery").value, first.tripSecret);
+  assert.equal(panel.querySelector("#ownerRecovery").value, own);
+  assert.equal(panel.querySelector("#adoptRecovery"), null, "shown once, with the key");
   assert.match(panel.textContent, /Yours now: docs-sweep\./);
   assert.match(panel.textContent, /revoke its key in the console, under Keys/);
   button("Open the console with this key").dispatchEvent(new Event("click"));
@@ -2024,6 +2080,26 @@ test("when the master key stops working nothing of the session stays in the page
   mint.dispatchEvent(new Event("submit"));
   await settle();
   assert.equal($("newKeyValue").value, MINTED);
+  // An agent's link pasted over it: a key shown this once is not thrown away for the link.
+  sideButton("Standing").click();
+  await settle();
+  const { adoptLinkPasted } = await import("../js/console/main.js");
+  const held = [globalThis.history, location.reload];
+  let left = 0;
+  globalThis.history = { replaceState() { location.hash = ""; } };
+  location.reload = () => { left += 1; };
+  try {
+    location.hash = `#adopt=${"s".repeat(43)}`;
+    adoptLinkPasted();
+    await settle();
+    assert.equal(left, 0);
+    assert.equal(location.hash, "", "the secret is out of the address all the same");
+    assert.equal(state.view, "keys");
+    assert.equal($("newKeyValue").value, MINTED);
+  } finally {
+    location.hash = "";
+    [globalThis.history, location.reload] = held;
+  }
   for (const view of ["Standing", "Reliability", "Your data", "Known facts"]) {
     sideButton(view).click();
     await settle();

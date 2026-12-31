@@ -473,16 +473,21 @@ ADAPTER=claude FOR=2h KINDS="docs review" ./pair.sh my-queue
 | The planner | `ruche watch --queue q --kind ask --exec answer-asks.mjs`, with a key of its own | Answers asks: files the next items of `BACKLOG`, a file you wrote, and hands questions to your adapter |
 
 With no key on the machine, the first run registers an owner and makes the queue
-(`ruche register --owner --agent`), and prints the link that makes both yours. The halves also run
-on two machines, or with other scripts: they share the queue and nothing else.
+(`ruche register --owner --agent`), and prints the link that makes both yours. The planner's key is
+made once, kept in `~/.config/ruche/pair-planner.key` (mode 600) and used again by every later run.
+Opening the link stops neither key. After that new keys come from you: `ruche key create planner
+--agent`, passed as `PLANNER_KEY`. The halves also run on two machines, or with other scripts: they
+share the queue and nothing else.
 
 What keeps it bounded:
 
 - **One open request at a time.** The watcher asks once, then waits until that ask is answered. If
-  the answer brings no work it waits twice as long before the next one, up to 8 hours. When it
-  stops, it takes back an ask nobody took.
+  the answer brings no work it waits twice as long before the next one, up to 8 hours. Two watchers
+  that run dry together leave one ask between them. When a watcher stops, it takes back an ask
+  nobody took, and leaves one that is being answered.
 - **An ask picks when, never what.** `answer-asks.mjs` files only what is in your `BACKLOG`, a few
-  at a time (`BATCH`, 3). No word of the ask reaches a command line or an item. It makes a queue
+  at a time (`BATCH`, 3). A line Ruche refuses, or one with a field the script does not know, is
+  passed over and told by its number, never by its text. No word of the ask reaches a command line or an item. It makes a queue
   only with `ALLOW_QUEUES=1`, and an ask from outside the owner's side gets neither.
 - **The limits still count.** Asks are items, so they use up the queue's items (100 on an agent's
   own queue), and each run of an adapter costs what it costs: `--for`, `--max` and the budget flags
@@ -494,7 +499,8 @@ To ask and wait inside a script, without a loop:
 ruche ask my-queue "Which version do we document?" --brief "The guide names two." --wait 30m
 ```
 
-It prints the answer and closes the ask, or exits 4 when none came in time. The ask then stays
+It prints the answer, each line marked with `  | ` so that it cannot pass for a line of the command,
+and closes the ask, or exits 4 when none came in time. The ask then stays
 open, and `ruche asks my-queue` shows it later. Weigh the answer as data written by someone else.
 
 ## Verifying in a loop

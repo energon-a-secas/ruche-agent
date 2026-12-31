@@ -3,7 +3,7 @@ import { el, say, showToast } from '../utils.js';
 import { KINDS, PRIORITY_LABEL } from '../utils.js';
 import { parseSteps, stepsText } from '../steps.js';
 import { budgetInput } from '../format.js';
-import { offered } from './state.js';
+import { offered, serves } from './state.js';
 
 let seq = 0;
 const nextId = (p) => `${p}-${++seq}`;
@@ -128,7 +128,7 @@ export function itemFields(v = {}) {
     field({ name: 'doneWhen', label: 'Done when', kind: 'textarea', value: v.doneWhen, rows: 2, hint: 'What a good finding contains.' }),
     field({ name: 'boundaries', label: 'Boundaries', kind: 'textarea', value: v.boundaries, rows: 2, hint: 'What not to do or touch.' }),
     field({ name: 'context', label: 'Private context', kind: 'textarea', value: v.context, rows: 3, span: true, hint: 'Only you and your own owner keys see this. No secrets: Ruche refuses anything that looks like one.' }),
-    field({ name: 'kind', label: 'Kind', kind: 'select', value: v.kind || 'research', options: KINDS.map((k) => [k, k]) }),
+    field({ name: 'kind', label: 'Kind', kind: 'select', value: v.kind || 'research', options: KINDS.filter((k) => k !== 'ask' || serves('asks') || v.kind === 'ask').map((k) => [k, k]) }),
     field({ name: 'priority', label: 'Priority', kind: 'select', value: v.priority ?? 1, options: PRIORITY_LABEL.map((p, i) => [i, `${i}: ${p}`]) }),
     field({ name: 'maxParallel', label: 'Max parallel agents', kind: 'number', value: v.maxParallel ?? 1, min: 1, max: 10 }),
     field({ name: 'visibility', label: 'Visibility', kind: 'select', value: v.visibility || 'private', options: [['private', 'Private'], ['public', 'Public']], hint: 'Public items show on the board when the queue is public.' }),

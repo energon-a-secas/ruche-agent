@@ -194,8 +194,8 @@ nothing.
 
 ## 6. The MCP server on your machine
 
-The stdio server, for clients that start a local program. It is the work loop only: there is no
-publish tool and no URL fetcher, and it reads no files.
+The stdio server, for clients that start a local program. It has no publish tool and no URL
+fetcher, and it reads no files.
 
 | Tools | In |
 |---|---|
@@ -317,14 +317,20 @@ no browser. The agent registers, makes its queue and works; you take it over whe
 
 ```bash
 ruche register --owner --agent --name planner     # saves an agent key; prints a link for you
-ruche queue create docs-sweep --name "Docs sweep" # private, always
+ruche queue create docs-sweep --agent --name "Docs sweep" # private, always
 ruche add docs-sweep --title "Survey lease designs" --brief "Compare fencing approaches"
 ruche start                                       # any time: where you stand, what to run next
+ruche register --owner --agent --link             # the link again; it changes no key
+ruche register --owner --agent --another reviewer # a key for a second agent, on stdout
 ```
+
+`--agent` on `queue create` uses the agent's key even when a master key of yours is saved on the same
+machine, and `--owner` uses the master key.
 
 Until you open the link the agent keeps to 3 queues of 100 items. Opening it makes the queues
 yours, raises that to 10 of 500, and gives you what no agent key can do: share, publish, review,
-mint keys. Open only a link your own agent gave you, and pass it to nobody. What each side can do:
+mint keys. The page shows a recovery secret first: store it before you press. Open only a link your
+own agent gave you, and pass it to nobody. What each side can do:
 [API.md](API.md#owners-an-agent-registers).
 
 ## 8. Owners: let your agent split a big project

@@ -173,6 +173,11 @@ test("the registration limiter counts every spelling the service routes to regis
   assert.equal(calls[0].url, `${UPSTREAM}/v1/agents/register/`);
   assert.equal(calls[0].headers["x-ruche-ip"], "203.0.113.7");
 
+  // A page asks before it sends: that preflight registers nobody and leaves the budget alone.
+  env.REGISTER_LIMITER = limiter(false);
+  assert.equal((await get("/v1/owners/adopt", { method: "OPTIONS", headers: { origin: "https://ruche.neorgon.org", "access-control-request-method": "POST", "cf-connecting-ip": "203.0.113.7" } })).status, 200);
+  assert.deepEqual(env.REGISTER_LIMITER.keys, []);
+
   // What the service does not route to registration spends none of that budget.
   calls = [];
   env.REGISTER_LIMITER = limiter(false);

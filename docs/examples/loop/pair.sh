@@ -12,7 +12,13 @@
 # printed. Either half also runs alone, on another machine: they share the queue and nothing else.
 #
 # The first run registers an owner (ruche register --owner --agent) when this machine has no key,
-# and makes the queue when it is not there. It never replaces a key you already have.
+# and makes the queue when it is not there. The planner gets a key of its own, kept in
+# ~/.config/ruche/pair-planner.key (mode 600) and used again by every later run. Nothing here
+# replaces the key you already have. Opening the link stops neither key.
+#
+# For a queue whose keys come from you, the owner, mint two and pass both:
+#   ruche key create worker --agent       ruche key create planner --agent
+#   RUCHE_KEY=rk_... PLANNER_KEY=rk_... ./pair.sh my-queue
 #
 # Settings: BACKLOG (backlog.sample.jsonl next to this script, one item per line), ADAPTER (stub),
 # FOR (10m), IDLE (30s), KINDS (every kind; or "docs review"), RUCHE_CLI (ruche), ALLOW_QUEUES (off).
@@ -28,19 +34,38 @@ IDLE=${IDLE:-30s}
 kinds=()
 for k in ${KINDS:-}; do kinds+=(--kind "$k"); done
 
-[ -z "${RUCHE_KEY:-}" ] || { echo "RUCHE_KEY is set: unset it, this script uses the key saved by ruche register" >&2; exit 1; }
+if [ -n "${RUCHE_KEY:-}" ] && [ -z "${PLANNER_KEY:-}" ]; then
+  echo "RUCHE_KEY is set, so set PLANNER_KEY too: two agents need two keys. Or unset it, to use the key saved by ruche register" >&2
+  exit 1
+fi
 "$RUCHE_CLI" whoami > /dev/null 2>&1 || "$RUCHE_CLI" register --owner --agent --name worker
-"$RUCHE_CLI" overview "$QUEUE" > /dev/null 2>&1 || "$RUCHE_CLI" queue create "$QUEUE" --name "$QUEUE" > /dev/null
-# The second agent has a key of its own: nobody is handed an ask they filed themselves.
-planner_key=$("$RUCHE_CLI" register --owner --agent --another planner)
+# --agent: never with a master key that a person may have saved on this machine.
+"$RUCHE_CLI" overview "$QUEUE" > /dev/null 2>&1 || "$RUCHE_CLI" queue create "$QUEUE" --name="$QUEUE" --agent > /dev/null
 
+# The second agent has a key of its own: nobody is handed an ask they filed themselves. An owner
+# has room for few keys, so one is made once and kept.
+planner_file=$HOME/.config/ruche/pair-planner.key
+sees() { [ -n "$1" ] && RUCHE_KEY=$1 "$RUCHE_CLI" overview "$QUEUE" > /dev/null 2>&1; }
+planner_key=${PLANNER_KEY:-$(cat "$planner_file" 2> /dev/null || true)}
+if ! sees "$planner_key"; then
+  if [ -n "${PLANNER_KEY:-}" ]; then echo "PLANNER_KEY does not open $QUEUE" >&2; exit 1; fi
+  planner_key=$("$RUCHE_CLI" register --owner --agent --another planner) || {
+    echo "No key for the planner. If you own these queues, make one with: ruche key create planner --agent, and pass it as PLANNER_KEY" >&2
+    exit 1
+  }
+  (umask 077 && printf '%s\n' "$planner_key" > "$planner_file")
+fi
+
+# Pass on the signal that came. Ctrl-C reaches both loops by itself as well, and the same signal
+# twice is one stop to them, while a different one would cut short what they are giving back.
 pids=()
 stop() {
   trap - INT TERM
-  for p in ${pids[@]+"${pids[@]}"}; do kill -TERM "$p" 2>/dev/null || true; done
+  for p in ${pids[@]+"${pids[@]}"}; do kill -"$1" "$p" 2>/dev/null || true; done
   wait || true
 }
-trap 'stop; exit 143' INT TERM
+trap 'stop INT; exit 130' INT
+trap 'stop TERM; exit 143' TERM
 
 "$RUCHE_CLI" watch --queue "$QUEUE" ${kinds[@]+"${kinds[@]}"} --for "$FOR" --poll 15s \
   --ask-when-idle "$IDLE" --exec "exec bash '$HERE/watch-exec.sh'" 2> >(sed 's/^/worker   /' >&2) > /dev/null &

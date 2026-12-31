@@ -134,15 +134,18 @@ export function recoverPanel({ onOpen }) {
     form, slot);
 }
 
-// The link an agent hands its person: console.html#adopt=<the agent's secret>. A fragment never
-// leaves the browser, and it is taken out of the address at once, so the secret stays in neither
-// the history nor a screenshot of the address bar.
-export function takeAdoptSecret() {
-  const m = /^#adopt=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
-  if (!m) return '';
-  history.replaceState(null, '', location.pathname + location.search);
-  return m[1];
+/** Shown for a link that lost its end on the way here. */
+export function brokenAdoptPanel({ onSkip }) {
+  const skip = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Go to the console' });
+  skip.addEventListener('click', () => onSkip());
+  return el('div', { class: 'stack stack--tight' },
+    el('p', { text: 'This link is not complete, so nothing was changed. Ask your agent for it again, and copy all of it: ruche register --owner --agent --link prints it.' }),
+    el('div', { class: 'toolbar' }, skip));
 }
+
+// Refusals after which nothing has changed. Any other failure may have come after the queues
+// changed hands: the answer was lost, not the request.
+const REFUSED = ['not_a_route', 'not_found', 'conflict', 'rate_limited', 'bad_field', 'bad_request', 'forbidden', 'not_configured'];
 
 /**
  * "Take over your agent's queues": the owner an agent registered becomes this person's, with a
@@ -160,15 +163,22 @@ export function adoptPanel({ secret, onOpen, onSkip }) {
     el('p', { text: 'An agent registered these queues and gave you this link. Take them over and you get the master key: the limits go up, and you can share a queue, publish findings or delete it all.' }),
     el('p', { class: 'small', text: 'Go on only if the link came from an agent you run. Until you revoke its key, that agent reads and files work in every queue this owner has, those you add later included.' }));
   // One recovery secret for this panel: when the answer to the first press is lost on its way, the
-  // second press sends the same pair, and the service answers it as a retry.
+  // second press sends the same pair, and the service answers it as a retry. It is on the page
+  // before anything is sent, because once the queues have changed hands it is the only way back to
+  // them for somebody who never saw the answer.
   const own = recoverySecret();
+  const first = el('div', { class: 'stack stack--tight' },
+    copyRow('adoptRecovery', 'Recovery secret', own),
+    el('p', { class: 'small', text: 'Store this in a password manager first. It is made here and your agent never sees it. If anything goes wrong on the way, or you lose the master key you get next, it is what brings the queues back to you.' }));
   skip.addEventListener('click', () => onSkip());
   go.addEventListener('click', async () => {
-    go.disabled = true;
+    // Both: leaving now would throw away the page the keys are about to be shown on.
+    go.disabled = skip.disabled = true;
     say(status, 'Making them yours.');
     try {
       const out = await api('POST', '/v1/owners/adopt', { adopt: secret, tripSecret: own });
-      about.hidden = choice.hidden = true;
+      about.hidden = first.hidden = choice.hidden = true;
+      first.replaceChildren();
       say(status, out.queues?.length ? `Yours now: ${out.queues.join(', ')}.` : 'Yours now. It has no queues yet.');
       slot.replaceChildren(
         reveal(out, own, onOpen),
@@ -176,12 +186,13 @@ export function adoptPanel({ secret, onOpen, onSkip }) {
       slot.querySelector('input')?.focus();
     } catch (e) {
       say(status, notServed(e) ? 'This deployment does not serve this yet.'
-        : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again: ruche register --owner --agent prints it.'
-          : e.message, 'error');
-      go.disabled = false;
+        : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again, and copy all of it: ruche register --owner --agent --link prints it.'
+          : REFUSED.includes(e.code) ? e.message
+            : `${e.message} The queues may be yours already. Press again to find out; if this page is gone, use Recover in the console with the recovery secret above.`, 'error');
+      go.disabled = skip.disabled = false;
     }
   });
-  return el('div', { class: 'stack stack--tight' }, about, choice, status, slot);
+  return el('div', { class: 'stack stack--tight' }, about, first, choice, status, slot);
 }
 
 /** "Open with your key": paste a master key; it stays in this tab only. */

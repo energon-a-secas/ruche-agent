@@ -488,6 +488,8 @@ const { appendFileSync, readFileSync, existsSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 const n = readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter((l) => l.startsWith('["add"')).length;
+const no = args[0] === "add" && /^--brief=(\\w+): /.exec(args.find((a) => a.startsWith("--brief=")) ?? "");
+if (no) { console.error(no[1] + ": refused, with the words of the brief in it"); process.exit(2); }
 console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
 `);
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -513,12 +515,13 @@ console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
   // The kinds the ask names, from the closed list; an unknown tag is no filter and goes nowhere.
   let sent = await step({ tags: ["want-work", "docs", "--owner"] });
   assert.deepEqual(sent.map((a) => a[0]), ["add", "add", "submit"]);
-  assert.deepEqual(sent[0], ["add", "demo", "--title", "First $(touch pwned)", "--brief", "B", "--done-when", "D", "--kind", "docs", "--priority", "1", "--tag", "t1"]);
+  assert.deepEqual(sent[0], ["add", "demo", "--title=First $(touch pwned)", "--kind=docs", "--brief=B", "--done-when=D", "--tag=t1", "--priority=1"]);
+  assert.equal(sent[1][2], "--title=--title", "a value never reads as a flag");
   assert.ok(sent[2].join(" ").includes("demo#1"), "the answer names what was filed");
   // Filed lines are remembered; what is left goes next, and then nothing.
   sent = await step({ tags: ["want-work"] });
   assert.deepEqual(sent.map((a) => a[0]), ["add", "submit"]);
-  assert.equal(sent[0][3], "Second");
+  assert.equal(sent[0][2], "--title=Second");
   sent = await step({ tags: ["want-work"] });
   assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
   assert.match(sent[0].join(" "), /backlog is empty/);
@@ -527,12 +530,45 @@ console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
   assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
   assert.ok(sent[0].includes("partial"));
   sent = await step({ tags: ["want-queue"] }, { ALLOW_QUEUES: "1" });
-  assert.deepEqual(sent[0], ["queue", "create", "demo-9", "--name", "Asked for in demo#9"]);
+  assert.deepEqual(sent[0], ["queue", "create", "demo-9", "--name=Asked for in demo#9", "--agent"]);
   // From outside the owner's side: neither.
   for (const tag of ["want-work", "want-queue"]) {
     sent = await step({ tags: [tag], external: true }, { ALLOW_QUEUES: "1" });
     assert.deepEqual(sent.map((a) => a[0]), ["submit"], tag);
   }
+  // Every field of an item goes along, and a line with one it does not know is not filed without it.
+  const lines = (...items) => writeFileSync(backlog, items.map((i) => (typeof i === "string" ? i : JSON.stringify(i))).join("\n"));
+  lines(
+    { title: "Limited", boundaries: "Read only", needsAccess: true, refs: ["https://example.org/a", "https://example.org/b"], maxParallel: 2, steps: ["one"], expiresIn: "2d", budget: { usd: 0.5, minutes: 20 } },
+    { title: "Mistyped", boundary: "Read only" },
+    { title: "Nested", brief: { text: "x" } },
+  );
+  made = calls().length;
+  let r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh()[0].slice(2), ["--title=Limited", "--boundaries=Read only", "--needs-access=true", "--ref=https://example.org/a", "--ref=https://example.org/b", "--parallel=2", "--step=one", "--expires=2d", "--budget-usd=0.5", "--budget-minutes=20"]);
+  assert.equal(fresh().length, 2);
+  assert.match(fresh()[1].join(" "), /Filed 1: demo#\d+\. 2 lines of the backlog could not be filed.*--outcome partial/);
+  assert.match(r.stderr, /line 2 .*"boundary"/);
+  assert.match(r.stderr, /line 3 .*"brief"/);
+  // A line the service refuses is passed over, told by its number and the code, never by its text,
+  // and the ask is answered. A refusal of the queue itself ends the batch.
+  lines({ title: "Leaky", brief: "looks_like_secret: SENTINEL" }, { title: "Fine" }, { title: "Full", brief: "limit_reached: x" }, { title: "Never tried" });
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(fresh().map((a) => a[2] ?? ""), ["--title=Leaky", "--title=Fine", "--title=Full", "--summary"]);
+  assert.match(fresh()[3].join(" "), /Filed 1: demo#\d+\. 2 lines/);
+  assert.match(r.stderr, /line 1 .*looks_like_secret/);
+  assert.ok(!r.stderr.includes("SENTINEL"));
+  // Refused lines are tried again next time; the one that was filed is not.
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=Leaky", "--title=Full", "--summary"]);
+  // No place to write down what was filed: nothing is filed, and the ask is still answered.
+  rmSync(`${backlog}.filed`);
+  mkdirSync(`${backlog}.filed`);
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(sent[0].includes("partial"));
   // A question goes to the adapter, behind watch-exec.sh.
   sent = await step({}, { ADAPTER: "stub" });
   assert.deepEqual(sent.map((a) => a[0]), ["submit"]);

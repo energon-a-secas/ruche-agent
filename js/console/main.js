@@ -1,6 +1,7 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
 import { configured, forgetMaster, getClient, keyMode, onKeyRejected, rememberMaster } from '../backend.js';
-import { adoptPanel, getKeyPanel, openWithKeyPanel, recoverPanel, takeAdoptSecret } from '../ownerkey.js';
+import { isAdoptLink, takeAdoptSecret } from '../adopt-link.js';
+import { adoptPanel, brokenAdoptPanel, getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
 import { $, el, showToast } from '../utils.js';
 import { state, rememberQueue } from './state.js';
@@ -53,15 +54,17 @@ export async function startConsole() {
   globalThis.addEventListener?.('hashchange', adoptLinkPasted);
   // A link from an agent comes first, whatever the tab already holds: it is why the page was opened.
   const adopt = takeAdoptSecret();
-  if (adopt) return adoptGate(adopt);
+  if (adopt !== null) return adoptGate(adopt);
   await enter();
 }
 
 // Loading the page again opens the link, unless a key is on screen for the only time: that one stays.
 export function adoptLinkPasted() {
-  if (!location.hash.startsWith('#adopt=')) return;
-  if (!$('ownerMasterKey')) return location.reload();
+  if (!isAdoptLink()) return;
+  if (!$('ownerMasterKey') && !state.newKey) return location.reload();
   takeAdoptSecret();
+  // A key just minted waits under Keys, which may not be the view in front.
+  if (state.newKey) showView('keys', { focus: true });
   showToast('Store the keys on this page first, then open that link again.');
 }
 
@@ -69,8 +72,8 @@ function adoptGate(secret) {
   const holding = keyMode();
   gate(el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'adoptTitle' },
     el('h2', { class: 'section__title', id: 'adoptTitle', tabindex: '-1', text: 'Take over your agent\'s queues' }),
-    adoptPanel({ secret, onOpen: openWith, onSkip: enter }),
-    holding ? el('p', { class: 'small muted', text: 'This tab already holds a master key. The agent\'s queues are a separate owner with a key of its own; opening the console with the new one puts yours aside, so keep it stored.' }) : null));
+    secret ? adoptPanel({ secret, onOpen: openWith, onSkip: enter }) : brokenAdoptPanel({ onSkip: enter }),
+    holding && secret ? el('p', { class: 'small muted', text: 'This tab already holds a master key. The agent\'s queues are a separate owner with a key of its own; opening the console with the new one puts yours aside, so keep it stored.' }) : null));
   $('adoptTitle').focus();
 }
 
