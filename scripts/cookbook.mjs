@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 const ROOT = new URL('../', import.meta.url);
 const RECIPE_DIR = new URL('skill/ruche-cookbook/recipes/', ROOT);
 export const FORMAT = 'ruche-recipe/1';
-export const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse'];
+export const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks'];
 export const OUTPUTS = { markdown: 'docs/COOKBOOK.md', data: 'js/site/recipe-data.js' };
 
 // A walkthrough is opened with #ways-<id>, and the page accepts letters only there, so each

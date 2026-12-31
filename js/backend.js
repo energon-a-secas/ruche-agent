@@ -224,7 +224,7 @@ export const ownerData = {
 
 // ── What this deployment serves ───────────────────────────────────────────────
 // GET /v1/health lists feature ids from 0.3.0 on ("export", "erase", "panal", "verify", "lending",
-// "status", "pulse"). A deployment older than that sends no list, which reads as an empty one, and
+// "status", "pulse", "agentqueues", "asks"). A deployment older than that sends no list, which reads as an empty one, and
 // the console then offers nothing that needs a feature. A read that failed is not kept, so the
 // next call asks again.
 let healthPromise = null;

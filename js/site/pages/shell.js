@@ -16,7 +16,7 @@ export const API = (() => {
 export const SITE_VERSION = document.querySelector('meta[name="ruche-version"]')?.content?.trim() || '';
 
 // The closed set /v1/health may list, in the order the pages show them.
-export const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse'];
+export const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks'];
 export const REMOTE_MCP = 'mcp-remote';
 export const NOT_SERVED = 'not served by this deployment yet';
 

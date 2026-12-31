@@ -271,7 +271,7 @@ export function installDom({ meta = {}, routes = () => ({ ok: true }) } = {}) {
       calls.push({ method: init.method || 'GET', path: u.pathname + u.search, body: init.body ? JSON.parse(init.body) : undefined });
       const r = typeof env.routes === 'function' ? env.routes(u.pathname + u.search, init) : env.routes[u.pathname + u.search];
       const body = r === undefined ? { ok: false, error: { code: 'not_found', message: `no stub for ${u.pathname}${u.search}` } } : r;
-      return { status: body.ok === false ? 404 : 200, json: async () => body };
+      return { status: body.ok === false ? 404 : 200, headers: { get: (name) => body.headers?.[name] ?? null }, json: async () => body };
     },
   };
   // defineProperty, not assignment: some Node versions define a few of these as accessors.

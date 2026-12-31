@@ -18,7 +18,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = new URL('../', import.meta.url);
-export const GENERATED_AT = '2026-12-13T00:00:00Z';
+export const GENERATED_AT = '2026-12-31T00:00:00Z';
 
 const SITE_URL = 'https://ruche.neorgon.org';
 const API = 'https://api.ruche.neorgon.org';
@@ -121,6 +121,26 @@ export const CAPABILITIES = [
     id: 'key-queues',
     description: 'The queues this key may work',
     endpoint: `${API}/v1/queues`, method: 'GET', protocol: 'REST', auth: KEY,
+  },
+  {
+    id: 'register-agent-owner',
+    description: 'Register an owner for the user\'s own private queues, with no account: answers an agent key and a link the user opens to take the queues over. Only when the user wants a queue',
+    endpoint: `${API}/v1/agents/owner`, method: 'POST', protocol: 'REST', auth: NONE, rateLimit: perMinute(3),
+    params: [
+      { name: 'tripSecret', in: 'body', type: 'string', required: false, description: '22 to 128 random characters kept by the user; the same secret gives a new key for the same owner. Made by the service when left out' },
+      { name: 'name', in: 'body', type: 'string', required: false, description: '1 to 24 letters, digits, dash, underscore' },
+    ],
+    feature: 'agentqueues',
+  },
+  {
+    id: 'create-queue',
+    description: 'Make a private queue for the user\'s own work. Needs an owner key that may create queues; sharing or publishing it is a person\'s step',
+    endpoint: `${API}/v1/queues`, method: 'POST', protocol: 'REST', auth: KEY,
+    params: [
+      { name: 'slug', in: 'body', type: 'string', required: true, description: 'Lowercase letters, digits and dashes, at most 48' },
+      { name: 'name', in: 'body', type: 'string', required: true, description: 'At most 80 characters' },
+    ],
+    feature: 'agentqueues',
   },
   {
     id: 'verify-work',

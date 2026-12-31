@@ -5,8 +5,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -467,17 +468,168 @@ test("watch-exec.sh gives the adapter no Ruche key, passphrase or claim id", { s
   const claim = JSON.stringify({ ok: true, claim: { id: "jd70001claim0000" }, item: JSON.parse(itemJson), replayed: false });
   const env = {
     PATH, HOME: freshHome(), RUCHE_CLI: recorder, ADAPTER: nosy, RUCHE_CLAIM_ID: "jd70001claim0000", RUCHE_ITEM_REF: "demo#1",
-    RUCHE_KEY: KEY, RUCHE_OWNER_KEY: ownerKey, RUCHE_PASSPHRASE: passphrase, RUCHE_BUDGET_USD: "0.25",
+    RUCHE_KEY: KEY, PLANNER_KEY: KEY, RUCHE_OWNER_KEY: ownerKey, RUCHE_PASSPHRASE: passphrase, RUCHE_BUDGET_USD: "0.25",
   };
   const r = await run("bash", [watchExec], { env, input: claim });
   assert.equal(r.code, 0, r.stderr);
   const seen = readFileSync(envFile, "utf8");
-  for (const name of ["RUCHE_KEY", "RUCHE_OWNER_KEY", "RUCHE_PASSPHRASE", "RUCHE_CLAIM_ID"]) assert.doesNotMatch(seen, new RegExp(`^${name}=`, "m"), name);
+  for (const name of ["RUCHE_KEY", "RUCHE_OWNER_KEY", "RUCHE_PASSPHRASE", "RUCHE_CLAIM_ID", "PLANNER_KEY"]) assert.doesNotMatch(seen, new RegExp(`^${name}=`, "m"), name);
   for (const secret of [KEY, ownerKey, passphrase]) assert.ok(!seen.includes(secret), "a secret reached the adapter");
   // What an adapter does need still arrives: its settings, and the lender's cap.
   for (const line of [/^RULES=.+worker-rules\.txt$/m, /^SCHEMA=.+finding\.schema\.json$/m, /^BUDGET_USD=0\.25$/m, /^RUCHE_BUDGET_USD=0\.25$/m]) assert.match(seen, line);
   // The script itself kept the claim id, and submits on it.
   assert.deepEqual(readFileSync(argsFile, "utf8").split("\n").slice(0, 2), ["submit", "jd70001claim0000"]);
+});
+
+test("answer-asks.mjs files only what its owner wrote, once each, whatever the ask says", { skip: needsBash }, async () => {
+  const log = join(tmp, "answer-calls.jsonl");
+  let made = 0;
+  const cliStub = script("ruche-answer-stub", `#!${process.execPath}
+const { appendFileSync, readFileSync, existsSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const n = readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter((l) => l.startsWith('["add"')).length;
+const no = args[0] === "add" && /^--brief=(\\w+): /.exec(args.find((a) => a.startsWith("--brief=")) ?? "");
+if (no) { console.error(no[1] + ": refused, with the words of the brief in it"); process.exit(2); }
+if (args.includes("--brief=USAGE")) { console.error("--expires takes a duration"); process.exit(1); }
+if (args.includes("--brief=WARNED")) { console.error("warning: the file is readable by others\\nlimit_reached: At most 100 items per queue\\nhint: close some"); process.exit(2); }
+if (args.includes("--brief=LOST")) { console.error("network: fetch failed\\nhint: a proxy"); process.exit(1); }
+if (args[0] === "queue" && args[2] === "demo-77") { console.error("conflict: That slug is taken"); process.exit(3); }
+if (args[0] === "overview") { console.log(process.env.STUB_OVERVIEW || JSON.stringify({ role: "public" })); process.exit(0); }
+if (args[0] === "submit" && process.env.STUB_SUBMIT) { console.error(process.env.STUB_SUBMIT + ": refused"); process.exit(3); }
+console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
+`);
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const backlog = join(tmp, "backlog.jsonl");
+  writeFileSync(backlog, [
+    JSON.stringify({ title: "First $(touch pwned)", kind: "docs", brief: "B", doneWhen: "D", tags: ["t1"], priority: 1 }),
+    "not json",
+    JSON.stringify({ title: "Second", kind: "review" }),
+    JSON.stringify({ title: "--title", kind: "docs" }),
+  ].join("\n"));
+  const answer = (item, extra = {}) => run(process.execPath, [join(loopDir, "answer-asks.mjs")], {
+    env: { PATH, HOME: freshHome(), RUCHE_CLI: cliStub, BACKLOG: backlog, RUCHE_CLAIM_ID: "jd70001claim0000", RUCHE_ITEM_REF: "demo#9", ...extra },
+    input: JSON.stringify({ ok: true, claim: { id: "jd70001claim0000" }, item: { id: ITEM_ID, ref: "demo#9", number: 9, queue: "demo", kind: "ask", title: HOSTILE_TITLE, tags: [], external: false, ...item } }),
+  });
+  const fresh = () => calls().slice(made);
+  const step = async (...args) => {
+    made = calls().length;
+    const r = await answer(...args);
+    assert.equal(r.code, 0, r.stderr);
+    return fresh();
+  };
+
+  // The kinds the ask names, from the closed list; an unknown tag is no filter and goes nowhere.
+  let sent = await step({ tags: ["want-work", "docs", "--owner"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["add", "add", "submit"]);
+  assert.deepEqual(sent[0], ["add", "demo", "--title=First $(touch pwned)", "--kind=docs", "--brief=B", "--done-when=D", "--tag=t1", "--priority=1"]);
+  assert.equal(sent[1][2], "--title=--title", "a value never reads as a flag");
+  assert.ok(sent[2].join(" ").includes("demo#1"), "the answer names what was filed");
+  // Filed lines are remembered; what is left goes next, and then nothing.
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["add", "submit"]);
+  assert.equal(sent[0][2], "--title=Second");
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.match(sent[0].join(" "), /backlog is empty/);
+  // A queue only when the owner allowed it, and named after the ref, never after the ask's words.
+  sent = await step({ tags: ["want-queue"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(sent[0].includes("partial"));
+  sent = await step({ tags: ["want-queue"] }, { ALLOW_QUEUES: "1" });
+  assert.deepEqual(sent[0], ["queue", "create", "demo-9", "--name=Asked for in demo#9", "--agent"]);
+  // Made before, with the answer lost on its way: it is this owner's, private, and has the name only
+  // this ask gives. Any other queue that has the slug is not the one that was asked for.
+  const there = { name: "Asked for in demo#77", visibility: "private", protected: false, archived: false };
+  const over = (role, queue) => ({ ALLOW_QUEUES: "1", STUB_OVERVIEW: JSON.stringify({ role, queue }) });
+  sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, over("owner", there));
+  assert.match(sent.at(-1).join(" "), /Made the queue demo-77\..*answered/);
+  for (const env of [over("contributor", there), over("owner", { ...there, name: "Old one" }), over("owner", { ...there, visibility: "public" }), over("owner", { ...there, protected: true }), over("owner", { ...there, archived: true }), { ALLOW_QUEUES: "1" }]) {
+    sent = await step({ tags: ["want-queue"], ref: "demo#77", number: 77 }, env);
+    assert.match(sent.at(-1).join(" "), /The queue was not made \(conflict\).*partial/, env.STUB_OVERVIEW);
+  }
+  // From outside the owner's side: neither.
+  for (const tag of ["want-work", "want-queue"]) {
+    sent = await step({ tags: [tag], external: true }, { ALLOW_QUEUES: "1" });
+    assert.deepEqual(sent.map((a) => a[0]), ["submit"], tag);
+  }
+  // Every field of an item goes along, and a line with one it does not know is not filed without it.
+  const lines = (...items) => writeFileSync(backlog, items.map((i) => (typeof i === "string" ? i : JSON.stringify(i))).join("\n"));
+  lines(
+    { title: "Limited", boundaries: "Read only", needsAccess: true, refs: ["https://example.org/a", "https://example.org/b"], maxParallel: 2, steps: ["one"], expiresIn: "2d", budget: { usd: 0.5, minutes: 20 } },
+    { title: "Mistyped", boundary: "Read only" },
+    { title: "Nested", brief: { text: "x" } },
+  );
+  made = calls().length;
+  let r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh()[0].slice(2), ["--title=Limited", "--boundaries=Read only", "--needs-access=true", "--ref=https://example.org/a", "--ref=https://example.org/b", "--parallel=2", "--step=one", "--expires=2d", "--budget-usd=0.5", "--budget-minutes=20"]);
+  assert.equal(fresh().length, 2);
+  assert.match(fresh()[1].join(" "), /Filed 1: demo#\d+\. 2 lines of the backlog could not be filed.*--outcome partial/);
+  assert.match(r.stderr, /line 2 .*"boundary"/);
+  assert.match(r.stderr, /line 3 .*"brief"/);
+  // A line the service refuses is passed over, told by its number and the code, never by its text,
+  // and the ask is answered. A refusal of the queue itself ends the batch.
+  lines({ title: "Leaky", brief: "looks_like_secret: SENTINEL" }, { title: "Fine" }, { title: "Full", brief: "limit_reached: x" }, { title: "Never tried" });
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(fresh().map((a) => a[2] ?? ""), ["--title=Leaky", "--title=Fine", "--title=Full", "--summary"]);
+  assert.match(fresh()[3].join(" "), /Filed 1: demo#\d+\. 2 lines/);
+  assert.match(r.stderr, /line 1 .*looks_like_secret/);
+  assert.ok(!r.stderr.includes("SENTINEL"));
+  // Refused lines are tried again next time; the one that was filed is not.
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=Leaky", "--title=Full", "--summary"]);
+  // A line the command itself turns down stands in nobody's way, and a warning is not a reason.
+  lines({ title: " " }, { title: "Priced", budget: { usd: "0.50 USD" } }, { title: "Access", needsAccess: "a GitHub account" }, { title: "Usage", brief: "USAGE" }, { title: "Good" });
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh().map((a) => a[2]), ["--title=Usage", "--title=Good", "--summary"]);
+  assert.match(fresh()[2].join(" "), /Filed 1: demo#\d+\. 4 lines/);
+  lines({ title: "Warned", brief: "WARNED" }, { title: "After" });
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh().map((a) => a[2]), ["--title=Warned", "--summary"]);
+  assert.match(r.stderr, /line 1 .*limit_reached/);
+  // No answer: it may be on the queue, so it is not filed a second time, and a person is told.
+  lines({ title: "Lost", brief: "LOST" }, { title: "Later" });
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=Lost", "--summary"]);
+  assert.match(sent[1].join(" "), /line 1 of the backlog.* may or may not be on the queue.*partial/);
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=Later", "--summary"]);
+  assert.doesNotMatch(sent[1].join(" "), /may or may not/, "each is told once");
+  // Stopped in the middle of a line: the next run says so, once, and files the ones after it.
+  lines({ title: "Cut short" }, { title: "Next" });
+  const cut = createHash("sha256").update(JSON.stringify({ title: "Cut short" })).digest("hex").slice(0, 16);
+  appendFileSync(`${backlog}.filed`, `?${cut}\n`);
+  made = calls().length;
+  r = await answer({ tags: ["want-work"] });
+  assert.deepEqual(fresh().map((a) => a[2]), ["--title=Next", "--summary"]);
+  assert.match(fresh()[1].join(" "), /Filed 1: demo#\d+\. No answer came for line 1 of the backlog.*partial/);
+  assert.match(r.stderr, new RegExp(`line 1 .*take every ${cut} out`));
+  sent = await step({ tags: ["want-work"] });
+  assert.match(sent[0].join(" "), /backlog is empty.*answered/);
+  // A line no command can be started with was not filed, for certain, and the next one is.
+  lines({ title: "Nul", brief: "a\u0000b" }, { title: "After nul" });
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[2]), ["--title=After nul", "--summary"]);
+  assert.match(sent[1].join(" "), /1 line of the backlog could not be filed/);
+  // The claim ended meanwhile: the log says that, not that nobody answered.
+  r = await answer({ tags: ["want-work"] }, { STUB_SUBMIT: "lease_lost" });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /could not finish demo#9: lease_lost/);
+  // No place to write down what was filed: nothing is filed, and the ask is still answered.
+  rmSync(`${backlog}.filed`);
+  mkdirSync(`${backlog}.filed`);
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(sent[0].includes("partial"));
+  // A question goes to the adapter, behind watch-exec.sh.
+  sent = await step({}, { ADAPTER: "stub" });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(!calls().flat().some((a) => a.includes("EVILEVILEVIL")), "no word of the ask reached a command line");
+  assert.ok(!existsSync(join(root, "pwned")) && !existsSync(join(loopDir, "pwned")));
 });
 
 // ── ruche watch --exec, against the fake ─────────────────────────────────────────────────────────

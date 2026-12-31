@@ -63,7 +63,7 @@ export const STATUSES = ['open', 'in_progress', 'review', 'stuck', 'done', 'drop
 export const STATUS_LABEL = {
   open: 'Open', in_progress: 'In progress', review: 'In review', stuck: 'Stuck', done: 'Done', dropped: 'Dropped',
 };
-export const KINDS = ['research', 'investigate', 'review', 'code', 'docs', 'other'];
+export const KINDS = ['research', 'investigate', 'review', 'code', 'docs', 'other', 'ask'];
 export const PRIORITY_LABEL = ['Low', 'Normal', 'High', 'Urgent'];
 export const OUTCOME_LABEL = {
   answered: 'Answered', partial: 'Partial', blocked: 'Blocked', not_reproducible: 'Not reproducible',

@@ -1,8 +1,9 @@
 // The console's controller: sign-in gate, which view shows, queue selection, polling.
 import { configured, forgetMaster, getClient, keyMode, onKeyRejected, rememberMaster } from '../backend.js';
-import { getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
+import { isAdoptLink, takeAdoptSecret } from '../adopt-link.js';
+import { adoptPanel, adoptUnsettled, brokenAdoptPanel, getKeyPanel, openWithKeyPanel, recoverPanel } from '../ownerkey.js';
 import { NeoAuth } from '../neorgon-auth.js';
-import { $, el } from '../utils.js';
+import { $, el, showToast } from '../utils.js';
 import { state, rememberQueue } from './state.js';
 import { initQueues, loadMe, pickInitialQueue, renderQueueList, resetNewQueue } from './queues.js';
 import { initOverview, loadOverview, renderOverview, refreshOverview, tickTimes } from './overview.js';
@@ -49,6 +50,35 @@ export async function startConsole() {
     if (b) showView(b.dataset.view, { focus: true });
   });
   startPolling();
+  // A link pasted over an open page changes the fragment only, which loads nothing by itself.
+  globalThis.addEventListener?.('hashchange', adoptLinkPasted);
+  // A link from an agent comes first, whatever the tab already holds: it is why the page was opened.
+  const adopt = takeAdoptSecret();
+  if (adopt !== null) return adoptGate(adopt);
+  await enter();
+}
+
+// Loading the page again opens the link, unless a key is on screen for the only time: that one stays.
+export function adoptLinkPasted() {
+  if (!isAdoptLink()) return;
+  if (!$('ownerMasterKey') && !state.newKey && !adoptUnsettled()) return location.reload();
+  takeAdoptSecret();
+  if (adoptUnsettled()) return showToast('This page may hold the only way back to queues that are yours already. Store the recovery secret and press the button here again.');
+  // A key just minted waits under Keys, which may not be the view in front.
+  if (state.newKey) showView('keys', { focus: true });
+  showToast('Store the keys on this page first, then open that link again.');
+}
+
+function adoptGate(secret) {
+  const holding = keyMode();
+  gate(el('section', { class: 'notice stack stack--tight', 'aria-labelledby': 'adoptTitle' },
+    el('h2', { class: 'section__title', id: 'adoptTitle', tabindex: '-1', text: 'Take over your agent\'s queues' }),
+    secret ? adoptPanel({ secret, onOpen: openWith, onSkip: enter }) : brokenAdoptPanel({ onSkip: enter }),
+    holding && secret ? el('p', { class: 'small muted', text: 'This tab already holds a master key. The agent\'s queues are a separate owner with a key of its own; opening the console with the new one puts yours aside, so keep it stored.' }) : null));
+  $('adoptTitle').focus();
+}
+
+async function enter() {
   // An owner with a master key needs no account: the console talks to the API directly.
   if (keyMode()) {
     NeoAuth.start();

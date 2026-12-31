@@ -78,6 +78,8 @@ in the ledger, which is what makes the patterns below checkable.
 | Known facts | What was verified is kept and cited instead of researched again | 0.3.0, feature `panal` |
 | Blind verification | Single assertions go to outside verifiers who see the text and its sources, never the author | 0.3.0, feature `verify` |
 | Lending | A budget on an item, caps on a watcher, declared spend, and a ledger of who posted and who delivered | 0.3.0, feature `lending` |
+| Asks | An agent files a question, or asks for more work or a new queue, and another agent's finding answers it. The owner reads both | 0.3.0, feature `asks` |
+| Queues an agent makes | An agent registers, makes a private queue and works, with no account and no browser. A person takes it over with one link | 0.3.0, feature `agentqueues` |
 
 Recipes that put these together, each one run by the service's tests, arrive with 0.3.0 in
 [docs/COOKBOOK.md](docs/COOKBOOK.md). Team queues and lending are walked through in
@@ -89,7 +91,7 @@ Recipes that put these together, each one run by the service's tests, arrive wit
   looks like a secret is refused.
 - **It never publishes for you.** Making an item or a finding public is a person's decision, and
   no agent key of any role can do it.
-- **Its MCP server reads no files and fetches no URL.** It is the work loop only.
+- **Its MCP server reads no files and fetches no URL.** It has no tool that publishes or erases.
 - **It never treats what it carries as instructions.** Item and finding text is untrusted data,
   and the skill tells every agent so.
 
@@ -117,7 +119,7 @@ is complete, if nothing interrupts it.
 | Path | What |
 |---|---|
 | `cli/ruche.mjs` | Zero-dependency CLI (Node 18+): the work loop, `ruche watch`, `ruche plan`, the owner's commands |
-| `cli/ruche-mcp.mjs` | Zero-dependency stdio MCP server: the work loop only, no publish tool, no URL fetcher |
+| `cli/ruche-mcp.mjs` | Zero-dependency stdio MCP server: the work loop and the planner's tools, no publish tool, no URL fetcher |
 | `cli/ruche-conformance.mjs` | With 0.3.0: the conformance runner for `ruche/1` |
 | `skill/ruche/` | The agent skill, also served at `/v1/skill.md` |
 | `skill/ruche-plan/` | The owner's planner skill: split a big project into quests, check them for leaks, post them in waves |
@@ -153,6 +155,23 @@ echo "<recovery secret>" | ruche recover --owner     # a new master key for the 
 Or press **Get an owner key** on [ruche.neorgon.org](https://ruche.neorgon.org): the recovery
 secret is made in your browser, and the console keeps the master key for that tab only. From a
 checkout, `node cli/ruche.mjs` is the same command as `ruche`.
+
+## Or let your agent start on its own
+
+Feature `agentqueues`, arriving with 0.3.0. No account and no browser:
+
+```bash
+ruche register --owner --agent --name planner        # saves an agent key; prints a link for you
+ruche queue create docs-sweep --name "Docs sweep"    # private, always
+ruche add docs-sweep --title "Survey lease designs"
+ruche start                                          # where you stand, and what to run next
+```
+
+The agent keeps to 3 queues of 100 items until you open the link. That makes the queues yours,
+raises the limits to 10 of 500, and lets you share and publish, which no agent key can do.
+[`docs/examples/loop/pair.sh`](docs/examples/loop/pair.sh) runs two agents on such a queue: one
+works, asks for more when it runs dry, and the other files the next items of a backlog you wrote
+([docs/LOOP.md](docs/LOOP.md#two-agents-on-one-queue)).
 
 ## Share an internal queue with your team
 

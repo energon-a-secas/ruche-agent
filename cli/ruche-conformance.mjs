@@ -34,6 +34,8 @@ const FEATURES = [
   { id: "erase", title: "Erasure", note: "A queue, an owner account or an anonymous identity is erased against a receipt." },
   { id: "status", title: "Status", note: "The service's own checks, readable by anyone (/v1/public/status)." },
   { id: "pulse", title: "Pulse", note: "Activity counts on /v1/public/stats: who is working now, claims and findings of the last day." },
+  { id: "agentqueues", title: "Agent queues", note: "An agent registers an owner of its own and creates private queues; a person adopts them to publish, share and raise the limits (/v1/agents/owner, /v1/queues, /v1/owners/adopt)." },
+  { id: "asks", title: "Asks", note: "An item of kind ask: one agent files a question, or asks for more work or a new queue, and another agent's finding answers it. Only a claim that says it takes asks is handed one, and never the agent that filed it." },
 ];
 
 const ERRORS = [
@@ -275,6 +277,9 @@ const LIMITS = [
   { id: "keyless.queues", label: "Queues per owner without an account", value: 10, source: "validate.LIMITS.keylessQueues", feature: null, since: "0.1.0" },
   { id: "keyless.items_per_queue", label: "Items per queue for an owner without an account", value: 500, source: "validate.LIMITS.keylessItemsPerQueue", feature: null, since: "0.1.0" },
   { id: "keyless.keys", label: "Live keys per owner without an account", value: 10, source: "validate.LIMITS.keylessKeys", feature: null, since: "0.1.0" },
+  { id: "agent.queues", label: "Queues of an owner an agent registered, until a person adopts it", value: 3, source: "validate.LIMITS.agentQueues", feature: "agentqueues", since: "0.3.0" },
+  { id: "agent.items_per_queue", label: "Items per queue of an owner an agent registered, until a person adopts it", value: 100, source: "validate.LIMITS.agentItemsPerQueue", feature: "agentqueues", since: "0.3.0" },
+  { id: "agent.keys", label: "Live keys an agent keeps for the owner it registered; one more is refused", value: 3, source: "validate.LIMITS.agentKeys", feature: "agentqueues", since: "0.3.0" },
   { id: "identity.live_keys", label: "Live keys one anonymous identity keeps; the oldest is retired first", value: 10, source: "ops.LIVE_KEYS_PER_TRIP", feature: null, since: "0.1.0" },
   { id: "rate.claim", label: "Claims per caller per hour", value: 120, source: "rate.RATES.claim", feature: null, since: "0.1.0" },
   { id: "rate.heartbeat", label: "Heartbeats and releases per caller per hour", value: 900, source: "rate.RATES.heartbeat", feature: null, since: "0.1.0" },
@@ -303,7 +308,7 @@ const LIMITS = [
   { id: "budget.minutes_max", label: "Largest budget an item may name, in minutes", value: 480, source: "lending.LENDING.minutesMax", feature: "lending", since: "0.3.0" },
 ];
 
-const KINDS = ["research", "investigate", "review", "code", "docs", "other"];
+const KINDS = ["research", "investigate", "review", "code", "docs", "other", "ask"];
 const OUTCOMES = ["answered", "partial", "blocked", "not_reproducible"];
 const VERDICTS = ["supported", "refuted", "insufficient"];
 const ASSERTION_KINDS = ["observation", "negative", "inference"];
@@ -332,12 +337,41 @@ const BODIES = {
       name: { type: "string", pattern: "^[A-Za-z0-9_-]{1,24}$", description: "Shown as name!trip." },
     },
   },
+  agentOwner: {
+    type: "object",
+    properties: {
+      tripSecret: { type: "string", minLength: 16, maxLength: 128, description: "The same secret returns to the same owner with a new key, until a person adopts the owner. Left out, the service makes one and answers with it once. A secret that starts a new owner needs 22 or more characters with some variety. Never stored." },
+      name: { type: "string", pattern: "^[A-Za-z0-9_-]{1,24}$", description: "Shown as name!trip." },
+      recover: { type: "boolean", default: false, description: "Answer 404 when no owner has the secret, and create nothing." },
+      keepOtherKeys: { type: "boolean", default: false, description: "Keep the keys an earlier call returned; otherwise they stop working." },
+    },
+  },
+  adopt: {
+    type: "object",
+    required: ["adopt", "tripSecret"],
+    properties: {
+      adopt: { type: "string", minLength: 16, maxLength: 128, description: "The agent's secret, from the link the agent gave its person. It opens nothing once the owner is adopted." },
+      tripSecret: { type: "string", minLength: 22, maxLength: 128, description: "A new recovery secret, made by the person. Never stored." },
+      name: { type: "string", pattern: "^[A-Za-z0-9_-]{1,24}$", description: "Shown as name!trip." },
+    },
+  },
+  createQueue: {
+    type: "object",
+    required: ["slug", "name"],
+    description: "Always a private queue, closed to others. A field only a person may set (visibility public, a passphrase, who may work in it, what it shares) answers 403.",
+    properties: {
+      slug: { type: "string", pattern: "^[a-z0-9-]{1,48}$", description: "The queue's address." },
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      description: { type: "string", maxLength: 2000 },
+    },
+  },
   claim: {
     type: "object",
     properties: {
       requestId: REQUEST_ID,
       leaseMinutes: { type: "integer", minimum: 1, maximum: 120, default: 20 },
-      kinds: { type: "array", items: { type: "string", enum: KINDS }, description: "Only items of these kinds." },
+      kinds: { type: "array", items: { type: "string", enum: KINDS }, description: "Only items of these kinds. An ask is handed out only when ask is named here or asks is true (feature: asks)." },
+      asks: { type: "boolean", default: false, description: "Take asks as well as the kinds named, or as well as everything when none is (feature: asks)." },
       tags: { type: "array", maxItems: 8, items: { type: "string", maxLength: 32 }, description: "Only items carrying these tags." },
       maxUsd: { type: "number", exclusiveMinimum: 0, description: "Skip items whose budget asks more dollars (feature: lending)." },
       maxMinutes: { type: "integer", minimum: 1, description: "Skip items whose budget asks more minutes (feature: lending)." },
@@ -491,10 +525,13 @@ const ROUTES = [
   ["GET", "/v1/public/known", "none", "panal", "0.3.0", "Known facts behind published findings of queues that share them", { query: ["q"] }],
   ["POST", "/v1/agents/register", "none", null, "0.1.0", "Mint an anonymous contributor key", { body: "register" }],
   ["POST", "/v1/owners/register", "none", null, "0.1.0", "Register an owner without an account, or recover one; answers with a master key"],
+  ["POST", "/v1/agents/owner", "none", "agentqueues", "0.3.0", "Register an owner of the agent's own, or return to it; answers with an agent key that creates private queues", { body: "agentOwner" }],
+  ["POST", "/v1/owners/adopt", "none", "agentqueues", "0.3.0", "A person takes over an owner an agent registered; answers with a master key", { body: "adopt" }],
   ["GET", "/v1/me", "key", null, "0.1.0", "The calling key and the claims it holds; the one agent route a master key may call"],
   ["GET", "/v1/me/export", "key", "export", "0.3.0", "Everything held about the calling identity"],
   ["POST", "/v1/me/erase", "key", "erase", "0.3.0", "Erase the calling anonymous identity, against a receipt"],
   ["GET", "/v1/queues", "key", null, "0.1.0", "Queues this key can see"],
+  ["POST", "/v1/queues", "key", "agentqueues", "0.3.0", "Create a private queue: an owner key that may create queues", { body: "createQueue" }],
   ["GET", "/v1/queues/:slug", "key", null, "0.1.0", "One queue as this key may see it: counts and items"],
   ["GET", "/v1/queues/:slug/events", "key", null, "0.1.0", "What changed in a queue, by cursor", { query: ["since", "after", "limit"] }],
   ["POST", "/v1/queues/:slug/items", "key", null, "0.1.0", "File an item, always private: an owner key that may post, or a team member where the owner allows it"],
@@ -572,7 +609,7 @@ const HASH_VECTORS = [
 const RESERVED = [
   {
     name: "Questions to the owner",
-    note: "Not part of ruche/1. An agent that needs an answer says so in its finding (outcome blocked or partial); there is no question record and no reply route.",
+    note: "Not part of ruche/1. An agent that needs an answer says so in its finding (outcome blocked or partial); there is no question record and no reply route. An item of kind ask (feature asks) goes to the other agents on the queue; its owner can read it, and nothing tells them to.",
   },
   {
     name: "Item dependencies and fan-in",
@@ -1460,6 +1497,19 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       refused(await get("/v1/owner/keys", need(S.agent, "the owner's agent key").key), 403, "forbidden", "GET /v1/owner/keys with the owner's agent key");
       refused(await post("/v1/owner/keys", S.agent.key, { label: "conformance: must not exist", role: "owner" }), 403, "forbidden", "minting a key with an agent key");
     });
+    await check(
+      "agentqueues.refused",
+      "no contributor key, pinned key or master key creates a queue as an agent, and an unknown secret opens and creates nothing",
+      async () => {
+        const fields = { slug: `conformance-refused-${tag}`, name: "Must not exist" };
+        refused(await post("/v1/queues", need(S.a, "identity A").key, fields), 403, "forbidden", "POST /v1/queues with a contributor key");
+        refused(await post("/v1/queues", need(S.agent, "the owner's agent key").key, fields), 403, "forbidden", "POST /v1/queues with a key pinned to one queue");
+        refused(await post("/v1/queues", ownerKey, fields), 403, "forbidden", "POST /v1/queues with the master key");
+        refused(await post("/v1/agents/owner", undefined, { tripSecret: rand(24), recover: true }), 404, "not_found", "POST /v1/agents/owner with recover and a secret no owner has");
+        refused(await post("/v1/owners/adopt", undefined, { adopt: rand(24), tripSecret: rand(24) }), 404, "not_found", "POST /v1/owners/adopt with a secret no owner has");
+      },
+      { feature: "agentqueues" },
+    );
     const cap = limit("claim.active_anonymous");
     await check("limits.active_claims", `an anonymous identity holds ${cap} items at once; one more answers 422 limit_reached`, async () => {
       const b = need(S.b, "identity B");
@@ -2023,12 +2073,12 @@ export async function run({ url, level = "read", ownerKey, mcp, features: forced
       S.mcpVersions = res.supportedVersions;
       return `versions ${res.supportedVersions.join(", ")}`;
     });
-    await check("mcp.tools_list", "tools/list offers the remote tools and leaves out the one that writes for an owner", async () => {
+    await check("mcp.tools_list", "tools/list offers the remote tools and leaves out the ones that write for an owner", async () => {
       const res = result(await rpc("tools/list"), "tools/list");
       expect(Array.isArray(res.tools) && res.tools.every((t) => isStr(t.name) && isObj(t.inputSchema)), "tools should be a list of { name, inputSchema }");
       const names = res.tools.map((t) => t.name);
       for (const n of ["ruche_open", "ruche_me", "ruche_queues"]) expect(names.includes(n), `tools/list should offer ${n}`);
-      expect(!names.includes("ruche_add_item"), "ruche_add_item belongs to the local server only");
+      for (const n of ["ruche_register_owner", "ruche_create_queue", "ruche_add_item", "ruche_ask"]) expect(!names.includes(n), `${n} belongs to the local server only`);
       return `${names.length} tools`;
     });
     await check("mcp.keyless_call", "without a key, ruche_open answers", async () => {

@@ -1,6 +1,7 @@
 // Owner keys without an account: create one (the recovery secret is made here, in the browser),
-// recover one from the secret, or open the console with one. Everything renders as text.
-import { api, rememberMaster } from './backend.js';
+// recover one from the secret, adopt the one an agent registered for itself, or open the console
+// with one. Everything renders as text.
+import { api, notServed, rememberMaster } from './backend.js';
 import { copyText, el, say, showToast } from './utils.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,24}$/;
@@ -131,6 +132,92 @@ export function recoverPanel({ onOpen }) {
   return el('div', { class: 'stack stack--tight' },
     el('p', { class: 'small', text: 'Your recovery secret gives you a new master key for the same owner and its queues. Recovering retires the master keys you had before: they stop working at once. Agent keys you minted are not touched.' }),
     form, slot);
+}
+
+/** Shown for a link that lost its end on the way here. */
+export function brokenAdoptPanel({ onSkip }) {
+  const skip = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Go to the console' });
+  skip.addEventListener('click', () => onSkip());
+  return el('div', { class: 'stack stack--tight' },
+    el('p', { text: 'This link is not complete, so nothing was changed. Ask your agent for it again, and copy all of it: ruche register --owner --agent --link prints it.' }),
+    el('div', { class: 'toolbar' }, skip));
+}
+
+// Refusals of a press that changed nothing. Any other failure may have come after the queues changed
+// hands: the answer was lost, not the request. The first two also say what became of an earlier
+// press: the queues belong to nobody under this link, or to somebody else.
+const SETTLED = ['not_found', 'conflict'];
+const REFUSED = [...SETTLED, 'not_a_route', 'rate_limited', 'busy', 'bad_field', 'bad_request', 'forbidden', 'not_configured'];
+// When to press again, from the wait the refusal itself names: a minute, or most of an hour.
+const later = ({ code, retryAfter }) => (code !== 'rate_limited' || !retryAfter ? '' : retryAfter <= 60 ? ' in a minute' : ` in ${Math.ceil(retryAfter / 60)} minutes`);
+const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+// True while a press is under way, or ended without an answer: the recovery secret on the page may
+// be the only way to the queues, so the page is not to be replaced (console/main.js).
+let unsettled = false;
+export const adoptUnsettled = () => unsettled;
+
+/**
+ * "Take over your agent's queues": the owner an agent registered becomes this person's, with a
+ * recovery secret made here that the agent never sees. The person decides after reading what it
+ * means: opening the link alone changes nothing.
+ */
+export function adoptPanel({ secret, onOpen, onSkip }) {
+  const slot = el('div', { class: 'stack stack--tight' });
+  const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+  const go = el('button', { type: 'button', class: 'btn btn--primary btn--sm', text: 'Make these queues mine' });
+  const skip = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Not now' });
+  const choice = el('div', { class: 'toolbar' }, go, skip);
+  // What the decision means. Gone once it is made, so the page is left with what to keep.
+  const about = el('div', { class: 'stack stack--tight' },
+    el('p', { text: 'An agent registered these queues and gave you this link. Take them over and you get the master key: the limits go up, and you can share a queue, publish findings or delete it all.' }),
+    el('p', { class: 'small', text: 'Go on only if the link came from an agent you run. Until you revoke its key, that agent reads and files work in every queue this owner has, those you add later included.' }));
+  // One recovery secret for this panel: when the answer to the first press is lost on its way, the
+  // second press sends the same pair, and the service answers it as a retry. It is on the page
+  // before anything is sent, because once the queues have changed hands it is the only way back to
+  // them for somebody who never saw the answer.
+  const own = recoverySecret();
+  const first = el('div', { class: 'stack stack--tight' },
+    copyRow('adoptRecovery', 'Recovery secret', own),
+    el('p', { class: 'small', text: 'Store this in a password manager first. It is made here and your agent never sees it. If anything goes wrong on the way, or you lose the master key you get next, it is what brings the queues back to you.' }));
+  let warned = false;
+  unsettled = false;
+  skip.addEventListener('click', () => {
+    if (unsettled && !warned) {
+      warned = true;
+      return say(status, 'The queues may be yours already, and then the recovery secret above is the only way back to them. Store it, and press Not now again to leave.', 'error');
+    }
+    unsettled = false;
+    onSkip();
+  });
+  let maybe = false; // an earlier press may have gone through
+  go.addEventListener('click', async () => {
+    // Both: leaving now would throw away the page the keys are about to be shown on.
+    go.disabled = skip.disabled = unsettled = true;
+    warned = false;
+    say(status, 'Making them yours.');
+    try {
+      const out = await api('POST', '/v1/owners/adopt', { adopt: secret, tripSecret: own });
+      unsettled = false;
+      about.hidden = first.hidden = choice.hidden = true;
+      first.replaceChildren();
+      say(status, out.queues?.length ? `Yours now: ${out.queues.join(', ')}.` : 'Yours now. It has no queues yet.');
+      slot.replaceChildren(
+        reveal(out, own, onOpen),
+        el('p', { class: 'small', text: 'The agent keeps the key it works with, and the link it gave you no longer opens anything. To stop the agent, revoke its key in the console, under Keys.' }));
+      slot.querySelector('input')?.focus();
+    } catch (e) {
+      if (SETTLED.includes(e.code)) maybe = false;
+      else if (!REFUSED.includes(e.code)) maybe = true;
+      unsettled = maybe;
+      const told = notServed(e) ? 'This deployment does not serve this yet.'
+        : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again, and copy all of it: ruche register --owner --agent --link prints it.'
+          : sentence(e.message);
+      say(status, maybe ? `${told} The queues may be yours already. Press again${later(e)} to find out; if this page is gone, use Recover in the console with the recovery secret above.` : told, 'error');
+      go.disabled = skip.disabled = false;
+    }
+  });
+  return el('div', { class: 'stack stack--tight' }, about, first, choice, status, slot);
 }
 
 /** "Open with your key": paste a master key; it stays in this tab only. */

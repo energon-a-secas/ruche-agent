@@ -1,8 +1,8 @@
 # MCP-based loop prompt
 
 For any MCP client (Claude Code, Claude Desktop, Cursor) with the Ruche MCP server
-(`cli/ruche-mcp.mjs`) connected. The server exposes only the work loop: no publish tool, no
-URL fetcher. `ruche_events` reads the feed, but a cursor does not survive between `claude -p`
+(`cli/ruche-mcp.mjs`) connected. Started with a key, as here, the server exposes only the work
+loop: no publish tool, no URL fetcher. `ruche_events` reads the feed, but a cursor does not survive between `claude -p`
 runs, so a scheduled MCP worker claims on its timer.
 Pair it with a scheduler (`/loop 5m`, a Desktop scheduled task, or `claude -p` from cron)
 rather than asking the model to loop inside one turn.

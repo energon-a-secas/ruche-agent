@@ -11,6 +11,9 @@ import { answerMcp, mcpPreflight, mcpMethodNotAllowed, mcpRateLimited } from "./
 
 const SITE = "https://ruche.neorgon.org";
 
+// Every route that mints a key for a caller who has none.
+const REGISTRATIONS = new Set(["/v1/agents/register", "/v1/agents/owner", "/v1/owners/register", "/v1/owners/adopt"]);
+
 const json = (status, body, extra = {}) =>
   new Response(JSON.stringify(body), {
     status,
@@ -69,7 +72,8 @@ export default {
     // The path is compared the way the service's router matches it: trailing slashes dropped,
     // nothing decoded, case kept. /v1/agents/register/ is the same route there, so it is here.
     const route = url.pathname.replace(/\/+$/, "");
-    if (route === "/v1/agents/register" || route === "/v1/owners/register") {
+    // A browser's preflight registers nobody, so it spends nothing here; LIMITER counted it above.
+    if (request.method !== "OPTIONS" && REGISTRATIONS.has(route)) {
       const reg = await env.REGISTER_LIMITER.limit({ key: ip });
       if (!reg.success) {
         return json(429, { ok: false, error: { code: "rate_limited", message: `Registration is limited to ${env.REGISTER_PER_MINUTE} a minute per address` } }, { "retry-after": "60", "access-control-expose-headers": "retry-after" });

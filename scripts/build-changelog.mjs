@@ -16,7 +16,7 @@ const ROOT = new URL('../', import.meta.url);
 const SITE = 'https://ruche.neorgon.org';
 const SECTIONS = ['Added', 'Changed', 'Fixed', 'Breaking'];
 // What a list item may be tied to: the ids /v1/health reports, plus the edge's remote MCP.
-export const FEATURE_IDS = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'mcp-remote'];
+export const FEATURE_IDS = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks', 'mcp-remote'];
 const NOTICE = 'Breaking changes and notice';
 const NOTICE_ID = 'breaking-changes-and-notice';
 // What the Shipped cell of the notice table says while a release that carries the change waits:

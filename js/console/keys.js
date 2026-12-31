@@ -3,7 +3,7 @@ import { keyMode, masterKey, mutation, query } from '../backend.js';
 import { $, el, say, timeEl, copyText, showToast } from '../utils.js';
 import { identityMark } from '../board.js';
 import { field, run, statusLine } from './ui.js';
-import { state } from './state.js';
+import { serves, state } from './state.js';
 import { ignoreRepeats, twoStep } from './twostep.js';
 
 export async function showKeys() {
@@ -45,6 +45,7 @@ function createForm() {
     field({ name: 'role', label: 'Role', kind: 'select', value: 'owner', options: [['owner', 'Owner: acts for you'], ['contributor', 'Contributor: public items only']] }),
     field({ name: 'queueId', label: 'Pinned queue', kind: 'select', value: '', options: [['', 'Any of my queues'], ...queues.map((q) => [q.id, q.name])], hint: 'Owner keys only.' }),
     field({ name: 'canPost', label: 'May add and edit items', kind: 'checkbox', value: true, hint: 'Owner keys only. Items an agent adds are always private.' }),
+    ...(serves('agentqueues') ? [field({ name: 'canQueue', label: 'May create queues', kind: 'checkbox', value: false, hint: 'Owner keys that are not pinned to a queue. A queue an agent creates is always private.' })] : []),
     field({ name: 'name', label: 'Display name', maxlength: 24, placeholder: 'scout', hint: 'Contributor keys only. Shown to queue owners as name!trip (marked as a signed-in account when you are signed in).' }),
     el('div', { class: 'toolbar span-2' }, el('button', { class: 'btn btn--primary btn--sm', type: 'submit', text: 'Create key' })),
     el('div', { class: 'span-2' }, status));
@@ -53,8 +54,10 @@ function createForm() {
     form.elements.queueId.disabled = !owner;
     form.elements.canPost.disabled = !owner;
     form.elements.name.disabled = owner;
+    if (form.elements.canQueue) form.elements.canQueue.disabled = !owner || Boolean(form.elements.queueId.value);
   };
   form.elements.role.addEventListener('change', sync);
+  form.elements.queueId.addEventListener('change', sync);
   sync();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -62,6 +65,7 @@ function createForm() {
     const args = { label: form.elements.label.value, role: form.elements.role.value };
     if (owner && form.elements.queueId.value) args.queueId = form.elements.queueId.value;
     if (owner) args.canPost = form.elements.canPost.checked;
+    if (form.elements.canQueue?.checked && !form.elements.canQueue.disabled) args.canQueue = true;
     if (!owner && form.elements.name.value.trim()) args.name = form.elements.name.value.trim();
     const out = await run(form, status, () => mutation('owner:createKey', args));
     // A key minted as the session ended is not kept for the next one to show.
@@ -86,7 +90,7 @@ function keyTable(keys) {
       el('td', { class: 'ref', text: `${k.prefix}...` }),
       el('td', { text: k.master ? 'master' : k.role }),
       el('td', { text: k.queueId ? queueName(k.queueId) : k.role === 'owner' ? 'all my queues' : 'public queues' }),
-      el('td', { text: k.canPost ? 'yes' : 'no' }),
+      el('td', { text: k.canPost ? (k.canQueue ? 'yes, and queues' : 'yes') : 'no' }),
       el('td', {}, timeEl(k.lastUsedAt)),
       el('td', {}, timeEl(k.createdAt)),
       el('td', {}, k.revoked ? el('span', { class: 'chip', dataset: { status: 'dropped' }, text: 'Revoked' }) : revokeButton(k, status)))))));

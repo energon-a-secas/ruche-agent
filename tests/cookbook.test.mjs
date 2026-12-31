@@ -394,7 +394,7 @@ test("the release label follows what the deployment reports", () => {
   assert.equal(inPanel.textContent, "Live");
   assert.ok(inPanel.classList.contains("feature-badge--live"));
 
-  report({ version: "0.3.0", protocol: "ruche/1", features: ["panal", "verify", "lending", "export", "erase", "status", "pulse"], reachable: true });
+  report({ version: "0.3.0", protocol: "ruche/1", features: ["panal", "verify", "lending", "export", "erase", "status", "pulse", "agentqueues", "asks"], reachable: true });
   assert.deepEqual(says(), { reuse: "Live", lend: "Live", train: "Live" });
 
   report({ version: "0.3.0", protocol: "ruche/1", features: ["verify", "lending"], reachable: true });

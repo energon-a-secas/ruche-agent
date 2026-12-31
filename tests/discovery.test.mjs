@@ -13,7 +13,7 @@ const has = (path) => existsSync(new URL(path, ROOT));
 const API = 'https://api.ruche.neorgon.org';
 const SITE = 'https://ruche.neorgon.org';
 const REPO = 'https://github.com/energon-a-secas/ruche-agent';
-const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse'];
+const FEATURES = ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks'];
 
 // Files other parts of this release write. Until the release is assembled (package.json says
 // 0.3.0) a link to one of them is allowed to point at a file that is not in the checkout yet.

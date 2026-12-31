@@ -38,6 +38,8 @@ function recorder(answer = { ok: true }) {
 const callTool = (mcp, name, args, meta, params = {}) => mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...params } }, meta);
 const envelope = (answer) => JSON.parse(answer.result.content[0].text);
 const names = (answer) => answer.result.tools.map((t) => t.name);
+// What writes for an owner outside a claim: served to a planner, or to a server that has no key yet.
+const PLANNER = ["ruche_create_queue", "ruche_add_item", "ruche_ask"];
 
 // name, arguments, then the one request it must become.
 const ROUTES = [
@@ -105,6 +107,11 @@ const ROUTES = [
     "/v1/queues/demo/items",
     { title: "T", brief: "B", steps: [{ text: "one" }, { id: "two", text: "second" }], budget: { usd: 2, minutes: 30 }, expiresIn: "2d", needsAccess: true },
   ],
+  ["ruche_next", { asks: true }, "POST", "/v1/claim", { asks: true }],
+  ["ruche_create_queue", { slug: "docs-sweep", name: "Docs", description: "D", expiresIn: "2d" }, "POST", "/v1/queues", { slug: "docs-sweep", name: "Docs", description: "D", expiresIn: "2d" }],
+  ["ruche_ask", { queue: "demo", question: "Which one?", brief: "B" }, "POST", "/v1/queues/demo/items", { kind: "ask", title: "Which one?", brief: "B", priority: 2 }],
+  ["ruche_ask", { queue: "demo", question: "More docs work", want: "work", kinds: ["docs"] }, "POST", "/v1/queues/demo/items", { kind: "ask", title: "More docs work", priority: 2, tags: ["want-work", "docs"] }],
+  ["ruche_ask", { queue: "demo", question: "For the launch", want: "queue" }, "POST", "/v1/queues/demo/items", { kind: "ask", title: "For the launch", priority: 2, tags: ["want-queue"] }],
 ];
 
 test("every tool becomes its one request: method, path and body", async () => {
@@ -142,8 +149,8 @@ test("the tool table: what each tool needs, and nothing that publishes, fetches,
   assert.ok(tools.filter((t) => t.auth !== "none").every((t) => t.auth === "key"));
   assert.deepEqual(tools.filter((t) => t.feature === "verify").map((t) => t.name), ["ruche_verify_next", "ruche_verify_answer", "ruche_verify_release"]);
   assert.deepEqual(tools.filter((t) => t.feature === "panal").map((t) => t.name), ["ruche_known", "ruche_known_show"]);
-  assert.ok(tools.every((t) => t.feature === null || ["verify", "panal"].includes(t.feature)));
-  assert.deepEqual(tools.filter((t) => t.planner).map((t) => t.name), ["ruche_add_item"]);
+  assert.ok(tools.every((t) => t.feature === null || ["verify", "panal", "agentqueues", "asks"].includes(t.feature)));
+  assert.deepEqual(tools.filter((t) => t.planner).map((t) => t.name), PLANNER);
   // Every route named in the table is one the routes test exercises.
   for (const t of tools) {
     const paths = ROUTES.filter((r) => r[0] === t.name).map((r) => `${r[2]} ${r[3].split("?")[0]}`);
@@ -280,8 +287,8 @@ test("the planner tool exists only when asked for, and carries steps, a budget a
   const { api, calls } = recorder();
   const on = createRucheMcp({ api, planner: true });
   const listed = (await on.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools;
-  assert.deepEqual(listed.map((t) => t.name), [...names(await off.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })), "ruche_add_item"]);
-  const schema = listed.at(-1).inputSchema;
+  assert.deepEqual(listed.map((t) => t.name), [...names(await off.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })), ...PLANNER]);
+  const schema = listed.find((t) => t.name === "ruche_add_item").inputSchema;
   assert.deepEqual(schema.required, ["queue", "title"]);
   assert.equal(schema.properties.steps.maxItems, 30);
   assert.deepEqual(schema.properties.steps.items.required, ["text"]);
@@ -331,7 +338,7 @@ test("the feature filter hides what a deployment does not serve, and refuses it 
   const plainAssertions = bare.find((t) => t.name === "ruche_submit").inputSchema.properties.assertions;
   assert.deepEqual(Object.keys(plainAssertions.items.properties), ["kind", "text", "scope", "evidence", "from"]);
   // Nothing that is listed names a tool or an argument that is not.
-  assert.doesNotMatch(JSON.stringify(bare), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"/);
+  assert.doesNotMatch(JSON.stringify(bare), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"|"asks"/);
 
   // Each feature brings back its own tools and arguments, and no others.
   assert.deepEqual((await list(["verify"])).filter((t) => t._meta).map((t) => t.name), ["ruche_verify_next", "ruche_verify_answer", "ruche_verify_release"]);
@@ -346,7 +353,10 @@ test("the feature filter hides what a deployment does not serve, and refuses it 
   assert.ok(lending.find((t) => t.name === "ruche_next").inputSchema.properties.requireBudget);
   assert.match(lending.find((t) => t.name === "ruche_next").description, /maxUsd/);
   assert.deepEqual(Object.keys(lending.find((t) => t.name === "ruche_submit").inputSchema.properties.spent.properties), ["usd", "minutes", "tokens"]);
-  assert.deepEqual(await list(["verify", "panal", "lending"]), all, "every feature on is the unfiltered list");
+  assert.deepEqual(await list(["verify", "panal", "lending", "asks"]), all, "every feature on is the unfiltered list");
+  const asking = await list(["asks"]);
+  assert.ok(asking.find((t) => t.name === "ruche_next").inputSchema.properties.asks);
+  assert.ok(!names({ result: { tools: asking } }).includes("ruche_ask"), "the feature alone does not bring a planner's tool");
 
   // Calling what is hidden answers a tool error and never reaches the service.
   const hidden = await callTool(mcp, "ruche_known", { q: "x" }, { features: [] });
@@ -549,7 +559,7 @@ const fits = (type, value) =>
     array: Array.isArray(value),
     object: value !== null && typeof value === "object" && !Array.isArray(value),
   })[type];
-const FILLED = { claimId: "c1234567", itemId: "i1234567", queue: "q", taskId: "t1234567", factId: "f1234567", summary: "s", outcome: "answered", verdict: "supported", title: "t", passphrase: "p" };
+const FILLED = { claimId: "c1234567", itemId: "i1234567", queue: "q", taskId: "t1234567", factId: "f1234567", summary: "s", outcome: "answered", verdict: "supported", title: "t", passphrase: "p", slug: "s-1", name: "n", question: "q?" };
 
 test("no argument of any tool, of any JSON type or shape, is an internal error; a wrong type is a bad_field tool error", async () => {
   // The real client of the API, so a body is written as it would be, against a stand-in fetch.
@@ -659,7 +669,7 @@ test("every tool that hands back text someone else wrote says it is data, and so
   // findings, progress notes and release reasons in an owner key's events, statements, facts.
   const othersText = ["ruche_open", "ruche_queues", "ruche_unlock", "ruche_overview", "ruche_events", "ruche_next", "ruche_claim_item", "ruche_show", "ruche_verify_next", "ruche_known", "ruche_known_show"];
   // Only the caller's own records: its key and claims, its lease, its finding, its verdict, its item.
-  const ownRecords = ["ruche_me", "ruche_heartbeat", "ruche_release", "ruche_submit", "ruche_verify_answer", "ruche_verify_release", "ruche_add_item"];
+  const ownRecords = ["ruche_me", "ruche_heartbeat", "ruche_release", "ruche_submit", "ruche_verify_answer", "ruche_verify_release", ...PLANNER];
   assert.deepEqual([...othersText, ...ownRecords].sort(), mcp.tools.map((t) => t.name).sort(), "a new tool is sorted into one list or the other");
   const listed = (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools;
   for (const name of othersText) {
@@ -798,7 +808,8 @@ test("docs/MCP.md lists every tool as the code serves it, and says the plain thi
   for (const version of PROTOCOL_VERSIONS) assert.ok(doc.includes(`\`${version}\``), version);
   assert.match(doc, /A static bearer key\. No OAuth\./);
   assert.match(doc, /never answers `401`/);
-  assert.match(doc, /`ruche_add_item` is stdio only, and only with `RUCHE_MCP_PLANNER=1`/);
+  assert.match(doc, /`ruche_add_item`, `ruche_ask` and `ruche_create_queue` are stdio only/);
+  assert.match(doc, /`ruche_register_owner` is offered only when the server starts without `RUCHE_KEY`/);
   assert.doesNotMatch(doc, /\u2014/, "no em dash");
   // A recipe is there only with the page it was checked against and the day it was read.
   const recipes = doc.slice(doc.indexOf("## Client recipes"), doc.indexOf("## The MCP Registry entry"));
@@ -897,9 +908,10 @@ test("run as a program it serves stdio, in both eras, and ends when stdin closes
   assert.equal(byId(2).result.serverInfo.version, VERSION);
   const served = names(byId(3));
   assert.ok(served.includes("ruche_me") && served.includes("ruche_queues"));
-  assert.ok(!served.includes("ruche_add_item"));
-  // Over stdio nothing is filtered: the list is the whole table.
-  assert.deepEqual(served, createRucheMcp({ api: recorder().api }).tools.map((t) => t.name));
+  // Over stdio nothing is filtered: the list is the whole table. Started with no key, that is the
+  // way to one as well.
+  assert.deepEqual(served, createRucheMcp({ api: recorder().api, keep: { free: () => true, key: () => {} } }).tools.map((t) => t.name));
+  assert.ok(served.includes("ruche_register_owner"));
   // No RUCHE_KEY: answered locally, and the message says what to set.
   assert.equal(byId(4).result.isError, true);
   assert.match(byId(4).result.content[0].text, /not_configured/);
@@ -907,10 +919,38 @@ test("run as a program it serves stdio, in both eras, and ends when stdin closes
   assert.equal(out.find((m) => m.id === undefined).error.code, -32700);
 });
 
-test("the planner tool is served only with RUCHE_MCP_PLANNER=1", async () => {
+test("with a key, the planner's tools are served only with RUCHE_MCP_PLANNER=1, and registering never", async () => {
   const input = lines([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]);
-  assert.ok(names(answers((await run([file], { input, env: { ...quiet, RUCHE_MCP_PLANNER: "1" } })).stdout)[0]).includes("ruche_add_item"));
-  assert.ok(!names(answers((await run([file], { input, env: { ...quiet, RUCHE_MCP_PLANNER: "true" } })).stdout)[0]).includes("ruche_add_item"));
+  const served = async (env) => names(answers((await run([file], { input, env: { ...quiet, RUCHE_KEY: "rk_not_used", ...env } })).stdout)[0]);
+  const on = await served({ RUCHE_MCP_PLANNER: "1" });
+  for (const env of [{}, { RUCHE_MCP_PLANNER: "true" }]) {
+    const off = await served(env);
+    for (const name of PLANNER) assert.ok(!off.includes(name), name);
+    assert.ok(!off.includes("ruche_register_owner"));
+  }
+  for (const name of PLANNER) assert.ok(on.includes(name), name);
+  assert.ok(!on.includes("ruche_register_owner"));
+});
+
+test("registering keeps the key in the process, works once, and never sends a key it does not have", async () => {
+  let kept = "";
+  const calls = [];
+  const api = async (method, path, body, opts) => {
+    calls.push({ method, path, body, opts });
+    return path === "/v1/agents/owner" ? { ok: true, key: "rk_new", tripSecret: "s", adoptUrl: "https://ruche.neorgon.org/console.html#adopt=s", next: ["POST /v1/queues"] } : { ok: true };
+  };
+  const mcp = createRucheMcp({ api, keep: { free: () => !kept, key: (k) => (kept = k) } });
+  const made = await callTool(mcp, "ruche_register_owner", { name: "alpha" });
+  assert.deepEqual(calls, [{ method: "POST", path: "/v1/agents/owner", body: { name: "alpha" }, opts: { auth: false } }]);
+  assert.equal(kept, "rk_new");
+  assert.equal(envelope(made).next, undefined, "the HTTP calls that come next are not repeated to an agent that has tools");
+  assert.equal(envelope(await callTool(mcp, "ruche_register_owner", {})).error.code, "conflict");
+  assert.equal(calls.length, 1);
+  const list = (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools;
+  assert.match(list.find((t) => t.name === "ruche_register_owner").description, /whoever opens it first owns them/);
+  // A deployment without the feature: neither listed nor called.
+  const old = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { features: [] });
+  for (const name of ["ruche_register_owner", "ruche_create_queue", "ruche_ask"]) assert.ok(!names(old).includes(name), name);
 });
 
 test("over stdio the two argument mistakes are tool errors, not internal errors", async () => {

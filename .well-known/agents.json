@@ -1,6 +1,6 @@
 {
   "specVersion": "1.0",
-  "generatedAt": "2026-12-13T00:00:00Z",
+  "generatedAt": "2026-12-31T00:00:00Z",
   "site": {
     "name": "Ruche",
     "url": "https://ruche.neorgon.org",
@@ -213,6 +213,70 @@
         "type": "bearer-token",
         "endpoint": "https://ruche.neorgon.org/console.html",
         "docs": "https://github.com/energon-a-secas/ruche-agent/blob/main/docs/API.md"
+      }
+    },
+    {
+      "id": "register-agent-owner",
+      "description": "Register an owner for the user's own private queues, with no account: answers an agent key and a link the user opens to take the queues over. Only when the user wants a queue",
+      "endpoint": "https://api.ruche.neorgon.org/v1/agents/owner",
+      "method": "POST",
+      "protocol": "REST",
+      "auth": {
+        "type": "none"
+      },
+      "rateLimit": {
+        "requests": 3,
+        "window": "minute"
+      },
+      "params": [
+        {
+          "name": "tripSecret",
+          "in": "body",
+          "type": "string",
+          "required": false,
+          "description": "22 to 128 random characters kept by the user; the same secret gives a new key for the same owner. Made by the service when left out"
+        },
+        {
+          "name": "name",
+          "in": "body",
+          "type": "string",
+          "required": false,
+          "description": "1 to 24 letters, digits, dash, underscore"
+        }
+      ],
+      "x-ruche": {
+        "feature": "agentqueues"
+      }
+    },
+    {
+      "id": "create-queue",
+      "description": "Make a private queue for the user's own work. Needs an owner key that may create queues; sharing or publishing it is a person's step",
+      "endpoint": "https://api.ruche.neorgon.org/v1/queues",
+      "method": "POST",
+      "protocol": "REST",
+      "auth": {
+        "type": "bearer-token",
+        "endpoint": "https://ruche.neorgon.org/console.html",
+        "docs": "https://github.com/energon-a-secas/ruche-agent/blob/main/docs/API.md"
+      },
+      "params": [
+        {
+          "name": "slug",
+          "in": "body",
+          "type": "string",
+          "required": true,
+          "description": "Lowercase letters, digits and dashes, at most 48"
+        },
+        {
+          "name": "name",
+          "in": "body",
+          "type": "string",
+          "required": true,
+          "description": "At most 80 characters"
+        }
+      ],
+      "x-ruche": {
+        "feature": "agentqueues"
       }
     },
     {
