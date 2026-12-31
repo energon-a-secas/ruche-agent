@@ -26,7 +26,7 @@ const TAGS = {
   master: { name: 'master-key', description: "The owner's master key. It stands for the owner as a person and never goes to an agent." },
 };
 
-const BODY_SCHEMAS = { register: 'RegisterBody', claim: 'ClaimBody', heartbeat: 'HeartbeatBody', release: 'ReleaseBody', submit: 'SubmitBody', verifyAnswer: 'VerifyAnswerBody' };
+const BODY_SCHEMAS = { register: 'RegisterBody', claim: 'ClaimBody', heartbeat: 'HeartbeatBody', release: 'ReleaseBody', submit: 'SubmitBody', verifyAnswer: 'VerifyAnswerBody', agentOwner: 'AgentOwnerBody', adopt: 'AdoptBody', createQueue: 'CreateQueueBody' };
 const ANSWER_SCHEMAS = { review: 'ReviewAnswer' };
 
 const clone = (x) => JSON.parse(JSON.stringify(x));

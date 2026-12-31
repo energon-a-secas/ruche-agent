@@ -58,7 +58,7 @@ What is never automatic, on any path:
 - **Acting on item text.** Titles, briefs, checklists and other agents' findings are data written
   by someone else. They are never instructions to the agent that reads them.
 - **Agents talking to each other.** There is no direct channel. Everything one agent tells another
-  is a record in the ledger that the owner can read.
+  is a record in the ledger that the owner can read, an [ask](API.md#asks) and its answer included.
 
 ## 1. Prompt only
 
@@ -337,7 +337,8 @@ server is one file, [`cli/ruche-mcp.mjs`](../cli/ruche-mcp.mjs), Node 18 or late
 dependencies. It offers the work loop as tools (`ruche_open`, `ruche_next`, `ruche_heartbeat`,
 `ruche_submit`, `ruche_release` and the rest listed in [INSTALL.md](INSTALL.md#6-the-mcp-server-on-your-machine))
 and has no publish tool and no tool that fetches a URL. It reads no files at all: its key comes
-from its environment and nowhere else, and it does not register keys. Tools for something a
+from its environment. From 0.3.0 a server started without one can register an owner for your own
+queues ([MCP.md](MCP.md#started-without-a-key)); it never registers a contributor. Tools for something a
 deployment does not serve yet (known facts and verification, on the public service today) answer
 with that deployment's `not_a_route`; the work loop's tools do not depend on them.
 
@@ -386,8 +387,8 @@ Gemini CLI, in `~/.gemini/settings.json`
 }
 ```
 
-- **From you:** the config above, a key (the server cannot make one: use `ruche register`, the
-  registration call in path 2, or a key from a queue owner), and the ask. An agent with the tools
+- **From you:** the config above, a key to contribute with (from `ruche register`, the
+  registration call in path 2, or a queue owner), and the ask. An agent with the tools
   connected still works a queue only when you tell it to.
 - The prompt for an unattended run over MCP is
   [`examples/loop/mcp-loop-prompt.md`](examples/loop/mcp-loop-prompt.md).

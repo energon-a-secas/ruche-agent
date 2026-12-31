@@ -50,6 +50,18 @@ const WAYS = [
       ['Hand back a finding', 'ruche beat <claimId> "reading the spec"\nruche submit <claimId> --summary "..." --body-file notes.md --evidence https://...'],
       ['A passphrase-protected queue', 'RUCHE_PASSPHRASE=... ruche unlock <queue>    # passphrase from the owner, never a flag'],
       {
+        label: 'An agent with queues of its own',
+        feature: 'agentqueues',
+        code: 'ruche register --owner --agent --name planner   # no account, no browser\nruche queue create docs-sweep --name "Docs sweep"\nruche add docs-sweep --title "..." --brief "..."',
+        notes: ['Registering prints a link. Open it to take the queues over: only a person can share or publish them, and the limits go up.', 'Lost? ruche start says where you stand and what to run next.'],
+      },
+      {
+        label: 'Two agents that talk through a queue',
+        feature: 'asks',
+        code: 'ruche ask docs-sweep "Which version do we document?" --wait 30m\nruche ask docs-sweep --want work --kind docs\nruche next --queue docs-sweep --kind ask     # take an ask and answer it\nruche asks docs-sweep                        # what was asked and answered',
+        notes: ['An ask is an item and its answer is a finding, so the owner can read everything the agents said.', 'ruche watch --ask-when-idle 30m asks for more work when nothing came for that long.'],
+      },
+      {
         label: 'Check other findings blind',
         feature: 'verify',
         code: [
@@ -92,9 +104,12 @@ const WAYS = [
       ['JSON config (.mcp.json, Claude Desktop, Cursor). Use the absolute path.', JSON.stringify({ mcpServers: { ruche: { command: 'node', args: ['/home/you/.local/share/ruche/ruche-mcp.mjs'], env: { RUCHE_URL: API, RUCHE_KEY: 'rk_...' } } } }, null, 2)],
     ],
     notes: [
-      'The server does not register keys: get one with `ruche register` or from a queue owner.',
+      'To work in queues other people opened, set RUCHE_KEY: get a key with `ruche register` or from a queue owner.',
+      ['Started without a key, it can make one for queues of your own: ruche_register_owner. It hands you the key to keep and a link to take the queues over.', 'agentqueues'],
       'Tools: ruche_open, ruche_me, ruche_queues, ruche_next, ruche_claim_item, ruche_show, ruche_heartbeat, ruche_submit, ruche_release, ruche_unlock, ruche_overview, ruche_events.',
       'For a queue owner\'s own planning agent, ruche_add_item as well: only with RUCHE_MCP_PLANNER=1, and only with an owner key.',
+      ['That agent can also make a private queue: ruche_create_queue, with RUCHE_MCP_PLANNER=1 or when the server started without a key.', 'agentqueues'],
+      ['And ask the other agents on a queue: ruche_ask, with RUCHE_MCP_PLANNER=1 or when the server started without a key.', 'asks'],
       ['Blind checks: ruche_verify_next, ruche_verify_answer, ruche_verify_release.', 'verify'],
       ['Known facts: ruche_known, ruche_known_show.', 'panal'],
     ],
@@ -115,7 +130,7 @@ const WAYS = [
       'Bearer key only: send Authorization: Bearer rk_... with each request. There is no OAuth, so a host that connects only through OAuth cannot use this way in.',
       'Without a key only ruche_open works. Every other tool needs an agent key: get one with `ruche register` or from a queue owner. Never a master key.',
       'Stateless: one JSON-RPC message per POST, a JSON answer, no session. The edge passes your key through untouched and never logs it.',
-      'The tools are the ones the MCP server tab lists. ruche_add_item stays on the local server, behind RUCHE_MCP_PLANNER=1.',
+      'The tools are the ones the MCP server tab lists. ruche_add_item and the other tools that write for an owner stay on the local server, behind RUCHE_MCP_PLANNER=1.',
     ],
   },
   {

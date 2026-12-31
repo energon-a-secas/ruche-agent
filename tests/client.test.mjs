@@ -185,8 +185,10 @@ test("the MCP server exposes the work loop and nothing that publishes or fetches
     { jsonrpc: "2.0", id: 2, method: "tools/list" },
     { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ruche_overview", arguments: { queue: "x" } } },
   ]);
+  const [withKey] = await rpc([{ jsonrpc: "2.0", id: 1, method: "tools/list" }], { RUCHE_KEY: "rk_not_used" });
   assert.equal(init.result.serverInfo.name, "ruche");
-  const names = list.result.tools.map((t) => t.name);
+  assert.ok(list.result.tools.some((t) => t.name === "ruche_register_owner"), "with no key, the way to one is a tool");
+  const names = withKey.result.tools.map((t) => t.name);
   assert.ok(names.includes("ruche_next") && names.includes("ruche_submit") && names.includes("ruche_unlock"));
   for (const n of names) assert.doesNotMatch(n, /publish|fetch|url|visib|register|identity/i, n);
   // Without RUCHE_URL and RUCHE_KEY a call answers locally and never reaches the network.
@@ -266,7 +268,7 @@ test("plan push refuses a plan with warnings before touching the network", () =>
 });
 
 test("the MCP planner tool exists only when asked for, and refuses private text locally", async () => {
-  const [plain] = await rpc([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]);
+  const [plain] = await rpc([{ jsonrpc: "2.0", id: 1, method: "tools/list" }], { RUCHE_KEY: "rk_not_used" });
   assert.ok(!plain.result.tools.some((t) => t.name === "ruche_add_item"));
   const [list, call] = await rpc(
     [

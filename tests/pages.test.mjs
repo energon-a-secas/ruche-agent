@@ -92,7 +92,7 @@ test('status: against a deployment that serves 0.3.0, every part reads from its 
   const calls = stubFetch(NEW, siteFiles({ '/openapi.json': { openapi: '3.1.0', paths: { '/v1/health': {}, '/v1/claim': {} } } }));
   const detail = await statusPage.start();
   assert.deepEqual(detail.features, [...shell.FEATURES, shell.REMOTE_MCP]);
-  assert.equal(document.documentElement.dataset.rucheFeatures, 'panal verify lending export erase status pulse mcp-remote');
+  assert.equal(document.documentElement.dataset.rucheFeatures, 'panal verify lending export erase status pulse agentqueues asks mcp-remote');
   assert.ok(badges().every((b) => b.live && b.text === 'Live' && b.title === null));
   assert.equal(text($('healthProtocol')), 'ruche/1');
   assert.match(text($('healthNote')), /agree on 0\.3\.0/);

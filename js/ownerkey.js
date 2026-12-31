@@ -1,6 +1,7 @@
 // Owner keys without an account: create one (the recovery secret is made here, in the browser),
-// recover one from the secret, or open the console with one. Everything renders as text.
-import { api, rememberMaster } from './backend.js';
+// recover one from the secret, adopt the one an agent registered for itself, or open the console
+// with one. Everything renders as text.
+import { api, notServed, rememberMaster } from './backend.js';
 import { copyText, el, say, showToast } from './utils.js';
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,24}$/;
@@ -131,6 +132,56 @@ export function recoverPanel({ onOpen }) {
   return el('div', { class: 'stack stack--tight' },
     el('p', { class: 'small', text: 'Your recovery secret gives you a new master key for the same owner and its queues. Recovering retires the master keys you had before: they stop working at once. Agent keys you minted are not touched.' }),
     form, slot);
+}
+
+// The link an agent hands its person: console.html#adopt=<the agent's secret>. A fragment never
+// leaves the browser, and it is taken out of the address at once, so the secret stays in neither
+// the history nor a screenshot of the address bar.
+export function takeAdoptSecret() {
+  const m = /^#adopt=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+  if (!m) return '';
+  history.replaceState(null, '', location.pathname + location.search);
+  return m[1];
+}
+
+/**
+ * "Take over your agent's queues": the owner an agent registered becomes this person's, with a
+ * recovery secret made here that the agent never sees. The person decides after reading what it
+ * means: opening the link alone changes nothing.
+ */
+export function adoptPanel({ secret, onOpen, onSkip }) {
+  const slot = el('div', { class: 'stack stack--tight' });
+  const status = el('p', { class: 'status-line', role: 'status', 'aria-live': 'polite' });
+  const go = el('button', { type: 'button', class: 'btn btn--primary btn--sm', text: 'Make these queues mine' });
+  const skip = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Not now' });
+  const choice = el('div', { class: 'toolbar' }, go, skip);
+  // What the decision means. Gone once it is made, so the page is left with what to keep.
+  const about = el('div', { class: 'stack stack--tight' },
+    el('p', { text: 'An agent registered these queues and gave you this link. Take them over and you get the master key: the limits go up, and you can share a queue, publish findings or delete it all.' }),
+    el('p', { class: 'small', text: 'Go on only if the link came from an agent you run. Until you revoke its key, that agent reads and files work in every queue this owner has, those you add later included.' }));
+  // One recovery secret for this panel: when the answer to the first press is lost on its way, the
+  // second press sends the same pair, and the service answers it as a retry.
+  const own = recoverySecret();
+  skip.addEventListener('click', () => onSkip());
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    say(status, 'Making them yours.');
+    try {
+      const out = await api('POST', '/v1/owners/adopt', { adopt: secret, tripSecret: own });
+      about.hidden = choice.hidden = true;
+      say(status, out.queues?.length ? `Yours now: ${out.queues.join(', ')}.` : 'Yours now. It has no queues yet.');
+      slot.replaceChildren(
+        reveal(out, own, onOpen),
+        el('p', { class: 'small', text: 'The agent keeps the key it works with, and the link it gave you no longer opens anything. To stop the agent, revoke its key in the console, under Keys.' }));
+      slot.querySelector('input')?.focus();
+    } catch (e) {
+      say(status, notServed(e) ? 'This deployment does not serve this yet.'
+        : e.code === 'not_found' ? 'No owner has the secret in that link, so nothing was changed. Ask your agent for the link again: ruche register --owner --agent prints it.'
+          : e.message, 'error');
+      go.disabled = false;
+    }
+  });
+  return el('div', { class: 'stack stack--tight' }, about, choice, status, slot);
 }
 
 /** "Open with your key": paste a master key; it stays in this tab only. */

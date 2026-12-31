@@ -21,7 +21,7 @@ const release = { features: new Set() };
 
 // The ids the service itself lists in /v1/health. The dataset also carries "mcp-remote", which is
 // the edge's answer and says nothing about what the service runs, so it is not counted here.
-const SERVICE_FEATURES = new Set(['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse']);
+const SERVICE_FEATURES = new Set(['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks']);
 
 function readRelease(detail) {
   const said = Array.isArray(detail?.features) ? detail.features

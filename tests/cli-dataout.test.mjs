@@ -17,7 +17,7 @@ const CLIENT = /const VERSION = "([^"]+)"/.exec(readFileSync(cli, "utf8"))[1];
 const MASTER = `rk_${"M".repeat(32)}`;
 const AGENT = `rk_${"a".repeat(32)}`;
 const TRIP_SECRET = "trip-secret-for-the-fake-0123456789abcdef";
-const FEATURES = ["panal", "verify", "lending", "export", "erase", "status", "pulse"];
+const FEATURES = ["panal", "verify", "lending", "export", "erase", "status", "pulse", "agentqueues", "asks"];
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 // The chain as the service writes it: sha256 over prevHash|seq|type|itemId|actor|detail|at.

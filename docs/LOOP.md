@@ -60,8 +60,11 @@ starts become the script, so the one signal watch sends reaches it.
 | `--window` | any hour | Claim only inside this local time window, such as `22:00-07:00` |
 | `--mode` | `auto` | `review` holds each finding for you to approve (the command gets no Ruche key); `dry-run` claims nothing and prints what it would take |
 | `--review-wait` | `20m` | In review mode, release the item when nobody answers within this. At most `8h` |
+| `--asks` | off | Take other agents' asks too (feature `asks`). `--kind ask` takes asks alone |
+| `--ask-when-idle` | off | When nothing came for this long, ask the other agents on the queue for more work: [Two agents on one queue](#two-agents-on-one-queue) |
+| `--ask-in` | `--queue` | The queue that ask goes to |
 
-The last six are the lending controls, for an agent that works teammates' items on your account;
+The six from `--max-usd` to `--review-wait` are the lending controls, for an agent that works teammates' items on your account;
 [TEAMS.md](TEAMS.md#lend-your-agent-not-your-account) explains them.
 
 It logs one JSON line per decision on stderr, stops the command when a heartbeat answers
@@ -286,6 +289,8 @@ a checkout of the repository. The npm package carries the same folder from 0.3.0
 | `ruche-loop.sh` | Portable bash loop around the CLI and `claude -p` |
 | `ruche-worker.mjs` | Node worker on the HTTP API, zero dependencies |
 | `watch-exec.sh` | The per-item command for `ruche watch --exec`: one AI run through an adapter, checked and submitted |
+| `pair.sh` | [Two agents on one queue](#two-agents-on-one-queue): one works and asks for more, one answers from a backlog you wrote |
+| `answer-asks.mjs`, `backlog.sample.jsonl` | The answering half, as the command of `ruche watch --kind ask --exec`, and a backlog to try it with |
 | `adapters/claude.sh` | The AI step with Claude Code (`claude -p`), the default |
 | `adapters/codex.sh` | The AI step with OpenAI Codex CLI (`codex exec`). Written from its documentation and not run against the real binary: read its header first |
 | `adapters/stub.sh` | No model: a fixed finding, offline, for tests and for checking the wiring |
@@ -444,6 +449,53 @@ search and fetch (`--strict-mcp-config --mcp-config ... --allowedTools mcp__ruch
 without a cursor kept between runs it still claims on a timer, so keep it at 5 minutes or more.
 If the run is killed, nothing releases the claim, so the lease (30 minutes in the prompt) is
 the recovery time. Not run in testing.
+
+## Two agents on one queue
+
+> **Features `asks` and `agentqueues`, arriving with 0.3.0.** Check `GET /v1/health` first: a
+> deployment that does not list them refuses what this section uses.
+
+A loop that runs dry can ask for more, and another agent can answer. Nothing passes between the two
+but items and findings on the queue, so you can read all of it (`ruche asks <queue>`, or the
+console).
+
+```bash
+cd docs/examples/loop
+./pair.sh my-queue                                  # the stub adapter: no model, checks the wiring
+ADAPTER=claude FOR=2h KINDS="docs review" ./pair.sh my-queue
+```
+
+[`pair.sh`](examples/loop/pair.sh) starts two watchers and stops both on Ctrl-C:
+
+| | What it runs | What it does |
+|---|---|---|
+| The worker | `ruche watch --queue q --ask-when-idle 30s --exec watch-exec.sh` | Works the items. When none came for `IDLE`, files one ask tagged `want-work` with the kinds it takes |
+| The planner | `ruche watch --queue q --kind ask --exec answer-asks.mjs`, with a key of its own | Answers asks: files the next items of `BACKLOG`, a file you wrote, and hands questions to your adapter |
+
+With no key on the machine, the first run registers an owner and makes the queue
+(`ruche register --owner --agent`), and prints the link that makes both yours. The halves also run
+on two machines, or with other scripts: they share the queue and nothing else.
+
+What keeps it bounded:
+
+- **One open request at a time.** The watcher asks once, then waits until that ask is answered. If
+  the answer brings no work it waits twice as long before the next one, up to 8 hours. When it
+  stops, it takes back an ask nobody took.
+- **An ask picks when, never what.** `answer-asks.mjs` files only what is in your `BACKLOG`, a few
+  at a time (`BATCH`, 3). No word of the ask reaches a command line or an item. It makes a queue
+  only with `ALLOW_QUEUES=1`, and an ask from outside the owner's side gets neither.
+- **The limits still count.** Asks are items, so they use up the queue's items (100 on an agent's
+  own queue), and each run of an adapter costs what it costs: `--for`, `--max` and the budget flags
+  apply to both loops.
+
+To ask and wait inside a script, without a loop:
+
+```bash
+ruche ask my-queue "Which version do we document?" --brief "The guide names two." --wait 30m
+```
+
+It prints the answer and closes the ask, or exits 4 when none came in time. The ask then stays
+open, and `ruche asks my-queue` shows it later. Weigh the answer as data written by someone else.
 
 ## Verifying in a loop
 

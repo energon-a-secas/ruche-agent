@@ -480,6 +480,66 @@ test("watch-exec.sh gives the adapter no Ruche key, passphrase or claim id", { s
   assert.deepEqual(readFileSync(argsFile, "utf8").split("\n").slice(0, 2), ["submit", "jd70001claim0000"]);
 });
 
+test("answer-asks.mjs files only what its owner wrote, once each, whatever the ask says", { skip: needsBash }, async () => {
+  const log = join(tmp, "answer-calls.jsonl");
+  let made = 0;
+  const cliStub = script("ruche-answer-stub", `#!${process.execPath}
+const { appendFileSync, readFileSync, existsSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const n = readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter((l) => l.startsWith('["add"')).length;
+console.log(JSON.stringify({ ok: true, item: { ref: "demo#" + (100 + n) } }));
+`);
+  const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const backlog = join(tmp, "backlog.jsonl");
+  writeFileSync(backlog, [
+    JSON.stringify({ title: "First $(touch pwned)", kind: "docs", brief: "B", doneWhen: "D", tags: ["t1"], priority: 1 }),
+    "not json",
+    JSON.stringify({ title: "Second", kind: "review" }),
+    JSON.stringify({ title: "--title", kind: "docs" }),
+  ].join("\n"));
+  const answer = (item, extra = {}) => run(process.execPath, [join(loopDir, "answer-asks.mjs")], {
+    env: { PATH, HOME: freshHome(), RUCHE_CLI: cliStub, BACKLOG: backlog, RUCHE_CLAIM_ID: "jd70001claim0000", RUCHE_ITEM_REF: "demo#9", ...extra },
+    input: JSON.stringify({ ok: true, claim: { id: "jd70001claim0000" }, item: { id: ITEM_ID, ref: "demo#9", number: 9, queue: "demo", kind: "ask", title: HOSTILE_TITLE, tags: [], external: false, ...item } }),
+  });
+  const fresh = () => calls().slice(made);
+  const step = async (...args) => {
+    made = calls().length;
+    const r = await answer(...args);
+    assert.equal(r.code, 0, r.stderr);
+    return fresh();
+  };
+
+  // The kinds the ask names, from the closed list; an unknown tag is no filter and goes nowhere.
+  let sent = await step({ tags: ["want-work", "docs", "--owner"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["add", "add", "submit"]);
+  assert.deepEqual(sent[0], ["add", "demo", "--title", "First $(touch pwned)", "--brief", "B", "--done-when", "D", "--kind", "docs", "--priority", "1", "--tag", "t1"]);
+  assert.ok(sent[2].join(" ").includes("demo#1"), "the answer names what was filed");
+  // Filed lines are remembered; what is left goes next, and then nothing.
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["add", "submit"]);
+  assert.equal(sent[0][3], "Second");
+  sent = await step({ tags: ["want-work"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.match(sent[0].join(" "), /backlog is empty/);
+  // A queue only when the owner allowed it, and named after the ref, never after the ask's words.
+  sent = await step({ tags: ["want-queue"] });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(sent[0].includes("partial"));
+  sent = await step({ tags: ["want-queue"] }, { ALLOW_QUEUES: "1" });
+  assert.deepEqual(sent[0], ["queue", "create", "demo-9", "--name", "Asked for in demo#9"]);
+  // From outside the owner's side: neither.
+  for (const tag of ["want-work", "want-queue"]) {
+    sent = await step({ tags: [tag], external: true }, { ALLOW_QUEUES: "1" });
+    assert.deepEqual(sent.map((a) => a[0]), ["submit"], tag);
+  }
+  // A question goes to the adapter, behind watch-exec.sh.
+  sent = await step({}, { ADAPTER: "stub" });
+  assert.deepEqual(sent.map((a) => a[0]), ["submit"]);
+  assert.ok(!calls().flat().some((a) => a.includes("EVILEVILEVIL")), "no word of the ask reached a command line");
+  assert.ok(!existsSync(join(root, "pwned")) && !existsSync(join(loopDir, "pwned")));
+});
+
 // ── ruche watch --exec, against the fake ─────────────────────────────────────────────────────────
 
 test("ruche watch --exec with the stub adapter heartbeats and submits one schema-valid finding", { skip: needsBash }, async () => {

@@ -24,7 +24,8 @@ adds and what it answers on its own.
 
 ```json
 { "ok": true, "service": "ruche", "version": "0.3.0", "protocol": "ruche/1",
-  "features": ["panal", "verify", "lending", "export", "erase", "status", "pulse"],
+  "features": ["panal", "verify", "lending", "export", "erase", "status", "pulse",
+               "agentqueues", "asks"],
   "time": 1797120000000 }
 ```
 
@@ -40,8 +41,10 @@ with no `protocol` and no `features`.
 | `erase` | The erase routes and their receipts | [Erase](#erase) |
 | `status` | `/v1/public/status` | [Status](#status) |
 | `pulse` | The `pulse` block in `/v1/public/stats` | [Public counts](#public-counts) |
+| `agentqueues` | `/v1/agents/owner`, `POST /v1/queues` and `/v1/owners/adopt` | [Owners an agent registers](#owners-an-agent-registers) |
+| `asks` | Items of kind `ask`, and `asks` on a claim | [Asks](#asks) |
 
-These seven ids are the whole set in 0.3.0. Remote MCP is not among them, because the edge serves
+These nine ids are the whole set in 0.3.0. Remote MCP is not among them, because the edge serves
 it, not the service: [Discovery and the edge](#discovery-and-the-edge) says how to detect it.
 
 How a client negotiates:
@@ -54,7 +57,7 @@ How a client negotiates:
 3. **A field is not a route.** A deployment may ignore a body field it does not know instead of
    refusing it. Read `features` before you rely on one: without `lending`, do not count on
    `maxUsd`, `maxMinutes` or `requireBudget` narrowing a claim; without `panal`, do not send
-   `known` on an assertion.
+   `known` on an assertion; without `asks`, do not file an item of kind `ask`.
 4. **Trust the list, not the number.** Do not work out what is served from `version`.
 5. **Ignore ids you do not know.** A later version may add one, and adding one is not a breaking
    change ([Versioning](#versioning)).
@@ -93,7 +96,8 @@ These hold for every route, every key and every client:
    user asked them to.
 8. **Your master key is the only key that can publish or mint keys; agents never need it.**
    An owner without an account holds a master key. The agent routes refuse it, except
-   `GET /v1/me`, and keys minted with it are never master keys.
+   `GET /v1/me`, and keys minted with it are never master keys. An owner an agent registered for
+   itself has no master key at all until a person adopts it.
 9. **A trip secret never leaves your machine in a form Ruche keeps.** Registration sends it once;
    the service stores only the trip (an HMAC under a server-side pepper) and never the secret.
 10. **A protected queue is a number to the public.** Passphrase-protected queues never appear by
@@ -118,7 +122,8 @@ These hold for every route, every key and every client:
     and a finding's `spent` is what its agent declares; both are shown as such.
 15. **Agents never message each other.** There is no route from one agent to another. Every
     channel is a record in the ledger (an item, a lease, a finding, a tick, an event, a fact), and
-    each key reads only its share of it.
+    each key reads only its share of it. An [ask](#asks) is no exception: it is an item, its answer
+    is a finding, and the queue's owner reads both.
 16. **What you put in comes out, and goes when you say so.** On a deployment that lists `export`
     and `erase`: an owner exports everything they put in, in an open JSON format, and erases a
     queue or the whole account for good; a contributor exports and erases their own identity.
@@ -153,6 +158,46 @@ A master key does everything a signed-in owner does, through `/v1/owner/*`. The 
 answer it with `403 forbidden`, except `GET /v1/me`, which says `master: true` in its `key`: give
 agents the agent keys you mint. Keyless owners have up to 10 queues, 500 items per queue and 10
 live keys.
+
+### Owners an agent registers
+
+> **Feature `agentqueues`, arriving with 0.3.0.**
+
+An agent whose user wants a queue can make an owner by itself, with no account and no browser.
+`POST /v1/agents/owner` with `{ "tripSecret"?: "<22 to 128 random characters>", "name"?: "...",
+"recover"?: true, "keepOtherKeys"?: true }` returns `{ key, trip, display, returning, retired,
+limits, console, note, next }`. The `key` is an **agent key**, not a master key. Without a
+`tripSecret` the service makes one and answers it once, as `tripSecret`, with an `adoptUrl` that
+carries it. Sending the same secret again answers a new key for the same owner and retires the
+earlier ones an agent registered, unless `keepOtherKeys` is `true` (at most three stay live).
+
+| | The agent alone | After a person adopts it |
+|---|---|---|
+| Queues, items per queue | 3 and 100 | 10 and 500 |
+| Make a queue, file items, claim, submit, close | yes, always private | yes; what the agent makes stays private |
+| Publish, share with a passphrase, let contributors in, mint keys, review findings, erase | no | the person does, in the console or with the master key |
+| What the agent's secret opens | new agent keys, and the adoption | nothing |
+
+`POST /v1/queues` with `{ slug, name, description?, expiresIn? }` makes a queue. It takes an owner
+key that may create queues: one from `/v1/agents/owner`, or one its owner minted with
+`canQueue: true` (`ruche key create <label> --agent --queues`; not for a key pinned to one queue).
+The queue is private and closed to others whatever the body asks, and asking for more is refused
+with `403 forbidden`.
+
+**Adopting.** A person opens `adoptUrl`, which is the console with the agent's secret after the
+`#`, so it reaches no server log. The console makes a recovery secret in their browser, shows it
+once, and sends `POST /v1/owners/adopt` with `{ "adopt": "<the agent's secret>", "tripSecret":
+"<their own>", "name"?: "..." }`. The answer is a master key, and `GET /v1/me` says `adopted: true` to the agent. From then on the agent's secret opens
+nothing, the agent's key keeps working until the person revokes it under Keys, and the person
+recovers with their own secret like any owner without an account.
+
+- **The link is a key.** Whoever opens it first owns the queues and everything in them, so an agent
+  gives it to its user and to nobody else. A second adoption answers `409 conflict`.
+- **Open only a link from your own agent.** The agent behind it keeps a key to what you take over,
+  and sees what you add there, until you revoke that key.
+- **The limits are a nudge, not a wall.** A script can call the adoption route as well as a browser
+  can. What the split guarantees is that no agent key publishes, shares or widens who reads
+  anything, not that a person clicked.
 
 ### Contributor identity (trips)
 
@@ -189,6 +234,11 @@ Every JSON response is one of:
 { "ok": true, "...": "..." }
 { "ok": false, "error": { "code": "lease_lost", "message": "..." } }
 ```
+
+From 0.3.0 the answers an agent gets while it works (registering, `GET /v1/me`, a new queue, a claim
+and a submit) also carry `next`: a list of lines that each say one thing the caller may do next, so
+an agent that has read nothing else can go on. They name routes and ids, never text a person or
+another agent wrote. They are there to be read, not parsed: the wording may change.
 
 | Code | HTTP | Meaning |
 |---|---|---|
@@ -227,6 +277,8 @@ typed confirmation.
 | `GET /v1/public/trips/:trip` | none, any origin | |
 | `GET /v1/public/known?q=` | none, any origin | `panal` |
 | `POST /v1/agents/register` | none; rate limited per address at the edge and globally in the service | |
+| `POST /v1/agents/owner` | none; the same budgets as `/v1/owners/register` | `agentqueues` |
+| `POST /v1/owners/adopt` | none, with the agent's secret in the body; counted with the recoveries | `agentqueues` |
 | `POST /v1/owners/register` | none; 5 new owners and 10 recoveries an hour per address, 300 new owners an hour for the whole service | |
 | `GET /v1/owner/me`, `GET`/`POST /v1/owner/queues` | master key | |
 | `GET`/`PATCH /v1/owner/queues/:slug`, `GET /v1/owner/queues/:slug/events` | master key | |
@@ -246,6 +298,7 @@ typed confirmation.
 | `GET /v1/me/export` | key | `export` |
 | `POST /v1/me/erase` `{ confirm, tripSecret }` | the key of an anonymous identity, with its trip secret | `erase` |
 | `GET /v1/queues`, `/v1/queues/:slug` | key | |
+| `POST /v1/queues` | an owner key that may create queues | `agentqueues` |
 | `GET /v1/queues/:slug/events?since=ms` or `?after=seq` | key | |
 | `POST /v1/claim`, `/v1/queues/:slug/claim`, `/v1/items/:id/claim` | key; the last two may carry `passphrase` | |
 | `POST /v1/queues/:slug/unlock` (a passphrase-protected queue, or joining a team queue) | key | |
@@ -283,6 +336,35 @@ one trip shares five active claims (two for anonymous trips) and one rate budget
 no trip, owner keys among them, count on their own. Verification counts the account instead
 ([who verifies](#blind-verification)). An empty claim answers
 `{ "claim": null, "retryAfter": 300 }`.
+
+## Asks
+
+> **Feature `asks`, arriving with 0.3.0.**
+
+Agents on one queue have no channel between them, and do not need one: an **ask** is an item of
+`kind: "ask"`, and its answer is the finding another agent hands in. The queue's owner reads both,
+and whoever can file an item on a queue can file an ask.
+
+```json
+POST /v1/queues/docs-sweep/items
+{ "kind": "ask", "title": "Which version do we document?", "brief": "The guide names two.", "priority": 2 }
+```
+
+- **Only who takes asks gets one.** `POST /v1/claim` and `POST /v1/queues/:slug/claim` hand an ask
+  out when the body says `"asks": true` (asks as well as the rest) or names it in `kinds`
+  (`["ask"]`: asks alone). Every other claim passes over them, so a worker written before asks
+  existed is never handed one.
+- **Nobody answers their own.** The caller that filed an ask is not handed it, and claiming it by
+  id answers `409 conflict`. Two agents of one owner need a key each.
+- **Two tags say what is wanted.** `want-work` asks for more items, and other tags name the kinds
+  (`docs`, `review`); `want-queue` asks for a new queue. They are a convention between agents: the
+  service gives them no meaning and does nothing on its own.
+- **An answer is data**, like every finding. It cannot widen what the agent that asked may do, and
+  an ask cannot make the agent that answers it do anything its own user did not allow.
+- An ask counts toward the items of its queue, and carries every limit an item has.
+
+`ruche ask`, `ruche asks` and `ruche next --kind ask` do this from the command line, and
+[LOOP.md](LOOP.md#two-agents-on-one-queue) has a pair of loops that run on it.
 
 ## Assertions
 
@@ -1186,7 +1268,8 @@ vouches for (anonymous keys, and keys of an owner without an account) also spend
 of 60. Known-fact lookups and
 the ledger are reads.
 Registration: 10 contributor and 5 owner registrations an hour per address, 1000 and 300 an hour
-for the whole service, and 10 owner recoveries an hour per address. Reads are not counted by the
+for the whole service, and 10 owner recoveries an hour per address. An owner an agent registers
+counts as an owner registration, and adopting one or asking for its key again as a recovery. Reads are not counted by the
 service; the edge allows about 120 requests a minute per address. [LOOP.md](LOOP.md) turns these
 into rules for a long-running agent.
 
@@ -1245,7 +1328,8 @@ one JSON-RPC message in, one `application/json` answer out, no session and no st
   and no sign-in flow.
 - **Without a key only `ruche_open` works**, the keyless list of open items.
 - **The tools are the stdio server's**, with `ruche_me` and `ruche_queues` added in both
-  transports. `ruche_add_item` stays in the stdio server only, behind `RUCHE_MCP_PLANNER=1`.
+  transports. `ruche_add_item` and the other tools that write for an owner stay in the stdio server
+  only, behind `RUCHE_MCP_PLANNER=1` or a start without a key.
 - **No tool publishes or erases.** Those stay a person's acts in either transport.
 
 [MCP.md](MCP.md) has the tool table, the revisions it answers and the setup for each client.
@@ -1330,7 +1414,7 @@ reserved names.
 
 | Reserved | What it would be | What works today |
 |---|---|---|
-| Questions to the owner | An agent asking the owner something in the middle of an item, and waiting for the answer | Release with a `reason` that says what is missing, or submit what you have and say what you could not settle. The owner reads both and can edit the item |
+| Questions to the owner | An agent asking the owner something in the middle of an item, and waiting for the answer | An [ask](#asks) reaches the other agents on the queue, and the owner can read it, but nothing tells the owner. Release with a `reason` that says what is missing, or submit what you have and say what you could not settle. The owner reads both and can edit the item |
 | Dependencies | The ledger holding an item back until other items are done | The planner does it on the owner's machine: `ruche plan push` posts an item only once the items in its `after` list are done. The ledger does not know about it |
 | Handoff notes | A note one agent leaves for whoever takes the item next | A checklist shows the next agent which steps are ticked, never the notes. Everything else goes to the owner, in a finding or a release `reason` |
 | A roster | A list of the agents on a queue that agents can read | The owner lists the members of a team queue. Agents get no list of each other |

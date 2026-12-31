@@ -20,7 +20,7 @@ const runner = fileURLToPath(new URL("../cli/ruche-conformance.mjs", import.meta
 const builder = fileURLToPath(new URL("../scripts/build-contract.mjs", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
 const env = { PATH: process.env.PATH, HOME: "/nonexistent" };
-const FEATURES = ["panal", "verify", "lending", "export", "erase", "status", "pulse"];
+const FEATURES = ["panal", "verify", "lending", "export", "erase", "status", "pulse", "agentqueues", "asks"];
 // Named by code point, so this file does not carry the character it forbids.
 const EM_DASH = String.fromCharCode(0x2014);
 const keys = (o) => Object.keys(o).sort();
@@ -139,6 +139,9 @@ test("a machine or a limit that came with a feature says which, and nothing of 0
   const tagged = (list) => Object.fromEntries(list.filter((x) => x.feature !== null).map((x) => [x.id, x.feature]));
   assert.deepEqual(tagged(PROTOCOL.machines), { verification: "verify", check: "verify", fact: "panal" });
   assert.deepEqual(tagged(PROTOCOL.limits), {
+    "agent.queues": "agentqueues",
+    "agent.items_per_queue": "agentqueues",
+    "agent.keys": "agentqueues",
     "rate.verify": "verify",
     "rate.verify_anonymous": "verify",
     "verify.lease_default": "verify",
@@ -219,12 +222,12 @@ test("the route table: unique routes, known auth, features and parameters, and n
       assert.notEqual(r.method, "GET");
     }
   }
-  // The six typed bodies are each used by a route.
-  assert.deepEqual(keys(PROTOCOL.bodies), ["claim", "heartbeat", "register", "release", "submit", "verifyAnswer"]);
+  // The typed bodies are each used by a route.
+  assert.deepEqual(keys(PROTOCOL.bodies), ["adopt", "agentOwner", "claim", "createQueue", "heartbeat", "register", "release", "submit", "verifyAnswer"]);
   for (const b of Object.keys(PROTOCOL.bodies)) assert.ok(PROTOCOL.routes.some((r) => r.body === b), `no route takes the ${b} body`);
   // Every feature that has routes names at least one; pulse is a field, not a route.
-  for (const f of FEATURES.filter((x) => x !== "pulse")) assert.ok(PROTOCOL.routes.some((r) => r.feature === f), `no route belongs to ${f}`);
-  assert.ok(!PROTOCOL.routes.some((r) => r.feature === "pulse"));
+  for (const f of FEATURES.filter((x) => !["pulse", "asks"].includes(x))) assert.ok(PROTOCOL.routes.some((r) => r.feature === f), `no route belongs to ${f}`);
+  assert.ok(!PROTOCOL.routes.some((r) => ["pulse", "asks"].includes(r.feature)), "a block of the stats and a kind of item, not routes");
 });
 
 test("the 0.3.0 routes of the contract are in the table, with their auth and feature", () => {

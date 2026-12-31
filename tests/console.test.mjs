@@ -327,7 +327,7 @@ test("the owner's own fact keeps its label and its Confirm, Retire and Restore",
 const HEALTH_TODAY = { ok: true, service: "ruche", version: "0.1.0", time: 1 };
 const HEALTH_030 = {
   ok: true, service: "ruche", version: "0.3.0", protocol: "ruche/1",
-  features: ["panal", "verify", "lending", "export", "erase", "status", "pulse"], time: 1,
+  features: ["panal", "verify", "lending", "export", "erase", "status", "pulse", "agentqueues", "asks"], time: 1,
 };
 const RECEIPT = {
   id: "er_1", kind: "queue", subject: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -1204,6 +1204,66 @@ test("an Activity log served without hashes is listed, and nothing is said about
   sheet.open = false;
 });
 
+test("a link from an agent is read once, and leaves the address bar", () => {
+  const before = globalThis.history;
+  const seen = [];
+  globalThis.history = { replaceState: (...a) => seen.push(a[2]) };
+  location.pathname = "/console.html";
+  try {
+    for (const hash of ["", "#ways", "#adopt=", "#adopt=short", "#adopt=has spaces in the secret", "#adopt=<img src=x onerror=alert(1)>"]) {
+      location.hash = hash;
+      assert.equal(ownerkey.takeAdoptSecret(), "", hash);
+    }
+    assert.deepEqual(seen, []);
+    location.hash = `#adopt=${"s".repeat(43)}`;
+    assert.equal(ownerkey.takeAdoptSecret(), "s".repeat(43));
+    assert.deepEqual(seen, ["/console.html"]);
+  } finally {
+    location.hash = "";
+    globalThis.history = before;
+  }
+});
+
+test("taking over an agent's queues asks first, sends one new recovery secret, and keeps it across a retry", async () => {
+  const opens = [];
+  let skipped = 0;
+  const secret = "agents-own-secret-0123456789abcdef";
+  const before = callsTo("/v1/owners/adopt").length;
+  const panel = ownerkey.adoptPanel({ secret, onOpen: (key) => opens.push(key), onSkip: () => { skipped += 1; } });
+  document.body.append(panel);
+  const button = (text) => panel.querySelectorAll("button").find((b) => b.textContent === text);
+  assert.match(panel.textContent, /Go on only if the link came from an agent you run/);
+  assert.ok(!panel.textContent.includes(secret), "the agent's secret is not put on the page");
+  await settle();
+  assert.equal(callsTo("/v1/owners/adopt").length, before, "opening the link alone changes nothing");
+  button("Not now").dispatchEvent(new Event("click"));
+  assert.equal(skipped, 1);
+
+  env.routes = (path) => (path === "/v1/owners/adopt" ? { ok: false, error: { code: "not_a_route", message: "No route" } } : undefined);
+  button("Make these queues mine").dispatchEvent(new Event("click"));
+  await settle();
+  assert.match(panel.textContent, /This deployment does not serve this yet/);
+  const first = callsTo("/v1/owners/adopt").at(-1).body;
+  assert.deepEqual(Object.keys(first).sort(), ["adopt", "tripSecret"]);
+  assert.equal(first.adopt, secret);
+  assert.match(first.tripSecret, /^[A-Za-z0-9_-]{43}$/);
+
+  const key = `rk_${"c".repeat(32)}`;
+  env.routes = (path) => (path === "/v1/owners/adopt"
+    ? { ok: true, key, trip: "abcdefghij", display: "alpha!abcdefghij", recoverable: true, returning: false, retired: 0, queues: ["docs-sweep"] }
+    : undefined);
+  button("Make these queues mine").dispatchEvent(new Event("click"));
+  await settle();
+  assert.equal(callsTo("/v1/owners/adopt").at(-1).body.tripSecret, first.tripSecret, "a second press is a retry, not a second person");
+  assert.equal(panel.querySelector("#ownerMasterKey").value, key);
+  assert.equal(panel.querySelector("#ownerRecovery").value, first.tripSecret);
+  assert.match(panel.textContent, /Yours now: docs-sweep\./);
+  assert.match(panel.textContent, /revoke its key in the console, under Keys/);
+  button("Open the console with this key").dispatchEvent(new Event("click"));
+  assert.deepEqual(opens, [key]);
+  env.routes = undefined;
+});
+
 test("recovery sends recover: true and says that it retires the earlier master keys", async () => {
   const opens = [];
   const panel = ownerkey.recoverPanel({ onOpen: (key) => opens.push(key) });
@@ -1637,6 +1697,39 @@ test("a held Enter or a double click on Revoke arms it and revokes nothing; a se
   assert.deepEqual(revokes().slice(before).map((c) => [c.method, c.path]), [["POST", "/v1/owner/keys/key1/revoke"]]);
   assert.equal(revoke("laptop"), undefined);
   assert.match($("keysSlot").textContent, /Revoked/);
+  $("queueList").querySelector("[data-slug]").click();
+  await settle();
+});
+
+test("a key may be minted that creates queues: an owner key pinned to none, where the deployment serves it", async () => {
+  await loadConsole();
+  resetService();
+  svc.keys.push({ ...svc.keys[0], id: "key7", label: "planner", prefix: "rk_plannr", canQueue: true });
+  svc.more = (path, init) => (path === "/v1/owner/keys" && init.method === "POST" ? { ok: true, key: `rk_${"k".repeat(32)}`, prefix: "rk_kkkkkk", display: "p2" } : undefined);
+  sideButton("Keys").click();
+  await settle();
+  const form = $("keysSlot").querySelector("form");
+  const el = (name) => form.querySelector(`[name="${name}"]`);
+  assert.match($("keysSlot").textContent, /yes, and queues/);
+  assert.equal(Boolean(el("canQueue").checked), false, "off unless a person turns it on");
+  const set = (name, value) => {
+    el(name).value = value;
+    el(name).dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  set("queueId", "queue1");
+  assert.equal(el("canQueue").disabled, true, "not for a key pinned to a queue");
+  set("queueId", "");
+  set("role", "contributor");
+  assert.equal(el("canQueue").disabled, true, "nor for a contributor");
+  set("role", "owner");
+  assert.equal(el("canQueue").disabled, false);
+  el("label").value = "p2";
+  el("canQueue").checked = true;
+  form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  await settle();
+  const sent = env.calls.filter((c) => c.path === "/v1/owner/keys" && c.body).at(-1).body;
+  assert.equal(sent.canQueue, true);
+  assert.equal(sent.canPost, true);
   $("queueList").querySelector("[data-slug]").click();
   await settle();
 });

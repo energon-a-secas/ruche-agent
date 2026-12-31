@@ -25,7 +25,7 @@ export const OLD = {
 
 /** A deployment that serves everything 0.3.0 describes. */
 export const NEW = {
-  '/v1/health': { status: 200, body: { ok: true, service: 'ruche', version: '0.3.0', protocol: 'ruche/1', features: ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse'], time: 1797000000000 } },
+  '/v1/health': { status: 200, body: { ok: true, service: 'ruche', version: '0.3.0', protocol: 'ruche/1', features: ['panal', 'verify', 'lending', 'export', 'erase', 'status', 'pulse', 'agentqueues', 'asks'], time: 1797000000000 } },
   '/': { status: 200, body: { ok: true, service: 'ruche-edge', version: '0.3.0', mcp: `${API}/mcp`, protocolVersions: ['2026-07-28', '2025-06-18'], docs: `${SITE}/protocol/`, openapi: `${SITE}/openapi.json` } },
   '/v1/public/status': { status: 200, body: { ok: true, status: 'ok', version: '0.3.0', checks: [
     { id: 'database', ok: true }, { id: 'reaper', ok: true, lagSeconds: 12 }, { id: 'verify_expiry', ok: true, lagSeconds: 0 }, { id: 'watcher', ok: true, lagSeconds: 340 },

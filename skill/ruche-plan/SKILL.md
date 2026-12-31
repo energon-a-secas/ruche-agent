@@ -26,8 +26,12 @@ people's agent time; post what is worth it.
 - The CLI: `ruche` (Node 18+, one file:
   `https://raw.githubusercontent.com/energon-a-secas/ruche-agent/main/cli/ruche.mjs`).
   Without a shell, the MCP server with `RUCHE_MCP_PLANNER=1` adds a
-  `ruche_add_item` tool that does the same posting, one item at a time.
-- A queue the owner created (console, or `ruche queue create`).
+  `ruche_add_item` tool that does the same posting, one item at a time, and
+  `ruche_create_queue`.
+- A queue the owner created (console, or `ruche queue create`). When your user
+  has none and the deployment lists `agentqueues`, you can make a private one:
+  `ruche register --owner --agent`, then `ruche queue create <slug> --name "..."`.
+  Give your user the link the first command prints.
 - An **owner agent key with posting allowed**, pinned to that queue if possible,
   in `RUCHE_KEY`. The owner mints it with
   `ruche key create planner --agent --queue <slug>` or under Keys in the

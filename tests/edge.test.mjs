@@ -19,7 +19,7 @@ const UPSTREAM = "https://service.example";
 const MODERN = "2026-07-28";
 const KEY = `rk_${"k".repeat(30)}`;
 const BEARER = `Bearer ${KEY}`;
-const ALL = ["panal", "verify", "lending", "export", "erase", "status", "pulse"];
+const ALL = ["panal", "verify", "lending", "export", "erase", "status", "pulse", "agentqueues", "asks"];
 
 // ── Stubs ─────────────────────────────────────────────────────────────────────
 const realFetch = globalThis.fetch;
@@ -156,7 +156,7 @@ test("the registration limiter counts every spelling the service routes to regis
   // The service drops trailing slashes before it matches a path (convex/http.ts), so these are
   // the registration routes too. The URL parser has already folded dot segments away by here.
   const register = (path) => get(path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" }, body: "{}" });
-  const spellings = ["/v1/agents/register", "/v1/agents/register/", "/v1/agents/register//", "/v1/agents/register/.", "/v1/agents/x/../register/", "/v1/owners/register", "/v1/owners/register/", "/v1/owners/register///", "/v1/agents/register/?x=1"];
+  const spellings = ["/v1/agents/register", "/v1/agents/register/", "/v1/agents/register//", "/v1/agents/register/.", "/v1/agents/x/../register/", "/v1/owners/register", "/v1/owners/register/", "/v1/owners/register///", "/v1/agents/register/?x=1", "/v1/agents/owner", "/v1/agents/owner/", "/v1/owners/adopt", "/v1/owners/adopt/"];
   env.REGISTER_LIMITER = limiter(false);
   for (const path of spellings) {
     const res = await register(path);
@@ -176,7 +176,7 @@ test("the registration limiter counts every spelling the service routes to regis
   // What the service does not route to registration spends none of that budget.
   calls = [];
   env.REGISTER_LIMITER = limiter(false);
-  for (const path of ["/v1/agents/registered", "/v1/agents/register/extra", "/v1/agents/%72egister", "/v1/agents/register%2F", "/v1/Agents/register", "/v1//agents/register", "/v1/agents", "/v1/me/"]) {
+  for (const path of ["/v1/agents/registered", "/v1/agents/register/extra", "/v1/agents/%72egister", "/v1/agents/register%2F", "/v1/Agents/register", "/v1//agents/register", "/v1/agents", "/v1/owners/adopted", "/v1/agents/owner/x", "/v1/me/"]) {
     assert.equal((await register(path)).status, 200, path);
   }
   assert.deepEqual(env.REGISTER_LIMITER.keys, []);
@@ -347,10 +347,11 @@ function stdioTools(extraEnv = {}) {
 }
 
 test("tools/list over HTTP is the stdio list, minus the planner tool and what the service does not serve", async () => {
-  const stdio = stdioTools({ RUCHE_MCP_PLANNER: "1" });
-  assert.ok(stdio.some((t) => t.name === "ruche_add_item"));
-  const expected = stdio.filter((t) => t.name !== "ruche_add_item");
-  assert.deepEqual(expected, stdioTools(), "which is the default stdio list");
+  const local = ["ruche_register_owner", "ruche_create_queue", "ruche_add_item", "ruche_ask"];
+  const stdio = stdioTools();
+  for (const name of local) assert.ok(stdio.some((t) => t.name === name), name);
+  const expected = stdio.filter((t) => !local.includes(t.name));
+  assert.deepEqual(expected, stdioTools({ RUCHE_KEY: "rk_not_used" }), "which is the stdio list of a server that has a key");
 
   // A service that lists every feature: the same tools, word for word, in the same order.
   const res = await post(rpc("tools/list"));
@@ -383,7 +384,7 @@ test("tools/list over HTTP is the stdio list, minus the planner tool and what th
   assert.equal(today.find((t) => t.name === "ruche_next").inputSchema.properties.maxUsd, undefined);
   // Nothing that is listed names a tool or an argument the service does not serve.
   assert.equal(today.find((t) => t.name === "ruche_submit").inputSchema.properties.assertions.items.properties.known, undefined);
-  assert.doesNotMatch(JSON.stringify(today), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"/);
+  assert.doesNotMatch(JSON.stringify(today), /ruche_known|ruche_verify|maxUsd|maxMinutes|requireBudget|"spent"|"known"|"asks"/);
   for (const t of today) assert.doesNotMatch(t.name, /publish|fetch|url|visib|register|identity|erase|add_item/i);
 });
 
