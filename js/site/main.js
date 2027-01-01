@@ -53,26 +53,6 @@ if (location.hash === '#board' || fromOwnerLink) {
 
 $('ownerKeySlot').append(getKeyPanel({ onOpen: openConsoleWith }));
 $('ownerRecoverSlot').append(recoverPanel({ onOpen: openConsoleWith }));
-// Mark the nav link of the section on screen, so the menu says where you are.
-function bindNav() {
-  const links = new Map([...document.querySelectorAll('.nav a[href^="#"]')].map((a) => [a.hash.slice(1), a]));
-  if (!('IntersectionObserver' in window) || !links.size) return;
-  const seen = new Set();
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) e.isIntersecting ? seen.add(e.target.id) : seen.delete(e.target.id);
-    const current = [...links.keys()].find((id) => seen.has(id));
-    for (const [id, a] of links) {
-      if (id === current) a.setAttribute('aria-current', 'location');
-      else a.removeAttribute('aria-current');
-    }
-    // On the narrowest phones the bottom bar scrolls sideways: keep the current link in it.
-    const nav = document.querySelector('.nav');
-    const a = links.get(current);
-    if (a && nav.scrollWidth > nav.clientWidth + 1) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
-  }, { rootMargin: '-45% 0px -50% 0px' });
-  for (const id of links.keys()) { const s = document.getElementById(id); if (s) io.observe(s); }
-}
-
 /** The footer carries this site's version. When the API behind it reports another one, say so
  *  next to it, so nobody reads the site's number as the service's. */
 function bindVersion() {
@@ -89,7 +69,6 @@ function bindVersion() {
 
 bindCopy();
 bindRoles();
-bindNav();
 bindVersion();
 if (fromOwnerLink) setRole('owner');
 initPrompt();

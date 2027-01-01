@@ -317,9 +317,9 @@ test("every in-page link lands on an id, and the nav and footer follow the contr
   assert.ok(inPage.includes("#ways-team"), "Quick start still links the team queue walkthrough");
 
   const nav = still.querySelector("nav").querySelectorAll("a");
-  assert.deepEqual(nav.map((a) => a.getAttribute("href")), ["#quests", "#start", "#ways", "#how", "#lend", "#connect", "#help", "/protocol/"]);
-  const name = (a) => (a.querySelector(".nav__long") || a).textContent;
-  assert.deepEqual(nav.map(name), ["Quests", "Quick start", "Variants", "How it works", "Lend", "Connect", "Troubleshoot", "Protocol"]);
+  assert.deepEqual(nav.map((a) => a.getAttribute("href")), ["#top", "#prompt", "#quests", "#start", "#ways", "#how", "#lend", "#connect", "#help", "/protocol/", "console.html", "https://neorgon.org/"]);
+  const name = (a) => a.querySelector("span").textContent;
+  assert.deepEqual(nav.map(name), ["Overview", "Agent prompt", "Quests", "Quick start", "Variants", "How it works", "Lend", "Connect", "Troubleshoot", "Protocol", "Console", "neorgon.org"]);
 
   const foot = still.querySelector("footer");
   const named = Object.fromEntries(foot.querySelectorAll("a").map((a) => [a.textContent, a.getAttribute("href")]));
@@ -511,7 +511,7 @@ test("the page keeps to its content security policy and carries no em dash", () 
   }
   const scripts = still.querySelectorAll("script").map((s) => s.getAttribute("src")).filter(Boolean);
   assert.ok(scripts.indexOf("js/site/features.js") >= 0 && scripts.indexOf("js/site/features.js") < scripts.indexOf("js/site/main.js"), "features.js loads by its own tag, before main.js");
-  const mine = ["index.html", "css/site.css", ...["main", "api", "features", "hero", "prompts", "quests", "connect", "help", "channels", "channel-data", "svg", "known"].map((f) => `js/site/${f}.js`)];
+  const mine = ["index.html", "css/site.css", "css/frame.css", ...["frame", "main", "api", "features", "hero", "prompts", "quests", "connect", "help", "channels", "channel-data", "svg", "known"].map((f) => `js/site/${f}.js`)];
   for (const f of mine) assert.ok(!read(f).includes(EM_DASH), `em dash in ${f}`);
 });
 

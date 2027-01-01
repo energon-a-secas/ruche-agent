@@ -141,11 +141,11 @@ function renderCards(tabs) {
       el('p', { class: 'vcards__label', 'aria-hidden': 'true', text: GROUPS[g].label }),
       el('div', { class: 'vcards__row' }, cards.map((v) =>
         el('button', { type: 'button', role: 'tab', class: 'vcard', id: `vtab-${v.id}`, 'aria-controls': 'variantPanel', 'aria-selected': 'false', tabindex: '-1',
-          'aria-labelledby': `vname-${v.id}`, 'aria-describedby': `vdesc-${v.id}`, dataset: { variant: v.id } },
-          el('span', { class: 'vcard__top', 'aria-hidden': 'true' }, el('span', { class: 'vcard__group', text: GROUPS[g].word }),
+          dataset: { variant: v.id } },
+          el('span', { class: 'vcard__top' }, el('span', { class: 'vcard__group', text: GROUPS[g].word }),
             v.recipe ? releaseBadge(v, 'vcard__badge') : el('span', { class: 'vcard__badge', dataset: { badge: v.badge }, text: v.badge })),
           el('strong', { class: 'vcard__name', id: `vname-${v.id}`, text: v.name }),
-          el('span', { class: 'vcard__tag', id: `vdesc-${v.id}`, text: v.tagline })))));
+          el('span', { class: 'vcard__tag', text: v.tagline })))));
   }));
 }
 
